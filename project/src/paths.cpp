@@ -24,11 +24,29 @@ namespace lvl::project
 namespace
 {
 
-constexpr std::array<std::string_view, kFolderCount> kFolderPaths =
-  {"", "levels", "tilesets", "rules", "scatter", "paths", "assets/atlases", "assets/images", "artifacts"};
+constexpr std::array<std::string_view, kFolderCount> kFolderPaths = {
+  "",
+  "levels",
+  "tilesets",
+  "rules",
+  "scatter",
+  "paths",
+  "assets/atlases",
+  "assets/images",
+  "assets/audio",
+  "artifacts"};
 
-constexpr std::array<std::string_view, kFolderCount> kFolderLabels =
-  {"Project", "Levels", "Tilesets", "Rules", "Scatter profiles", "Path graphs", "Atlases", "Images", "Artifacts"};
+constexpr std::array<std::string_view, kFolderCount> kFolderLabels = {
+  "Project",
+  "Levels",
+  "Tilesets",
+  "Rules",
+  "Scatter profiles",
+  "Path graphs",
+  "Atlases",
+  "Images",
+  "Audio",
+  "Artifacts"};
 
 constexpr bool is_separator(char c) { return c == '/' or c == '\\'; }
 

@@ -9,8 +9,9 @@
  * {
  *   "format": "lvl-level", "version": 100,
  *   "settings": {...}, "semantics": [...], "materials": [...], "seasons": [...],
- *   "tilesets": [...], "wfc": {...}, "auto_tiles": [...], "steps": [...], "paths": [...], "portals": [...], "markers":
- * [...], "layers": [ {"name": ..., "kind": ..., ..., "data": [...]}, ... ]
+ *   "tilesets": [...], "wfc": {...}, "auto_tiles": [...], "steps": [...], "paths": [...], "portals": [...],
+ *   "markers": [...], "regions": [ {..., "tracks": [...]}, ... ],
+ *   "layers": [ {"name": ..., "kind": ..., ..., "data": [...]}, ... ]
  * }
  * @endcode
  *
@@ -947,6 +948,45 @@ void save_objects(Json& j, const ObjectRecords& records)
     markers.push_back(std::move(e));
   }
   j["markers"] = std::move(markers);
+  // A region's tracks are nested under it, so a renumbering on save cannot go wrong the way a flat
+  // list with indices into it could -- the same reason a path graph carries its own nodes
+  Json regions = Json::array();
+  for (std::uint32_t i = 0; i < records.regions.size(); ++i)
+  {
+    const RegionRecord& region = records.regions[i];
+    Json e = Json::object();
+    json::write(e, "name", region.name);
+    write_position(e, "position", region.position);
+    json::write(e, "extent", std::array<float, 2>{region.extent.width, region.extent.height});
+    json::write(e, "biome", region.region.biome);
+    Json delay = Json::object();
+    json::write(delay, "wet", region.region.delay.wet);
+    json::write(delay, "time_s", region.region.delay.time_s);
+    json::write(delay, "feedback", region.region.delay.feedback);
+    e["delay"] = std::move(delay);
+    Json reverb = Json::object();
+    json::write(reverb, "wet", region.region.reverb.wet);
+    json::write(reverb, "room_size", region.region.reverb.room_size);
+    json::write(reverb, "damping", region.region.reverb.damping);
+    e["reverb"] = std::move(reverb);
+    Json tracks = Json::array();
+    for (const TrackRecord& track : records.tracks)
+    {
+      if (track.region != i)
+      {
+        continue;
+      }
+      Json t = Json::object();
+      json::write(t, "track", track.track);
+      json::write(t, "season", track.season);
+      json::write(t, "day_night", track.day_night);
+      json::write(t, "level", track.level);
+      tracks.push_back(std::move(t));
+    }
+    e["tracks"] = std::move(tracks);
+    regions.push_back(std::move(e));
+  }
+  j["regions"] = std::move(regions);
 }
 
 bool load_objects(json::Reader& r, const Json& j, ObjectRecords& records)
@@ -978,6 +1018,49 @@ bool load_objects(json::Reader& r, const Json& j, ObjectRecords& records)
       r.get(e, "type", m.type);
       read_position(r, e, "position", m.position);
       records.markers.push_back(m);
+    }
+  }
+  if (const auto regions = j.find("regions"); regions != j.end() and r.array(*regions, "regions"))
+  {
+    for (const auto& e : *regions)
+    {
+      RegionRecord region;
+      std::array<float, 2> extent = {1.0F, 1.0F};
+      r.get(e, "name", region.name);
+      read_position(r, e, "position", region.position);
+      r.get_optional(e, "extent", extent);
+      r.get_optional(e, "biome", region.region.biome);
+      if (const auto delay = e.find("delay"); delay != e.end() and r.object(*delay, "delay"))
+      {
+        r.get_optional(*delay, "wet", region.region.delay.wet);
+        r.get_optional(*delay, "time_s", region.region.delay.time_s);
+        r.get_optional(*delay, "feedback", region.region.delay.feedback);
+      }
+      if (const auto reverb = e.find("reverb"); reverb != e.end() and r.object(*reverb, "reverb"))
+      {
+        r.get_optional(*reverb, "wet", region.region.reverb.wet);
+        r.get_optional(*reverb, "room_size", region.region.reverb.room_size);
+        r.get_optional(*reverb, "damping", region.region.reverb.damping);
+      }
+      region.extent = Extent{extent[0], extent[1]};
+      const auto index = static_cast<std::uint32_t>(records.regions.size());
+      records.regions.push_back(region);
+      if (const auto tracks = e.find("tracks"); tracks != e.end() and r.array(*tracks, "tracks"))
+      {
+        for (const auto& t : *tracks)
+        {
+          TrackRecord track{.region = index};
+          r.get(t, "track", track.track);
+          r.get_optional(t, "season", track.season);
+          r.get_optional(t, "day_night", track.day_night);
+          r.get_optional(t, "level", track.level);
+          records.tracks.push_back(track);
+        }
+      }
+      if (!r.ok())
+      {
+        return false;
+      }
     }
   }
   return r.ok();

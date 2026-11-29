@@ -25,6 +25,64 @@ Entity create_portal(Registry& registry, std::string_view name, Position positio
   return e;
 }
 
+Entity create_region(Registry& registry, std::string_view name, Position position, Extent extent, const Region& region)
+{
+  const Entity e = registry.create();
+  registry.emplace<Position>(e, position);
+  registry.emplace<Extent>(e, extent);
+  registry.emplace<Label>(e, Label{Name{name}});
+  registry.emplace<Region>(e, region);
+  return e;
+}
+
+Entity create_region_track(Registry& registry, Entity region, const RegionTrack& track)
+{
+  LVL_ASSERT(registry.valid(region) and registry.all_of<Region>(region)) << "a track must belong to a region";
+  const Entity e = registry.create();
+  RegionTrack value = track;
+  value.region = region;
+  registry.emplace<RegionTrack>(e, value);
+  return e;
+}
+
+void destroy_region(Registry& registry, Entity region)
+{
+  // Collect first: destroying while iterating a view of the same storage is not allowed
+  constexpr std::size_t kMaxBatch = 256;
+  Entity doomed[kMaxBatch];
+  for (bool more = true; more;)
+  {
+    std::size_t n = 0;
+    more = false;
+    for (auto [e, track] : registry.view<RegionTrack>().each())
+    {
+      if (track.region == region)
+      {
+        if (n == kMaxBatch)
+        {
+          more = true;
+          break;
+        }
+        doomed[n++] = e;
+      }
+    }
+    registry.destroy(doomed, doomed + n);
+  }
+  registry.destroy(region);
+}
+
+Entity find_region(const Registry& registry, std::string_view name)
+{
+  for (auto [e, label, region] : registry.view<Label, Region>().each())
+  {
+    if (label.name == name)
+    {
+      return e;
+    }
+  }
+  return kNullEntity;
+}
+
 Entity create_path_node(Registry& registry, GraphId graph, Position position)
 {
   const Entity e = registry.create();
@@ -128,9 +186,15 @@ Entity pick(const Registry& registry, Position p, float radius)
 {
   Entity best = kNullEntity;
   float best_d2 = radius * radius;
-  // Area objects: inside their extent counts as distance 0
+  // Area objects: inside their extent counts as distance 0. Regions are left out -- a catch-all
+  // region covering the whole map would otherwise swallow every portal and marker standing in it;
+  // pick_region is how one is taken.
   for (auto [e, pos, ext] : registry.view<Position, Extent>().each())
   {
+    if (registry.all_of<Region>(e))
+    {
+      continue;
+    }
     if (p.x >= pos.x and p.y >= pos.y and p.x <= pos.x + ext.width and p.y <= pos.y + ext.height)
     {
       return e;
@@ -138,11 +202,35 @@ Entity pick(const Registry& registry, Position p, float radius)
   }
   for (auto [e, pos] : registry.view<Position>().each())
   {
+    if (registry.all_of<Region>(e))
+    {
+      continue;
+    }
     const float dx = pos.x - p.x;
     const float dy = pos.y - p.y;
     if (const float d2 = dx * dx + dy * dy; d2 <= best_d2)
     {
       best_d2 = d2;
+      best = e;
+    }
+  }
+  return best;
+}
+
+Entity pick_region(const Registry& registry, Position p)
+{
+  Entity best = kNullEntity;
+  float best_area = std::numeric_limits<float>::infinity();
+  for (auto [e, pos, ext, region] : registry.view<Position, Extent, Region>().each())
+  {
+    if (p.x < pos.x or p.y < pos.y or p.x > pos.x + ext.width or p.y > pos.y + ext.height)
+    {
+      continue;
+    }
+    // The smallest containing region, so a box nested inside the catch-all is still reachable
+    if (const float area = ext.width * ext.height; area < best_area)
+    {
+      best_area = area;
       best = e;
     }
   }

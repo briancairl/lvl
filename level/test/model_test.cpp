@@ -551,6 +551,47 @@ TEST_F(LevelModel, PortalsAndPathGraphs)
   EXPECT_TRUE(level.registry.view<PathEdge>().empty());
 }
 
+TEST_F(LevelModel, RegionsAreNotPickedWithTheObjectsStandingInThem)
+{
+  Level level{arena};
+  create_default(level, Settings{.extents = {32, 32}});
+  // The catch-all every level needs, and a box inside it: they overlap on purpose
+  const Entity outer = create_region(level.registry, "overworld", {0, 0}, {32, 32}, Region{.biome = "temperate"});
+  const Entity temple = create_region(level.registry, "temple", {4, 4}, {8, 8}, Region{.biome = "temple"});
+  const Entity door = create_portal(level.registry, "door", {5, 5}, {1, 1}, Portal{});
+  EXPECT_EQ(find_region(level.registry, "temple"), temple);
+
+  // A region covering the whole map must not swallow the portal standing in it
+  EXPECT_EQ(pick(level.registry, Position{5.5F, 5.5F}, 0.5F), door);
+  // Nor anything else: pick never answers with a region at all
+  EXPECT_EQ(pick(level.registry, Position{20.0F, 20.0F}, 0.5F), kNullEntity);
+  // The smallest containing region wins, so the box nested in the catch-all is still reachable
+  EXPECT_EQ(pick_region(level.registry, Position{5.5F, 5.5F}), temple);
+  EXPECT_EQ(pick_region(level.registry, Position{20.0F, 20.0F}), outer);
+  EXPECT_EQ(pick_region(level.registry, Position{40.0F, 40.0F}), kNullEntity);
+}
+
+TEST_F(LevelModel, DestroyingARegionTakesItsTracks)
+{
+  Level level{arena};
+  create_default(level, Settings{.extents = {8, 8}});
+  const Entity a = create_region(level.registry, "a", {0, 0}, {8, 8}, Region{});
+  const Entity b = create_region(level.registry, "b", {1, 1}, {2, 2}, Region{});
+  create_region_track(level.registry, a, RegionTrack{.track = "a_day.ogg", .season = "summer"});
+  create_region_track(level.registry, a, RegionTrack{.track = "a_night.ogg", .day_night = DayNight::kNight});
+  create_region_track(level.registry, b, RegionTrack{.track = "b.ogg"});
+  ASSERT_EQ(level.registry.view<RegionTrack>().size(), 3UL);
+  // A track belongs to its region the way an edge belongs to its nodes, so it goes with it
+  destroy_region(level.registry, a);
+  EXPECT_EQ(level.registry.view<Region>().size(), 1UL);
+  ASSERT_EQ(level.registry.view<RegionTrack>().size(), 1UL);
+  for (auto [e, track] : level.registry.view<RegionTrack>().each())
+  {
+    EXPECT_EQ(track.region, b);
+    EXPECT_EQ(track.track, std::string_view{"b.ogg"});
+  }
+}
+
 TEST_F(LevelModel, WfcRulesLearnFromExample)
 {
   Level level{arena};

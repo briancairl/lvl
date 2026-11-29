@@ -105,7 +105,7 @@ allocations, GL/GLFW, `std::thread` bookkeeping, and `std::filesystem` in the fi
 | package | contents |
 |---|---|
 | `//core` | `logging` (`LVL_LOG_*`, `LVL_ASSERT*`, thread-safe line buffering, log history for the UI), `types` (`FixedString`, `overloaded`), `memory`, `file` (atomic `file::Writer`), `json`, `binary`, `jobs` (`parallel_for`, `Background<Job>`, `Progress`, seeded `random`), `image` |
-| `//level` | `model`: `Level`, `Grid<T>`, `Layer` (`LayerKind` → plane type), tileset slicing and metadata (`TileInfo`, properties, `SeasonalVariant`, `TileGroup` multi-tile stamps), `WfcRules` (side adjacency, plus corner adjacency when `diagonals` is set), `AutoTileRules` (terrains keyed on a neighbor pattern), `StepRules` (terrains keyed on the difference in height level), EnTT objects (portals, markers, path nodes/edges). A `Level` is now its settings, layers, path graphs and objects: the tilesets its cells name, the catalogs they index, the seasons it follows and all three kinds of tile rules belong to its `//project`. `for_each_id_cell`/`count_id_cells` and the four `clear_tileset_refs` overloads (one per `Level`/`WfcRules`/`AutoTileRules`/`StepRules`) are the primitives the project drives them through, and `derive_collision`/`derive_materials`/`derive_semantics` take the `TileSets` they read. `io`: level/tileset/rules/path files in JSON and binary |
+| `//level` | `model`: `Level`, `Grid<T>`, `Layer` (`LayerKind` → plane type), tileset slicing and metadata (`TileInfo`, properties, `SeasonalVariant`, `TileGroup` multi-tile stamps), `WfcRules` (side adjacency, plus corner adjacency when `diagonals` is set), `AutoTileRules` (terrains keyed on a neighbor pattern), `StepRules` (terrains keyed on the difference in height level), EnTT objects (portals, regions and their ambient tracks, markers, path nodes/edges). A `Level` is now its settings, layers, path graphs and objects: the tilesets its cells name, the catalogs they index, the seasons it follows and all three kinds of tile rules belong to its `//project`. `for_each_id_cell`/`count_id_cells` and the four `clear_tileset_refs` overloads (one per `Level`/`WfcRules`/`AutoTileRules`/`StepRules`) are the primitives the project drives them through, and `derive_collision`/`derive_materials`/`derive_semantics` take the `TileSets` they read. `io`: level/tileset/rules/path files in JSON and binary |
 | `//project` | `paths`: the folder tree a project owns (`Folder`, `subfolder`/`resolve`/`relativize`, `ensure_tree`, `plan_copy`/`apply_copy` for copying an asset in). `model`: `Project` (the tilesets its levels draw from, the `RuleSet`s they auto-tile with (`find_rules`/`add_rules`/`intern_rules`/`rules_of`/`remove_rules`), the seasons they follow and the semantic/material catalogs their cells index, the tileset/rule-set files it owns, the `ScatterProfile`s its levels are populated from (`find_scatter`/`add_scatter`/`remove_scatter`/`add_scatter_object`/`remove_scatter_object`/`validate_scatter`), and a `LevelEntry` index of its member levels), `portal_link`. `io`: the `project.json` manifest |
 | `//procgen` | `noise` (heightmaps), `watershed` (erosion, flow routing, rivers/lakes/tunnels; a river's bed widens with the flow it gathers past the threshold and tapers into the terrain over its banks), `wfc` (solver), `autotile` (`paint_terrain`: a terrain and its border; `autotile`: the WFC-scored fallback), `fill` (`fill_masked`: a whole-map fill masked by the other layers), `scatter` (`scatter_groups`: tile groups placed over an area, whole and clear of each other), `steps` (`terrace`: a heightmap cut into whole levels; `tidy_levels`: squaring them into shapes the tiles can draw; `tile_steps`: the cliffs between them), `shape` (`apply_pyramid`: a mound stamped over a rectangle; `smooth_scalar`/`blurred_at`: a heightmap box-blurred) |
 | `//render` | `preview` (`colorize`: a layer as one RGBA pixel per cell, used by the editor's overlays, the layer export and the mini-preview; a tile's pixel is its atlas tile's alpha-weighted mean color with its mean *coverage* as the alpha, so a part-transparent tile lets the layers under it through there as it does when drawn from the atlas), `compose` (full map PNG, mini-preview, `export_layer_png`) |
@@ -194,7 +194,8 @@ saves, a suggested name and overwrite confirmation. The places pane has three gr
 **Each action says which of the project's folders its files belong in** (`Setup::folder`), so the
 table in `file_dialog.cpp` is where "where does this kind of file live?" is answered: a level opens
 in `levels/`, an atlas in `assets/atlases/`, a seed image in `assets/images/`, a tileset in
-`tilesets/`, rules in `rules/`, a scatter profile in `scatter/`, path graphs in `paths/`, every PNG
+`tilesets/`, rules in `rules/`, a scatter profile in `scatter/`, path graphs in `paths/`, a region's ambient track in
+`assets/audio/`, every PNG
 export in `artifacts/`. The
 folder is created on demand, so one the user deleted does not make the dialog open nowhere. Saving a
 level offers `levels/` even when the open level's file is somewhere else, because a save into the
@@ -226,6 +227,7 @@ shoreline/                 the project root; its name is the project's default n
   assets/
     atlases/               tileset atlas images, copied in on import
     images/                heightmap seed images and layer image imports
+    audio/                 ambient tracks a region names, copied in on import
   artifacts/               PNG exports: the full map, the mini-preview, layer images
 ```
 
@@ -1066,6 +1068,53 @@ tiles drawn in the positions the rule would put them in (the edited one outlined
 the pair is allowed. The "Preview pairs" checkbox in either window turns it off (`App::wfc_preview`),
 and the neighbor editor falls back to its plain text tooltip.
 
+### Regions
+
+**A region is a rectangle of the level with a climate identity and an acoustic character**
+(`level::Region`), and it is what the game reads to decide what a *place* is: which biome it
+follows, what reverb and delay it gives the ambience, and which tracks play in it. The composition
+is `Position + Extent + Label + Region`, the same one a portal has, so a region is selected, dragged
+and resized in the viewport exactly as a portal is -- which is why it is an entity rather than an
+entry in a vector: it has an area the user manipulates.
+
+**It is deliberately not the semantic layer.** Regions overlap on purpose -- a catch-all covering
+the whole map, with a temple box and a tundra box inside it -- and the game *mixes* the overlapping
+ones, weighting each by how near the player is to it. Per-cell semantics are exclusive, so they
+cannot say that at all; and painting regions per cell would also mean a new per-cell plane and every
+shared track duplicated per region. A rectangle maps onto what the game already holds.
+
+**An ambient track is its own entity** (`level::RegionTrack`) referencing its region, the way
+`PathEdge` references its endpoints and `PathNode` its graph, because a region has any number of
+them and they are added and deleted one at a time. `destroy_region` takes a region's tracks with it,
+as `destroy_path_node` takes its edges.
+
+**An empty `season` means every season**, which is the point rather than a shortcut. The game's
+per-season track table needs a track listed in every slot it should play in, and it sums volumes per
+*track*, so one present in several slots holds a constant volume across a season transition instead
+of fading. One row saying "every season" is therefore how always-on ambience is said once, and said
+correctly; the game-side loader expands it into the slots it covers.
+
+**`pick` never answers with a region, and `pick_region` is how one is taken.** A catch-all region is
+usually the largest area on the map, so letting it compete with the portals and markers standing in
+it would make them unselectable. The select tool reaches for a region only once nothing else was
+hit, and `pick_region` returns the *smallest* containing one, so a box nested in the catch-all can
+still be taken. The selected area object also draws a bottom-right handle the tool resizes by --
+portals included, which had no viewport resize before.
+
+In JSON a region's tracks are **nested under it** rather than listed flat with indices into the
+regions, so a renumbering on save cannot hand the wrong region's ambience over; they are renumbered
+per region on save exactly as path nodes are per graph, and the round-trip test deletes a region
+between two others to check it. In binary they are **appended after the layer headers**, not beside
+the other objects, because that block is positional and putting them where they belong by kind would
+move every byte after them -- so a 0.4 file simply has none (`binary::has_version(s, 500)`).
+
+A region's tracks name files in **`assets/audio`** (`project::Folder::kAudio`), and choosing one
+goes through the same `request_import` / `plan_copy` / `apply_copy` path an atlas does, so a project
+stays movable as one folder.
+
+**`lvl::procgen::Region` is a different thing** -- the rectangle a generator works over -- and the
+two only meet in a file that imports both namespaces, where the procgen one is qualified.
+
 ### Deriving a layer from the tiles
 
 Three passes recompute a per-cell layer from what the tile layers' metadata says, so the data the
@@ -1142,7 +1191,8 @@ pressed. Two habits keep it out, and both are load-bearing rather than cosmetic:
 
 ### Deleting
 
-Rows of layers, semantic types, materials, seasons, path graphs, portals/markers, tile groups,
+Rows of layers, semantic types, materials, seasons, path graphs, portals/markers, regions and their
+ambient tracks, tile groups,
 scatter profiles and their objects, and tile properties start with a delete button (`delete_button`). `request_delete` records a `PendingDelete`, and
 `process_deletes` (once per frame, after every panel has drawn and never while a job runs) shows a
 confirmation dialog listing what else changes, then applies it; Shift+click skips the dialog.
@@ -1247,7 +1297,9 @@ one check to mark required:
   (replaced by name, removed with the table compacted, holes and cells outside the footprint, a
   group refused for having no name, no footprint or nothing but holes, a cell past the last tile
   taken as a hole, a re-slice keeping the shape, and groups that do not pack the table all dropped),
-  terrains from a
+  a region covering the map never picked ahead of the objects standing in it while the smallest
+  containing one is (`pick_region`), a region destroyed taking its ambient tracks and leaving
+  another region's alone, terrains from a
   nine-slice or an inner-corner block, the whole thirteen-tile set plus spare middles in one
   selection, the sides-first fallback, what each neighborhood distinguishes); full JSON and binary round trips with 4 workers and with 1 (tile groups, their holes and the folders they are filed under among what they carry, and a standalone tileset file taking its groups to another project), JSON→binary→JSON
   stability, a project-scope save leaving the shared sections out and round-tripping against a
@@ -1265,6 +1317,9 @@ one check to mark required:
   and file are bigger than one worker's share, saves split across waves and saves streamed layer by
   layer (both byte-identical to an unsplit one), a load with worker arenas far too small to stage a
   layer, headers at their widest.
+  Regions round-trip in both formats with their biome, acoustics and ambient tracks (one naming a
+  season, one naming none, and a region with no tracks at all), and a region deleted between two
+  others still leaves each remaining region exactly its own tracks.
 - `//project`: path composition (the folder names, joins that refuse to truncate, resolve/relativize
   round trips, a path outside the root staying absolute, and a part's file name made from any name
   the user might give it), `ensure_tree` being idempotent, copying
@@ -1382,6 +1437,10 @@ one check to mark required:
   the Layers panel's heightmap tools over the selected height layer (a stepped pyramid stamped over
   the whole map and undone, one confined to the select tool's region, a spike smoothed out, and a
   pass over flat ground reporting nothing moved);
+  a region made over the whole map with two ambient tracks, one of them for every season (checking
+  that it is not what a click in the middle of the map selects while `pick_region` does find it),
+  then deleted through the panel's own confirmed `PendingDelete`, which takes its tracks with it and
+  drops the selection;
   and the unsaved-changes prompt (cancelled, then "Save and quit" ends the session). It requires no
   errors logged; the final frame and exports are kept as test outputs.
 - `//tools:convert_test`.

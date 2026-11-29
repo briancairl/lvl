@@ -511,6 +511,8 @@ enum class FileAction : std::uint8_t
   kSaveTileSet,
   kAtlasImage,
   kSeedImage,
+  /// An ambient track for a region (assets/audio), imported like an atlas
+  kRegionTrack,
   kLoadWfc,
   kSaveWfc,
   kLoadScatter,
@@ -628,8 +630,14 @@ struct App
   FixedString<64> group_folder;
   /// Shift+G in the Tilesets panel: the New group prompt is up (the fields without the listing)
   bool new_group_prompt = false;
-  /// Selected object (portal, marker or path node)
+  /// Selected object (portal, region, marker or path node)
   level::Entity entity = level::kNullEntity;
+  /**
+   * @brief The region track whose file the open dialog (and the copy prompt after it) will fill
+   *
+   * Remembered rather than passed along, because both outlive the frame whose row was clicked.
+   */
+  level::Entity track_target = level::kNullEntity;
   level::GraphId graph = 0;
   /// First node of an edge being drawn
   level::Entity edge_start = level::kNullEntity;
@@ -688,6 +696,8 @@ struct App
     std::size_t tilesets = 0;
     std::size_t semantics = 0;
     std::size_t assets = 0;
+    /// Ambient tracks a region held, for the step that checks deleting it took them with it
+    std::size_t tracks = 0;
     /// The manifest that was open, for a step that checks a load did not change which project it is
     Path project_path;
     /// The level a step expects the next one to have switched to
