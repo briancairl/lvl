@@ -767,6 +767,17 @@ void apply_import(App& app, FileAction action, std::string_view stored)
   case FileAction::kSeedImage:
     app.generators.seed_image.assign(stored);
     break;
+  case FileAction::kRegionTrack:
+    // The row that asked for a track is remembered, because the dialog and the prompt both outlive
+    // the frame that drew it
+    if (
+      app.level->registry.valid(app.track_target) and app.level->registry.all_of<level::RegionTrack>(app.track_target))
+    {
+      app.level->registry.get<level::RegionTrack>(app.track_target).track.assign(stored);
+      app.modified = true;
+    }
+    app.track_target = level::kNullEntity;
+    break;
   default:
     break;
   }
@@ -787,8 +798,9 @@ void request_import(App& app, FileAction action, const char* path)
     apply_import(app, action, std::string_view{path});
     return;
   }
-  const project::Folder folder =
-    (action == FileAction::kAtlasImage) ? project::Folder::kAtlases : project::Folder::kImages;
+  const project::Folder folder = (action == FileAction::kAtlasImage) ? project::Folder::kAtlases
+    : (action == FileAction::kRegionTrack)                           ? project::Folder::kAudio
+                                                                     : project::Folder::kImages;
   project::CopyPlan plan;
   if (const Status s = project::plan_copy(pr.root.view(), folder, std::string_view{path}, app.memory.frame, plan);
       !s.ok)
@@ -3490,7 +3502,75 @@ void smoke(App& app)
       report(app, Status::error("save and switch left the document unsaved"));
     }
     break;
-  case 58:
+  case 58: {
+    // A region, its ambient tracks, and the delete that takes them with it: the one path a user
+    // takes, which a round-trip test over the registry alone would not reach
+    level::Registry& reg = app.level->registry;
+    const level::Entity region = level::create_region(
+      reg,
+      "smoke_region",
+      level::Position{0.0F, 0.0F},
+      level::Extent{
+        static_cast<float>(app.level->settings.extents.width), static_cast<float>(app.level->settings.extents.height)},
+      level::Region{.biome = "tundra", .reverb = {.wet = 0.3F, .room_size = 0.5F, .damping = 0.4F}});
+    level::create_region_track(
+      reg, region, level::RegionTrack{.track = "assets/audio/wind.ogg", .season = "winter", .level = 0.6F});
+    // An empty season is "every season", which is how always-on ambience is said once
+    level::create_region_track(
+      reg,
+      region,
+      level::RegionTrack{.track = "assets/audio/night.ogg", .day_night = level::DayNight::kNight, .level = 0.4F});
+    if (level::find_region(reg, "smoke_region") != region)
+    {
+      report(app, Status::error("the region just made is not findable by name"));
+    }
+    // A region covering the whole map must not become what every click selects
+    const level::Position middle{
+      static_cast<float>(app.level->settings.extents.width) * 0.5F,
+      static_cast<float>(app.level->settings.extents.height) * 0.5F};
+    if (level::pick(reg, middle, 0.5F) == region)
+    {
+      report(app, Status::error("a region was picked ahead of the objects standing in it"));
+    }
+    if (level::pick_region(reg, middle) != region)
+    {
+      report(app, Status::error("the region covering the map was not picked by pick_region"));
+    }
+    app.entity = region;
+    app.smoke_check.tracks = reg.view<level::RegionTrack>().size();
+    if (app.smoke_check.tracks != 2UL)
+    {
+      report(app, Status::error("the region did not take both of its ambient tracks"));
+    }
+    break;
+  }
+  case 59: {
+    // Delete it the way the panel's row does: a confirmed PendingDelete through process_deletes
+    level::Registry& reg = app.level->registry;
+    const level::Entity region = level::find_region(reg, "smoke_region");
+    if (region == level::kNullEntity)
+    {
+      report(app, Status::error("the region is gone before it was deleted"));
+      break;
+    }
+    app.pending_delete =
+      PendingDelete{.kind = DeleteKind::kObject, .entity = region, .what = "region 'smoke_region'", .confirmed = true};
+    process_deletes(app);
+    if (level::find_region(reg, "smoke_region") != level::kNullEntity)
+    {
+      report(app, Status::error("the region survived its delete"));
+    }
+    if (!reg.view<level::RegionTrack>().empty())
+    {
+      report(app, Status::error("deleting the region left its ambient tracks behind"));
+    }
+    if (app.entity != level::kNullEntity)
+    {
+      report(app, Status::error("the deleted region is still selected"));
+    }
+    break;
+  }
+  case 60:
     // Quitting with unsaved changes asks first; Cancel keeps the editor open
     app.modified = true;
     request_exit(app);
@@ -3499,7 +3579,7 @@ void smoke(App& app)
       report(app, Status::error("quitting with unsaved changes did not ask first"));
     }
     break;
-  case 59:
+  case 61:
     // The prompt was drawn; choose Cancel
     if (!ImGui::IsPopupOpen("Unsaved changes") or app.exit)
     {
@@ -4172,6 +4252,7 @@ void file_action(App& app, FileAction action, const char* path)
     break;
   case FileAction::kAtlasImage:
   case FileAction::kSeedImage:
+  case FileAction::kRegionTrack:
     // Everything a project needs should live inside its folder, so a file from outside asks first
     // (see import_prompt). One already inside, or with no project to be inside of, is taken as is.
     request_import(app, action, path);

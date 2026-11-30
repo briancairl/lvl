@@ -1994,6 +1994,97 @@ bool portal_target(App& app, Portal& portal)
   return changed;
 }
 
+/**
+ * @brief Combo over the project's seasons, with "(every season)" for an empty name
+ *
+ * The empty choice is the point rather than a blank default: the game's per-season track table
+ * needs a track listed in every slot it should play in, and sums volumes per track, so a track in
+ * several slots holds a constant volume across a transition instead of fading. One row meaning
+ * "every season" is how always-on ambience is said once, and said correctly.
+ */
+bool season_combo(const char* label, const project::Project& project, Name& season)
+{
+  bool changed = false;
+  if (ImGui::BeginCombo(label, season.empty() ? "(every season)" : season.c_str()))
+  {
+    if (ImGui::Selectable("(every season)", season.empty()))
+    {
+      season.clear();
+      changed = true;
+    }
+    for (std::size_t i = 0; i < project.seasons.size(); ++i)
+    {
+      ImGui::PushID(static_cast<int>(i));
+      if (ImGui::Selectable(project.seasons[i].name.c_str(), season == project.seasons[i].name))
+      {
+        season = project.seasons[i].name;
+        changed = true;
+      }
+      ImGui::PopID();
+    }
+    ImGui::EndCombo();
+  }
+  return changed;
+}
+
+/// The ambient tracks of <code>region</code>: one row each, plus the button that adds one
+bool region_tracks(App& app, Entity region)
+{
+  Registry& reg = app.level->registry;
+  bool changed = false;
+  if (ImGui::SmallButton("Add track"))
+  {
+    create_region_track(reg, region, RegionTrack{});
+    changed = true;
+  }
+  for (auto [e, track] : reg.view<RegionTrack>().each())
+  {
+    if (track.region != region)
+    {
+      continue;
+    }
+    // The list's name as well as the row's, per the id rule: the portal and marker rows above push
+    // an entity id too, and a window may hold several such lists
+    ImGui::PushID("tracks");
+    ImGui::PushID(static_cast<int>(entt::to_integral(e)));
+    if (delete_button("Delete track"))
+    {
+      request_delete(
+        app,
+        PendingDelete{
+          .kind = DeleteKind::kObject,
+          .entity = e,
+          .what = format<128>("ambient track '%s'", project::file_name(track.track.view()).data())});
+    }
+    ImGui::SameLine();
+    // An outside file is copied into assets/audio, so the project stays movable as one folder
+    const std::string_view name = project::file_name(track.track.view());
+    if (ImGui::Button(
+          track.track.empty() ? "(no track)...##pick"
+                              : format<160>("%.*s##pick", static_cast<int>(name.size()), name.data())))
+    {
+      app.track_target = e;
+      open_file_dialog(app, FileAction::kRegionTrack);
+    }
+    if (!track.track.empty() and ImGui::IsItemHovered())
+    {
+      ImGui::SetTooltip("%s", track.track.c_str());
+    }
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(110.0F);
+    changed |= season_combo("##season", *app.project, track.season);
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(80.0F);
+    changed |= enum_combo("##daynight", track.day_night);
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(90.0F);
+    changed |= ImGui::SliderFloat("##level", &track.level, 0.0F, 1.0F, "%.2f");
+    ImGui::PopID();
+    ImGui::PopID();
+  }
+  return changed;
+}
+
 void objects_panel(App& app)
 {
   if (!ImGui::Begin("Objects & paths", &app.panels.objects))
@@ -2075,6 +2166,63 @@ void objects_panel(App& app)
       }
     }
     ImGui::TextDisabled("Tools: Node (N), Edge (K). Select a node, then 'Route from here' to preview routes.");
+  }
+
+  if (ImGui::CollapsingHeader("Regions", ImGuiTreeNodeFlags_DefaultOpen))
+  {
+    if (ImGui::SmallButton("Add region"))
+    {
+      // The whole map, because a catch-all covering everything is what a level needs first: the
+      // game asks every region in turn and weights it by how near the player is, and its statics
+      // have to stand in one
+      std::size_t count = 0;
+      for ([[maybe_unused]] auto [e, region] : reg.view<Region>().each())
+      {
+        ++count;
+      }
+      app.entity = create_region(
+        reg,
+        format<64>("region_%zu", count + 1),
+        Position{0.0F, 0.0F},
+        Extent{static_cast<float>(lv.settings.extents.width), static_cast<float>(lv.settings.extents.height)},
+        Region{});
+      changed = true;
+    }
+    ImGui::SameLine();
+    ImGui::TextDisabled("overlapping is normal; the game mixes them by proximity");
+    for (auto [e, label, region] : reg.view<Label, Region>().each())
+    {
+      std::size_t tracks = 0;
+      for (auto [track_e, track] : reg.view<RegionTrack>().each())
+      {
+        tracks += (track.region == e) ? 1 : 0;
+      }
+      ImGui::PushID("regions");
+      ImGui::PushID(static_cast<int>(entt::to_integral(e)));
+      if (delete_button("Delete region"))
+      {
+        request_delete(
+          app,
+          PendingDelete{
+            .kind = DeleteKind::kObject,
+            .entity = e,
+            .what = format<128>("region '%s'", label.name.c_str()),
+            .detail = format<256>("Its %zu ambient tracks are deleted too.", tracks)});
+      }
+      ImGui::PopID();
+      ImGui::PopID();
+      if (ImGui::Selectable(
+            format<128>(
+              "region: %s (%s, %zu tracks)##%u",
+              label.name.c_str(),
+              region.biome.empty() ? "no biome" : region.biome.c_str(),
+              tracks,
+              static_cast<unsigned>(e)),
+            app.entity == e))
+      {
+        app.entity = e;
+      }
+    }
   }
 
   if (ImGui::CollapsingHeader("Portals & markers", ImGuiTreeNodeFlags_DefaultOpen))
@@ -2164,6 +2312,20 @@ void objects_panel(App& app)
     {
       changed |= input_text("Type", marker->type);
     }
+    if (auto* region = reg.try_get<Region>(e); region != nullptr)
+    {
+      // A name, not a combo: it names a biome the game defines, which this editor does not know
+      changed |= input_text("Biome", region->biome);
+      ImGui::SeparatorText("Acoustics");
+      changed |= ImGui::SliderFloat("Delay wet", &region->delay.wet, 0.0F, 1.0F, "%.2f");
+      changed |= ImGui::SliderFloat("Delay time (s)", &region->delay.time_s, 0.0F, 2.0F, "%.3f");
+      changed |= ImGui::SliderFloat("Delay feedback", &region->delay.feedback, 0.0F, 0.95F, "%.2f");
+      changed |= ImGui::SliderFloat("Reverb wet", &region->reverb.wet, 0.0F, 1.0F, "%.2f");
+      changed |= ImGui::SliderFloat("Room size", &region->reverb.room_size, 0.0F, 1.0F, "%.2f");
+      changed |= ImGui::SliderFloat("Damping", &region->reverb.damping, 0.0F, 1.0F, "%.2f");
+      ImGui::SeparatorText("Ambient tracks");
+      changed |= region_tracks(app, e);
+    }
     if (auto* node = reg.try_get<PathNode>(e); node != nullptr)
     {
       ImGui::Text("Graph: %s", node->graph < lv.graphs.size() ? lv.graphs[node->graph].name.c_str() : "?");
@@ -2197,6 +2359,10 @@ void objects_panel(App& app)
       if (reg.all_of<PathNode>(e))
       {
         destroy_path_node(reg, e);
+      }
+      else if (reg.all_of<Region>(e))
+      {
+        destroy_region(reg, e);
       }
       else
       {

@@ -7,6 +7,8 @@
  * object is a set of plain-data components:
  *
  * - portal:     Position + Extent + Label + Portal
+ * - region:     Position + Extent + Label + Region (an area with a biome and ambient audio)
+ * - region track: RegionTrack (references its region entity, the way PathEdge references its nodes)
  * - path node:  Position + PathNode
  * - path edge:  PathEdge (references two path-node entities)
  * - marker:     Position + Label + Marker (spawn points, item drops, ...)
@@ -85,6 +87,81 @@ struct Portal
   bool interact = false;
 };
 
+/// Feedback delay-line parameters (mirrors gft's data::DelayParams). wet == 0 disables the stage.
+struct DelayParams
+{
+  /// Mix of delayed signal blended back into the output, in [0, 1]
+  float wet = 0.0F;
+  /// Delay time, in seconds
+  float time_s = 0.0F;
+  /// Feedback gain fed back into the delay line, in [0, 1)
+  float feedback = 0.0F;
+};
+
+/// Schroeder-style reverb parameters (mirrors gft's data::ReverbParams). wet == 0 disables it.
+struct ReverbParams
+{
+  /// Mix of reverberated signal blended back into the output, in [0, 1]
+  float wet = 0.0F;
+  /// Perceived room size, in [0, 1]
+  float room_size = 0.0F;
+  /// High-frequency damping applied to the reverb tail, in [0, 1]
+  float damping = 0.0F;
+};
+
+/// Half of the day/night cycle a thing applies to
+enum class DayNight : std::uint8_t
+{
+  kDay,
+  kNight,
+};
+
+/**
+ * @brief A rectangular area of the level with a climate identity and an acoustic character
+ *
+ * This is what the game reads to decide what a place *is*: which biome it follows and what it
+ * sounds like. It is deliberately a rectangle and deliberately an entity rather than an entry in a
+ * vector -- it has an area the user drags and resizes in the viewport, exactly as a portal does, so
+ * it is the same <code>Position + Extent + Label</code> composition.
+ *
+ * It is not the semantic layer. Regions overlap on purpose -- a catch-all covering the whole map
+ * with a temple and a tundra box inside it -- and the game mixes the overlapping ones by proximity
+ * rather than choosing one. Per-cell semantics are exclusive and so cannot express that.
+ */
+struct Region
+{
+  /// Names a game-side biome ("tundra", "temple"); empty = none, so the region follows the world
+  Name biome;
+  DelayParams delay;
+  ReverbParams reverb;
+};
+
+/**
+ * @brief One ambient track slot of a region
+ *
+ * Its own entity referencing its region, the way <code>PathEdge</code> references its endpoints and
+ * <code>PathNode</code> its graph: a region has any number of tracks and they are added and deleted
+ * one at a time.
+ *
+ * An empty <code>season</code> means **every** season, which is deliberate rather than a shortcut.
+ * The game's per-season track table requires a track to be listed in every slot it should play in,
+ * and it sums volumes per *track*, so one present in several slots holds a constant volume across a
+ * season transition instead of fading. So one row here expanding into every slot it covers is how
+ * "always-on ambience" is said once, and said correctly.
+ */
+struct RegionTrack
+{
+  /// The region this track belongs to
+  Entity region = kNullEntity;
+  /// Project-relative path of the audio asset
+  Path track;
+  /// Name of the season this plays in; empty = every season
+  Name season;
+  DayNight day_night = DayNight::kDay;
+  /// Volume, in [0, 1]
+  float level = 1.0F;
+};
+
 /// Index of a path graph within a level
 using GraphId = std::uint16_t;
 
@@ -139,6 +216,18 @@ struct Selected
 /// Creates a portal entity
 Entity create_portal(Registry& registry, std::string_view name, Position position, Extent extent, const Portal& portal);
 
+/// Creates a region entity
+Entity create_region(Registry& registry, std::string_view name, Position position, Extent extent, const Region& region);
+
+/// Creates an ambient-track entity belonging to <code>region</code> (asserts it is one)
+Entity create_region_track(Registry& registry, Entity region, const RegionTrack& track);
+
+/// Destroys a region and every track belonging to it
+void destroy_region(Registry& registry, Entity region);
+
+/// The region named <code>name</code>, or kNullEntity
+Entity find_region(const Registry& registry, std::string_view name);
+
 /// Creates a path node entity
 Entity create_path_node(Registry& registry, GraphId graph, Position position);
 
@@ -162,6 +251,17 @@ Entity find_portal(const Registry& registry, std::string_view name);
 Entity pick(const Registry& registry, Position p, float radius);
 
 /**
+ * @brief The entity whose area contains <code>p</code>, or whose position is nearest it, among
+ *        regions alone
+ *
+ * Regions are picked separately from everything else because a region is usually the largest area
+ * on the map -- a catch-all covering all of it is the ordinary case -- so letting one compete with
+ * the portals and markers standing inside it would make them unselectable. The smallest containing
+ * region wins, so a box nested in the catch-all can still be taken.
+ */
+Entity pick_region(const Registry& registry, Position p);
+
+/**
  * @brief Shortest path between two nodes of one graph (Dijkstra over edge length * cost)
  *
  * Writes the node sequence into <code>out</code> (empty if unreachable). Used to preview routes.
@@ -173,4 +273,9 @@ void shortest_path(const Registry& registry, Entity from, Entity to, memory::Vec
 template <> struct lvl::EnumNames<lvl::level::GraphKind>
 {
   static constexpr std::array<std::string_view, 4> kNames = {"road", "patrol", "river", "navigation"};
+};
+
+template <> struct lvl::EnumNames<lvl::level::DayNight>
+{
+  static constexpr std::array<std::string_view, 2> kNames = {"day", "night"};
 };

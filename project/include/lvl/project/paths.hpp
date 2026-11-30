@@ -16,6 +16,7 @@
  *     assets/
  *       atlases/               tileset atlas images, copied in on import
  *       images/                heightmap seed images and layer image imports
+ *       audio/                 ambient tracks a region names, copied in on import
  *     artifacts/               PNG exports: the full map, the mini-preview, layer images
  * </pre>
  *
@@ -63,10 +64,12 @@ enum class Folder : std::uint8_t
   kPaths,
   kAtlases,
   kImages,
+  /// Ambient audio a region's tracks name, copied in on import like an atlas
+  kAudio,
   kArtifacts,
 };
 
-inline constexpr std::size_t kFolderCount = 9;
+inline constexpr std::size_t kFolderCount = 10;
 
 /// Path of <code>folder</code> relative to the root ("levels", "assets/atlases", ... ; "" for kRoot)
 [[nodiscard]] std::string_view folder_path(Folder folder);

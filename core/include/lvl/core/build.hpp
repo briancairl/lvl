@@ -11,6 +11,12 @@ namespace lvl
 /**
  * @brief Editor version, written into every file so loaders can migrate old ones
  *
+ * 0.5 is the version regions came in: a level carries rectangular regions, each with a biome name,
+ * reverb/delay parameters and any number of ambient tracks, which is what the game reads to decide
+ * what a place is and what it sounds like. In binary they are appended after the layer headers
+ * rather than beside the other objects, because the block is positional and putting them where they
+ * belong by kind would move every byte after them -- so a 0.4 file simply has none.
+ *
  * 0.4 files a tile group under a folder, so a tileset's groups can be picked through as a tree. The
  * folder is appended to each group in binary, so a 0.3 file's groups are all at the top level.
  *
@@ -25,7 +31,7 @@ namespace lvl
  * happening quietly. Every 0.1 file still loads: it carries them, as they all did.
  */
 inline constexpr int kVersionMajor = 0;
-inline constexpr int kVersionMinor = 4;
+inline constexpr int kVersionMinor = 5;
 inline constexpr int kVersionPatch = 0;
 
 /// Packed version number: <code>major * 10000 + minor * 100 + patch</code>
