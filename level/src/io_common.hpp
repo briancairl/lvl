@@ -12,6 +12,7 @@
 #include <cstdint>
 
 // LVL
+#include "lvl/core/binary.hpp"
 #include "lvl/core/json.hpp"
 #include "lvl/core/memory.hpp"
 #include "lvl/level/io.hpp"
@@ -73,6 +74,7 @@ struct LayerHeader
   float range_min = 0.0F;
   float range_max = 1.0F;
   float contour_interval = 0.1F;
+  bool z_sorted = false;
 };
 
 LayerHeader header_of(const Layer& layer);
@@ -92,6 +94,10 @@ template <typename S> void serialize(S& s, LayerHeader& h)
   s.value4b(h.range_min);
   s.value4b(h.range_max);
   s.value4b(h.contour_interval);
+  if (binary::has_version(s, 600))
+  {
+    s.value1b(h.z_sorted);
+  }
 }
 
 /// Size in bytes of one cell of a layer of <code>kind</code>

@@ -105,7 +105,7 @@ allocations, GL/GLFW, `std::thread` bookkeeping, and `std::filesystem` in the fi
 | package | contents |
 |---|---|
 | `//core` | `logging` (`LVL_LOG_*`, `LVL_ASSERT*`, thread-safe line buffering, log history for the UI), `types` (`FixedString`, `overloaded`), `memory`, `file` (atomic `file::Writer`), `json`, `binary`, `jobs` (`parallel_for`, `Background<Job>`, `Progress`, seeded `random`), `image` |
-| `//level` | `model`: `Level`, `Grid<T>`, `Layer` (`LayerKind` → plane type), tileset slicing and metadata (`TileInfo`, properties, `SeasonalVariant`, `TileGroup` multi-tile stamps), `WfcRules` (side adjacency, plus corner adjacency when `diagonals` is set), `AutoTileRules` (terrains keyed on a neighbor pattern), `StepRules` (terrains keyed on the difference in height level), EnTT objects (portals, regions and their ambient tracks, markers, path nodes/edges). A `Level` is now its settings, layers, path graphs and objects: the tilesets its cells name, the catalogs they index, the seasons it follows and all three kinds of tile rules belong to its `//project`. `for_each_id_cell`/`count_id_cells` and the four `clear_tileset_refs` overloads (one per `Level`/`WfcRules`/`AutoTileRules`/`StepRules`) are the primitives the project drives them through, and `derive_collision`/`derive_materials`/`derive_semantics` take the `TileSets` they read. `io`: level/tileset/rules/path files in JSON and binary |
+| `//level` | `model`: `Level`, `Grid<T>`, `Layer` (`LayerKind` → plane type, plus `z_sorted`), tileset slicing and metadata (`TileInfo`, properties, `SeasonalVariant`, `TileGroup` multi-tile stamps), `WfcRules` (side adjacency, plus corner adjacency when `diagonals` is set), `AutoTileRules` (terrains keyed on a neighbor pattern), `StepRules` (terrains keyed on the difference in height level), EnTT objects (portals, regions and their ambient tracks, markers, path nodes/edges). A `Level` is now its settings, layers, path graphs and objects: the tilesets its cells name, the catalogs they index, the seasons it follows and all three kinds of tile rules belong to its `//project`. `for_each_id_cell`/`count_id_cells` and the four `clear_tileset_refs` overloads (one per `Level`/`WfcRules`/`AutoTileRules`/`StepRules`) are the primitives the project drives them through, and `derive_collision`/`derive_materials`/`derive_semantics` take the `TileSets` they read. `io`: level/tileset/rules/path files in JSON and binary |
 | `//project` | `paths`: the folder tree a project owns (`Folder`, `subfolder`/`resolve`/`relativize`, `ensure_tree`, `plan_copy`/`apply_copy` for copying an asset in). `model`: `Project` (the tilesets its levels draw from, the `RuleSet`s they auto-tile with (`find_rules`/`add_rules`/`intern_rules`/`rules_of`/`remove_rules`), the seasons they follow and the semantic/material catalogs their cells index, the tileset/rule-set files it owns, the `ScatterProfile`s its levels are populated from (`find_scatter`/`add_scatter`/`remove_scatter`/`add_scatter_object`/`remove_scatter_object`/`validate_scatter`), and a `LevelEntry` index of its member levels), `portal_link`. `io`: the `project.json` manifest |
 | `//procgen` | `noise` (heightmaps), `watershed` (erosion, flow routing, rivers/lakes/tunnels; a river's bed widens with the flow it gathers past the threshold and tapers into the terrain over its banks), `wfc` (solver), `autotile` (`paint_terrain`: a terrain and its border; `autotile`: the WFC-scored fallback), `fill` (`fill_masked`: a whole-map fill masked by the other layers), `scatter` (`scatter_groups`: tile groups placed over an area, whole and clear of each other), `steps` (`terrace`: a heightmap cut into whole levels; `tidy_levels`: squaring them into shapes the tiles can draw; `tile_steps`: the cliffs between them), `shape` (`apply_pyramid`: a mound stamped over a rectangle; `smooth_scalar`/`blurred_at`: a heightmap box-blurred) |
 | `//render` | `preview` (`colorize`: a layer as one RGBA pixel per cell, used by the editor's overlays, the layer export and the mini-preview; a tile's pixel is its atlas tile's alpha-weighted mean color with its mean *coverage* as the alpha, so a part-transparent tile lets the layers under it through there as it does when drawn from the atlas), `compose` (full map PNG, mini-preview, `export_layer_png`) |
@@ -1115,6 +1115,25 @@ stays movable as one folder.
 **`lvl::procgen::Region` is a different thing** -- the rectangle a generator works over -- and the
 two only meet in a file that imports both namespaces, where the procgen one is qualified.
 
+### Layers the game draws among its objects
+
+**`Layer::z_sorted` says a tile layer is drawn by depth among the game's objects rather than flat
+beneath them all.** Layer order is draw order, which settles every tile layer against every other
+one but says nothing about where the things standing on the map go: a ground or road layer is
+beneath them all, while a layer of tree canopies, roofs or doorways has to occlude whatever is
+behind it and be occluded by whatever is in front. That is a per-cell question answered by depth,
+and no amount of layer ordering expresses it.
+
+**It changes nothing in lvl**, which draws no objects to sort against. It is authored here anyway
+because which layer a canopy lives on is a fact about the level rather than a setting of whichever
+game reads it -- the same reason a region's biome is a level's business and not the game's. The
+editor shows it as a "Z-sorted" checkbox on a tile layer, with the explanation in its tooltip,
+since there is nothing to see in the viewport.
+
+It is the one field appended to the **layer header** in binary, which is positional, so it is
+guarded by `binary::has_version(s, 600)` and a 0.5 file's layers all read as flat -- which is what
+they were. In JSON it is an ordinary optional key.
+
 ### Deriving a layer from the tiles
 
 Three passes recompute a per-cell layer from what the tile layers' metadata says, so the data the
@@ -1283,7 +1302,9 @@ one check to mark required:
 - `//core`: logging (incl. no interleaving across threads, death tests on `cond:`), memory, JSON/binary
   serialization and file errors (including a file written before a field existed still reading, via
   the header version in the serializer's context), JSON zero-heap check, jobs/random, images.
-- `//level`: model operations (resize, derivation -- including collision replaced or only added to
+- `//level`: a layer's `z_sorted` flag travelling through both formats (one layer authored
+  z-sorted and the ground under it not, so both states round-trip); model operations (resize,
+  derivation -- including collision replaced or only added to
   (a cell blocked by hand surviving the additive pass and its wall outliving the tile, both going
   when the pass replaces, a hidden layer counting for neither, and a re-run reporting no change) and
   semantics squashed from chosen tile

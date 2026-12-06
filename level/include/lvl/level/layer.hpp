@@ -110,6 +110,20 @@ struct Layer
   float range_max = 1.0F;
   /// Scalar layers: iso-line spacing for Preview::kContours
   float contour_interval = 0.1F;
+  /**
+   * @brief Drawn among the game's objects, by depth, rather than flat underneath them
+   *
+   * Layer order is draw order, which settles every tile layer against every other one but says
+   * nothing about where the things standing on the map go. A ground or road layer is beneath them
+   * all; a layer of tree canopies, roofs or doorways has to occlude whatever is behind it and be
+   * occluded by whatever is in front, which is a per-cell question answered by depth and not by
+   * layer order at all.
+   *
+   * lvl does not draw objects, so this changes nothing in the editor -- it is authored here
+   * because which layer a canopy lives on is a fact about the level, not a setting of whichever
+   * game reads it.
+   */
+  bool z_sorted = false;
   LayerData data;
 };
 

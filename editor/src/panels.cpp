@@ -340,6 +340,19 @@ void layers_panel(App& app)
     {
       app.minimap_dirty = true;
     }
+    if (layer.kind == LayerKind::kTiles)
+    {
+      // Nothing to show for it here -- lvl draws no objects to sort against -- so the tooltip is
+      // what says why it exists. It is authored here because which layer a canopy lives on is a
+      // fact about the level rather than a setting of whichever game reads it.
+      if (ImGui::Checkbox("Z-sorted", &layer.z_sorted))
+      {
+        app.modified = true;
+      }
+      ImGui::SetItemTooltip("Drawn among the game's objects by depth, rather than flat beneath them.\n"
+                            "Turn it on for canopies, roofs and doorways -- anything that should\n"
+                            "pass in front of a character standing behind it.");
+    }
     if (layer.kind != LayerKind::kTiles)
     {
       if (is_scalar(layer.kind))

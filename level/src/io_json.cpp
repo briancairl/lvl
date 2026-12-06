@@ -82,6 +82,7 @@ void save(Json& j, const LayerHeader& h)
   json::write(j, "preview", h.preview);
   json::write(j, "range", std::array<float, 2>{h.range_min, h.range_max});
   json::write(j, "contour_interval", h.contour_interval);
+  json::write(j, "z_sorted", h.z_sorted);
 }
 
 bool load(json::Reader& r, const Json& j, LayerHeader& h)
@@ -96,6 +97,7 @@ bool load(json::Reader& r, const Json& j, LayerHeader& h)
   r.get_optional(j, "preview", h.preview);
   r.get_optional(j, "range", range);
   r.get_optional(j, "contour_interval", h.contour_interval);
+  r.get_optional(j, "z_sorted", h.z_sorted);
   h.range_min = range[0];
   h.range_max = range[1];
   return r.ok();

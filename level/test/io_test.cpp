@@ -102,6 +102,9 @@ protected:
     {
       ground.values[i] = (i % 5 == 0) ? kEmptyTile : TileRef{id, static_cast<TileIndex>(i % ts.tiles.size())};
     }
+    // A canopy layer draws among the game's objects; the ground under it does not, so both
+    // states of the flag travel through every round trip
+    level.layers[1].z_sorted = true;
     plane<MaskGrid>(level.layers[3]).at(4, 5) = collision::kSolid;
     const auto water = add_layer(level, LayerKind::kWater, "rivers");
     plane<ScalarGrid>(level.layers[water]).at(1, 2) = 0.5F;
@@ -235,6 +238,7 @@ protected:
       EXPECT_EQ(la.name, lb.name);
       EXPECT_EQ(la.kind, lb.kind);
       EXPECT_EQ(la.visible, lb.visible);
+      EXPECT_EQ(la.z_sorted, lb.z_sorted);
       EXPECT_EQ(la.preview, lb.preview);
       EXPECT_FLOAT_EQ(la.opacity, lb.opacity);
       std::visit(
