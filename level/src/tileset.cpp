@@ -197,6 +197,39 @@ void remove_group(TileSet& tileset, GroupId index)
   }
 }
 
+void apply_group_baselines(TileSet& tileset, const GroupId index)
+{
+  if (index >= tileset.groups.size())
+  {
+    return;
+  }
+  const TileGroup& group = tileset.groups[index];
+  const auto rows = static_cast<std::size_t>(group.size.height);
+  const auto columns = static_cast<std::size_t>(group.size.width);
+  const auto tile_height = tileset.slice.tile_height;
+  for (std::size_t row = 0; row < rows; ++row)
+  {
+    // How far below THIS row the group's bottom row ends, which is where the thing it draws
+    // meets the ground
+    const auto below = static_cast<std::int16_t>((rows - 1 - row) * static_cast<std::size_t>(tile_height));
+    for (std::size_t column = 0; column < columns; ++column)
+    {
+      const std::size_t cell = group.first + row * columns + column;
+      if (cell >= tileset.group_cells.size())
+      {
+        continue;
+      }
+      const TileIndex tile = tileset.group_cells[cell];
+      // A hole is not one of the group's tiles, so it gets no say
+      if (tile == kNoTileIndex or tile >= tileset.tiles.size())
+      {
+        continue;
+      }
+      tileset.tiles[tile].y_sort_offset = below;
+    }
+  }
+}
+
 namespace
 {
 

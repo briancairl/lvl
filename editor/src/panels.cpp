@@ -450,6 +450,9 @@ bool add_group_from_selection(App& app, TileSet& ts)
     report(app, Status::error("could not add tile group '%s'", app.group_name.c_str()));
     return false;
   }
+  // The footprint already knows which row each tile sits on, which is the one thing about a
+  // z-sort baseline that is tedious by hand
+  apply_group_baselines(ts, id);
   ts.groups[id].folder = app.group_folder;
   LVL_LOG_INFO() << "Tile group '" << app.group_name.c_str() << "' holds " << layout.extents.width << "x"
                  << layout.extents.height << " cells";
@@ -1429,6 +1432,17 @@ void tile_meta_panel(App& app)
   changed |= collision_edit("tile", info.collision);
   ImGui::SetNextItemWidth(110.0F);
   changed |= ImGui::DragFloat("Scatter weight", &info.scatter_weight, 0.05F, 0.0F, 1000.0F, "%.2f");
+  {
+    int baseline = info.y_sort_offset;
+    if (ImGui::DragInt("Z-sort baseline", &baseline, 1.0F, -512, 512, "%d px below"))
+    {
+      info.y_sort_offset = static_cast<std::int16_t>(baseline);
+      changed = true;
+    }
+    ImGui::SetItemTooltip("On a z-sorted layer, how far below this tile's own bottom edge the thing it\n"
+                          "draws meets the ground. 0 is the tile's own bottom edge. Taking a tile group\n"
+                          "from the palette fills these in from its footprint.");
+  }
   if (ImGui::IsItemHovered())
   {
     ImGui::SetTooltip("How often a scattered fill (Generate > Fill) picks this tile, against the others it is "

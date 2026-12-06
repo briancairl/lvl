@@ -66,6 +66,27 @@ struct TileInfo
   /// How often a scattered fill picks this tile, relative to the others it is scattered with
   /// (see procgen::fill_masked); 0 keeps it out of a scatter without hiding it
   float scatter_weight = 1.0F;
+  /**
+   * @brief Pixels BELOW this tile's own bottom edge at which the thing it belongs to meets the
+   *        ground -- what a game sorts it by on a z-sorted layer
+   *
+   * A drawn thing is sorted by where it touches the ground: a character by its feet, a tree by
+   * the base of its trunk. For a sprite that is one object, that is its own bottom edge, and 0 is
+   * right. For a tile it usually is not: a tree three cells tall is three tiles, and sorting each
+   * by its own bottom edge gives the object three different depths sixteen pixels apart, so a
+   * character standing behind it is drawn in front of the rows above their feet and behind the
+   * rows below -- their head pops out through the canopy.
+   *
+   * So the rows of one object share a baseline by each saying how far below itself that baseline
+   * lies: 32, 16 and 0 for the three rows of that tree. (Godot's per-tile "Y Sort Origin" is the
+   * same idea measured from the other edge.) <code>apply_group_baselines</code> fills these in
+   * from a tile group's footprint, which is where the row of each tile is already known.
+   *
+   * 0 -- the default, and what every tile of a file written before this existed reads as -- means
+   * the tile's own bottom edge, which is what a single-cell tile wants and what the whole tileset
+   * did before.
+   */
+  std::int16_t y_sort_offset = 0;
 };
 
 /// A free-form key/value property of a tile ("damage" = "5", "animated" = "water", ...)
@@ -241,6 +262,20 @@ GroupId set_group(TileSet& tileset, std::string_view name, Extents size, const T
 
 /// Removes group <code>index</code>, compacting the cell table the later groups span into
 void remove_group(TileSet& tileset, GroupId index);
+
+/**
+ * @brief Gives every tile of group <code>index</code> the baseline of the group's bottom row
+ *
+ * A group's footprint already says which row each of its tiles sits on, which is exactly what
+ * <code>TileInfo::y_sort_offset</code> needs and the one thing tedious to work out by hand. The
+ * offsets are written onto the TILES, so a tile used by two groups at different heights takes
+ * the last one applied -- the cost of the offset living on the tile rather than on a placement,
+ * and the same trade other editors make.
+ *
+ * Holes are skipped. Call it after <code>set_group</code>; it is deliberately separate, so taking
+ * a group from the palette is still just the tiles it names.
+ */
+void apply_group_baselines(TileSet& tileset, GroupId index);
 
 /**
  * @brief Makes <code>tileset</code>'s groups consistent with its cell table and its tile count

@@ -45,6 +45,10 @@ template <typename S> void serialize(S& s, TileInfo& v)
   s.value1b(v.collision);
   s.value1b(v.hidden);
   s.value4b(v.scatter_weight);
+  if (binary::has_version(s, 700))
+  {
+    s.value2b(v.y_sort_offset);
+  }
 }
 
 template <typename S> void serialize(S& s, StepTerrain& v)

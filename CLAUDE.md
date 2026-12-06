@@ -1134,6 +1134,27 @@ It is the one field appended to the **layer header** in binary, which is positio
 guarded by `binary::has_version(s, 600)` and a 0.5 file's layers all read as flat -- which is what
 they were. In JSON it is an ordinary optional key.
 
+**`TileInfo::y_sort_offset` is what a sorted layer is sorted BY**, and the flag is not much use
+without it. A drawn thing is sorted by where it touches the ground -- a character by its feet, a
+tree by the base of its trunk -- and for a tile that is usually not its own bottom edge. A tree
+three cells tall is three tiles, so sorting each by its own edge gives one object three depths a
+tile apart: a character standing behind it comes out in front of the rows above their feet and
+behind the rows below, and their head pops out through the canopy. The offset is how far **below
+its own bottom edge** a tile's object meets the ground, so the rows of one object share a
+baseline and sort as one thing: 32, 16 and 0 down that tree. Godot's per-tile "Y Sort Origin" is
+the same idea measured from the other edge.
+
+0 means the tile's own bottom edge, which is what a single-cell tile wants and what every tile of
+an older file reads as. The offset lives on the **tile**, so a tile used by two objects at
+different heights takes the last baseline applied -- the cost of not recording it per placement,
+and the same trade other editors make.
+
+**`apply_group_baselines` is what makes it bearable to author.** A tile group's footprint already
+says which row each of its tiles is on, which is the one thing about a baseline that is tedious
+by hand, so taking a group from the palette fills them in (holes excepted -- a hole is not one of
+the group's tiles). It is a separate call rather than part of `set_group`, so the model function
+still only does what it says. The Tile metadata panel has the field for anything hand-placed.
+
 ### Deriving a layer from the tiles
 
 Three passes recompute a per-cell layer from what the tile layers' metadata says, so the data the
@@ -1302,7 +1323,9 @@ one check to mark required:
 - `//core`: logging (incl. no interleaving across threads, death tests on `cond:`), memory, JSON/binary
   serialization and file errors (including a file written before a field existed still reading, via
   the header version in the serializer's context), JSON zero-heap check, jobs/random, images.
-- `//level`: a layer's `z_sorted` flag travelling through both formats (one layer authored
+- `//level`: a tile's `y_sort_offset` travelling through both formats, and
+  `apply_group_baselines` giving each row of a group's footprint the baseline of its bottom row
+  (holes skipped, another group's tiles untouched); a layer's `z_sorted` flag travelling through both formats (one layer authored
   z-sorted and the ground under it not, so both states round-trip); model operations (resize,
   derivation -- including collision replaced or only added to
   (a cell blocked by hand surviving the additive pass and its wall outliving the tile, both going

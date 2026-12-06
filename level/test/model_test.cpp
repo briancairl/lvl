@@ -114,6 +114,19 @@ TEST_F(LevelModel, TileGroupsSpanOneCellTable)
   EXPECT_EQ(ts.groups[b].first, 4U);
   EXPECT_EQ(group_cell(ts, ts.groups[a], 1, 1), 9);
   EXPECT_EQ(group_cell(ts, ts.groups[b], 0, 0), kNoTileIndex);
+
+  // The footprint says which row each tile is on, which is the z-sort baseline: the bottom row
+  // meets the ground at its own edge, the row above it sixteen pixels lower down. A hole is not
+  // one of the group's tiles, so the tile it would have named keeps whatever it had.
+  apply_group_baselines(ts, b);
+  EXPECT_EQ(ts.tiles[2].y_sort_offset, 16);  // top row, one row above the base
+  EXPECT_EQ(ts.tiles[10].y_sort_offset, 0);  // bottom row
+  EXPECT_EQ(ts.tiles[11].y_sort_offset, 0);
+  EXPECT_EQ(ts.tiles[12].y_sort_offset, 0);
+  EXPECT_EQ(ts.tiles[0].y_sort_offset, 0) << "a tile of another group is untouched";
+  apply_group_baselines(ts, a);
+  EXPECT_EQ(ts.tiles[0].y_sort_offset, 16);
+  EXPECT_EQ(ts.tiles[8].y_sort_offset, 0);
   EXPECT_EQ(group_cell(ts, ts.groups[b], 1, 0), 2);
   EXPECT_EQ(group_cell(ts, ts.groups[b], 2, 1), 12);
   // Outside the footprint is a hole, not a read of the next group's cells

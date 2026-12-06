@@ -17,6 +17,11 @@ namespace lvl
  * rather than beside the other objects, because the block is positional and putting them where they
  * belong by kind would move every byte after them -- so a 0.4 file simply has none.
  *
+ * 0.7 gives a tile a y_sort_offset: how far below its own bottom edge the thing it draws meets
+ * the ground, so the rows of one multi-cell object share a baseline and sort as one thing. It is
+ * appended to the tile block in binary, so a 0.6 file's tiles all read as 0 -- their own bottom
+ * edge, which is what they were sorted by.
+ *
  * 0.6 gives a layer a z_sorted flag: whether a game drawing this level should draw that layer
  * among its objects by depth rather than flat underneath them. It is appended to the layer header
  * in binary, so a 0.5 file's layers are all flat, which is what they were.
@@ -35,7 +40,7 @@ namespace lvl
  * happening quietly. Every 0.1 file still loads: it carries them, as they all did.
  */
 inline constexpr int kVersionMajor = 0;
-inline constexpr int kVersionMinor = 6;
+inline constexpr int kVersionMinor = 7;
 inline constexpr int kVersionPatch = 0;
 
 /// Packed version number: <code>major * 10000 + minor * 100 + patch</code>
