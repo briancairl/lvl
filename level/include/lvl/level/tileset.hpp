@@ -87,6 +87,24 @@ struct TileInfo
    * did before.
    */
   std::int16_t y_sort_offset = 0;
+  /**
+   * @brief Drawn beneath the game's objects even where its layer is z-sorted
+   *
+   * A z-sorted layer is sorted as a whole, and that is the right unit for the tiles that stand up
+   * off the ground -- a trunk, a wall, a canopy. It is the wrong unit for the parts of those same
+   * objects that lie ON the ground: the skirt of grass around a tree's base, a doorstep, the shadow
+   * under a rock. Those are drawn at the object's own baseline, so a character standing on them
+   * sorts behind them and is hidden by ground they are standing on.
+   *
+   * Splitting them onto an unsorted layer would work and is a poor way to author it: it is the same
+   * object, taken from the palette as one group, and it would have to be stamped twice onto two
+   * layers kept in step by hand. So the exception is per tile instead, and the tiles that are flat
+   * ground say so.
+   *
+   * This is an override of the layer's flag, not a second depth: such a tile is drawn in the pass
+   * beneath the objects, where the layer's own order against the other layers still settles it.
+   */
+  bool beneath = false;
 };
 
 /// A free-form key/value property of a tile ("damage" = "5", "animated" = "water", ...)
@@ -165,6 +183,8 @@ struct TileEdit
   bool hidden = false;
   bool set_scatter_weight = false;
   float scatter_weight = 1.0F;
+  bool set_beneath = false;
+  bool beneath = false;
   /// Sets property <code>property_key</code> to <code>property_value</code>
   bool set_property = false;
   /// Removes property <code>property_key</code>

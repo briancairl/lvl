@@ -1868,6 +1868,8 @@ void smoke(App& app)
     app.batch = level::TileEdit{
       .set_collision = true,
       .collision = level::collision::kSolid,
+      .set_beneath = true,
+      .beneath = true,
       .set_property = true,
       .property_key = "batch",
       .property_value = "yes"};
@@ -1878,7 +1880,9 @@ void smoke(App& app)
     }
     for (const level::TileIndex t : tiles)
     {
-      if (ts.tiles[t].collision != level::collision::kSolid or level::find_property(ts, t, "batch") == nullptr)
+      if (
+        ts.tiles[t].collision != level::collision::kSolid or !ts.tiles[t].beneath or
+        level::find_property(ts, t, "batch") == nullptr)
       {
         report(app, Status::error("the batch edit did not apply"));
       }

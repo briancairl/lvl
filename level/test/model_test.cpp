@@ -301,6 +301,15 @@ TEST_F(LevelModel, BatchTileEditWritesOnlyTheFieldsItIsGiven)
   EXPECT_FLOAT_EQ(ts.tiles[2].scatter_weight, 0.25F);
   EXPECT_FLOAT_EQ(ts.tiles[1].scatter_weight, 1.0F);
 
+  // Marking a whole row of an object as flat ground, which is what this one is for
+  const TileEdit underfoot{.set_beneath = true, .beneath = true};
+  EXPECT_EQ(apply_edit(ts, underfoot, tiles, 3), 2UL);
+  EXPECT_TRUE(ts.tiles[0].beneath);
+  EXPECT_TRUE(ts.tiles[2].beneath);
+  EXPECT_FALSE(ts.tiles[1].beneath) << "a tile the edit does not name";
+  EXPECT_EQ(apply_edit(ts, reweigh, tiles, 3), 2UL);
+  EXPECT_TRUE(ts.tiles[0].beneath) << "an edit that does not carry it leaves it alone";
+
   const TileEdit remove{.clear_property = true, .property_key = "sound"};
   EXPECT_EQ(apply_edit(ts, remove, tiles, 3), 2UL);
   EXPECT_TRUE(ts.properties.empty());

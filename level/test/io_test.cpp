@@ -84,6 +84,8 @@ protected:
     ts.tiles[4].scatter_weight = 0.25F;
     // A tile whose object continues two rows below it, so the baseline travels
     ts.tiles[5].y_sort_offset = 32;
+    // The row of that object that lies flat on the ground, drawn under the game's objects
+    ts.tiles[7].beneath = true;
     ts.properties.push_back(TileProperty{.tile = 3, .key = "damage", .value = "2"});
     set_seasonal_variant(ts, SeasonalVariant{.tile = 3, .season = "winter", .alternate = 11, .material = snow});
     // Two tile groups, the second with holes where its bounding box is not part of the thing
@@ -291,6 +293,8 @@ protected:
     EXPECT_FLOAT_EQ(tb.tiles[4].scatter_weight, 0.25F);
     EXPECT_FLOAT_EQ(tb.tiles[3].scatter_weight, 1.0F);
     EXPECT_EQ(tb.tiles[5].y_sort_offset, 32);
+    EXPECT_TRUE(tb.tiles[7].beneath);
+    EXPECT_FALSE(tb.tiles[5].beneath);
     EXPECT_EQ(tb.tiles[3].y_sort_offset, 0);
     ASSERT_EQ(tb.properties.size(), 1UL);
     EXPECT_EQ(tb.properties[0].value, ta.properties[0].value);

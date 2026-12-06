@@ -254,7 +254,8 @@ void save_tileset(Json& j, const project::Project& project, const TileSet& ts)
     const TileInfo& info = ts.tiles[i];
     if (
       info.name.empty() and info.semantic == kNoSemantic and info.material == kNoMaterial and
-      info.collision == collision::kNone and !info.hidden and info.scatter_weight == 1.0F and info.y_sort_offset == 0)
+      info.collision == collision::kNone and !info.hidden and info.scatter_weight == 1.0F and
+      info.y_sort_offset == 0 and !info.beneath)
     {
       continue;
     }
@@ -287,6 +288,10 @@ void save_tileset(Json& j, const project::Project& project, const TileSet& ts)
     if (info.y_sort_offset != 0)
     {
       json::write(t, "y_sort_offset", info.y_sort_offset);
+    }
+    if (info.beneath)
+    {
+      json::write(t, "beneath", info.beneath);
     }
     tiles.push_back(std::move(t));
   }
@@ -408,6 +413,7 @@ bool load_tileset(json::Reader& r, const Json& j, project::Project& project, Til
     r.get_optional(t, "hidden", info.hidden);
     r.get_optional(t, "scatter_weight", info.scatter_weight);
     r.get_optional(t, "y_sort_offset", info.y_sort_offset);
+    r.get_optional(t, "beneath", info.beneath);
     if (!r.ok())
     {
       return false;

@@ -1155,6 +1155,22 @@ by hand, so taking a group from the palette fills them in (holes excepted -- a h
 the group's tiles). It is a separate call rather than part of `set_group`, so the model function
 still only does what it says. The Tile metadata panel has the field for anything hand-placed.
 
+**`TileInfo::beneath` is the exception to the layer's flag**, for the parts of an object that lie
+flat on the ground. A z-sorted layer is sorted as a whole, which is the right unit for the tiles
+that stand up off the ground -- a trunk, a wall, a canopy -- and the wrong one for the skirt of
+grass around a tree's base, a doorstep, the shadow under a rock. Those are drawn at the object's
+own baseline, so a character standing on them sorts behind them and is hidden by ground they are
+standing on. A tile that says `beneath` is drawn in the pass under the objects instead, where its
+layer's order against the other layers still settles it -- so this is an override of the layer's
+flag rather than a second depth.
+
+Splitting those tiles onto an unsorted layer would work and is a poor way to author it: it is the
+same object, taken from the palette as one group, and it would have to be stamped twice onto two
+layers kept in step by hand. So the exception is per tile, which is also how it reaches a game:
+it is read from the tile's metadata exactly as the baseline is. The Tile metadata panel has the
+checkbox, and the **batch edit** carries it, since what gets marked is usually a whole row of
+tiles at once.
+
 ### Deriving a layer from the tiles
 
 Three passes recompute a per-cell layer from what the tile layers' metadata says, so the data the
@@ -1323,9 +1339,11 @@ one check to mark required:
 - `//core`: logging (incl. no interleaving across threads, death tests on `cond:`), memory, JSON/binary
   serialization and file errors (including a file written before a field existed still reading, via
   the header version in the serializer's context), JSON zero-heap check, jobs/random, images.
-- `//level`: a tile's `y_sort_offset` travelling through both formats, and
+- `//level`: a tile's `y_sort_offset` and its `beneath` flag travelling through both formats, and
   `apply_group_baselines` giving each row of a group's footprint the baseline of its bottom row
-  (holes skipped, another group's tiles untouched); a layer's `z_sorted` flag travelling through both formats (one layer authored
+  (holes skipped, another group's tiles untouched), and a batch edit marking a row of tiles
+  `beneath` while leaving the tiles it does not name alone and an edit that does not carry the
+  field leaving it as it was; a layer's `z_sorted` flag travelling through both formats (one layer authored
   z-sorted and the ground under it not, so both states round-trip); model operations (resize,
   derivation -- including collision replaced or only added to
   (a cell blocked by hand surviving the additive pass and its wall outliving the tile, both going
@@ -1438,7 +1456,7 @@ one check to mark required:
   level, generators (incl. water-shedding leaving river beds more than one cell across, WFC with
   corner rules, the adjacency rules window and the neighbor
   editor), undo/redo, save/load
-  in both formats, all exports, a style profile save/load, deletes, a batch tile edit, adjacency rules and
+  in both formats, all exports, a style profile save/load, deletes, a batch tile edit (which also marks the tiles drawn beneath the objects), adjacency rules and
   batch constraints from a palette selection, the file dialog, reopening the newest recent level, a
   multi-tile paint stamp, the palette overlays drawn over a tile that has a semantic type, a material
   and collision and over one that has none of them, a tile group made out of the palette selection, chosen, stamped holes and

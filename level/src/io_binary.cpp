@@ -49,6 +49,10 @@ template <typename S> void serialize(S& s, TileInfo& v)
   {
     s.value2b(v.y_sort_offset);
   }
+  if (binary::has_version(s, 800))
+  {
+    s.value1b(v.beneath);
+  }
 }
 
 template <typename S> void serialize(S& s, StepTerrain& v)

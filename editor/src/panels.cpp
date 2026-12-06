@@ -1338,6 +1338,7 @@ void batch_edit_section(App& app, TileSet& ts)
     edit.collision = info.collision;
     edit.hidden = info.hidden;
     edit.scatter_weight = info.scatter_weight;
+    edit.beneath = info.beneath;
   }
   if (ImGui::IsItemHovered())
   {
@@ -1364,6 +1365,8 @@ void batch_edit_section(App& app, TileSet& ts)
     ImGui::SetNextItemWidth(110.0F);
     ImGui::DragFloat("Scatter weight##batch", &edit.scatter_weight, 0.05F, 0.0F, 1000.0F, "%.2f");
   });
+  batch_field(
+    "##batch_beneath", edit.set_beneath, [&] { ImGui::Checkbox("Drawn beneath objects##batch", &edit.beneath); });
   // A property is either set to a value or removed by key
   if (batch_field("##batch_property", edit.set_property, [&] {
         ImGui::SetNextItemWidth(110.0F);
@@ -1432,8 +1435,11 @@ void tile_meta_panel(App& app)
   changed |= collision_edit("tile", info.collision);
   ImGui::SetNextItemWidth(110.0F);
   changed |= ImGui::DragFloat("Scatter weight", &info.scatter_weight, 0.05F, 0.0F, 1000.0F, "%.2f");
+  ImGui::SetItemTooltip("How often a scattered fill (Generate > Fill) picks this tile, against the others it is\n"
+                        "scattered with: 2 is picked twice as often as 1, and 0 keeps it out of the scatter.");
   {
     int baseline = info.y_sort_offset;
+    ImGui::SetNextItemWidth(110.0F);
     if (ImGui::DragInt("Z-sort baseline", &baseline, 1.0F, -512, 512, "%d px below"))
     {
       info.y_sort_offset = static_cast<std::int16_t>(baseline);
@@ -1443,11 +1449,10 @@ void tile_meta_panel(App& app)
                           "draws meets the ground. 0 is the tile's own bottom edge. Taking a tile group\n"
                           "from the palette fills these in from its footprint.");
   }
-  if (ImGui::IsItemHovered())
-  {
-    ImGui::SetTooltip("How often a scattered fill (Generate > Fill) picks this tile, against the others it is "
-                      "scattered with: 2 is picked twice as often as 1, and 0 keeps it out of the scatter.");
-  }
+  changed |= ImGui::Checkbox("Drawn beneath objects", &info.beneath);
+  ImGui::SetItemTooltip("Draw this tile under the game's objects even on a z-sorted layer -- for the parts\n"
+                        "of an object that lie flat on the ground, like the skirt around a tree's base,\n"
+                        "which a character should walk over rather than be hidden by.");
 
   ImGui::SeparatorText("Properties");
   for (std::size_t i = 0; i < ts.properties.size(); ++i)
