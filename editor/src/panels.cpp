@@ -1137,6 +1137,26 @@ void tilesets_panel(App& app)
     ImGui::SetTooltip("Opens the Tile groups window: this tileset's named multi-tile stamps");
   }
   ImGui::SameLine();
+  // The split tool works on the palette selection too, and is reached from beside the palette for
+  // the same reason the groups are
+  if (ImGui::Button("Split tiles..."))
+  {
+    app.split.open = true;
+    if (app.selection.count > 0)
+    {
+      if (const Status s = take_split_selection(app); !s.ok)
+      {
+        report(app, s);
+      }
+    }
+    ImGui::SetWindowFocus("Split tiles");
+  }
+  if (ImGui::IsItemHovered())
+  {
+    ImGui::SetTooltip("Opens the Split tiles window, taking the palette selection: cut the flat\n"
+                      "ground out of these tiles so a game can draw it under its characters");
+  }
+  ImGui::SameLine();
   ImGui::TextDisabled("%zu group%s (shift+G: new)", ts.groups.size(), ts.groups.size() == 1 ? "" : "s");
   // Shift+G asks for a group out of the palette selection without leaving this panel, which is
   // where the selection is made. It belongs to the panel rather than to the global shortcuts
@@ -1453,6 +1473,20 @@ void tile_meta_panel(App& app)
   ImGui::SetItemTooltip("Draw this tile under the game's objects even on a z-sorted layer -- for the parts\n"
                         "of an object that lie flat on the ground, like the skirt around a tree's base,\n"
                         "which a character should walk over rather than be hidden by.");
+  if (info.beneath_tile != kNoTileIndex)
+  {
+    ImGui::Text("Ground part: tile %u", static_cast<unsigned>(info.beneath_tile));
+    ImGui::SetItemTooltip("The flat-ground pixels split out of this tile into a tile of their own, drawn\n"
+                          "beneath the game's objects at the same cell. Made by the split tool; the\n"
+                          "editor draws the two together, so the map looks as it always did.");
+    ImGui::SameLine();
+    if (ImGui::SmallButton("Unlink##beneath_tile"))
+    {
+      info.beneath_tile = kNoTileIndex;
+      changed = true;
+    }
+    ImGui::SetItemTooltip("Stop drawing that tile under this one. It stays in the atlas.");
+  }
 
   ImGui::SeparatorText("Properties");
   for (std::size_t i = 0; i < ts.properties.size(); ++i)

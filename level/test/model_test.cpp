@@ -90,6 +90,29 @@ TEST_F(LevelModel, SlicingAndSeasonalVariants)
   EXPECT_EQ(lookup[3], 3);
 }
 
+TEST_F(LevelModel, ResliceDropsAGroundTileThatIsGone)
+{
+  TileSets tilesets = memory::make_vector<TileSet>(arena);
+  tilesets.emplace_back(arena);
+  auto& ts = tilesets.back();
+  ts.slice = SliceParams{.tile_width = 16, .tile_height = 16};
+  ts.image_width = 16 * 8;
+  ts.image_height = 16 * 4;
+  reslice(ts);
+  ASSERT_EQ(ts.tiles.size(), 32UL);
+
+  // A tile whose ground was split into one of the rows the split appended
+  ts.tiles[3].beneath_tile = 30;
+  ts.tiles[4].beneath_tile = 2;
+
+  // The atlas shrinks back, so the appended row is no longer there to point at
+  ts.image_height = 16 * 2;
+  reslice(ts);
+  ASSERT_EQ(ts.tiles.size(), 16UL);
+  EXPECT_EQ(ts.tiles[3].beneath_tile, kNoTileIndex) << "a ground tile the atlas no longer has";
+  EXPECT_EQ(ts.tiles[4].beneath_tile, 2) << "one it still has is kept";
+}
+
 TEST_F(LevelModel, TileGroupsSpanOneCellTable)
 {
   TileSets tilesets = memory::make_vector<TileSet>(arena);
@@ -309,6 +332,16 @@ TEST_F(LevelModel, BatchTileEditWritesOnlyTheFieldsItIsGiven)
   EXPECT_FALSE(ts.tiles[1].beneath) << "a tile the edit does not name";
   EXPECT_EQ(apply_edit(ts, reweigh, tiles, 3), 2UL);
   EXPECT_TRUE(ts.tiles[0].beneath) << "an edit that does not carry it leaves it alone";
+
+  // Pointing a row of tiles at the ground cut out of them. The index is the same for all three
+  // only because this is a batch edit; the split tool gives each tile its own
+  const TileEdit grounded{.set_beneath_tile = true, .beneath_tile = 5};
+  EXPECT_EQ(apply_edit(ts, grounded, tiles, 3), 2UL);
+  EXPECT_EQ(ts.tiles[0].beneath_tile, 5);
+  EXPECT_EQ(ts.tiles[2].beneath_tile, 5);
+  EXPECT_EQ(ts.tiles[1].beneath_tile, kNoTileIndex) << "a tile the edit does not name";
+  EXPECT_EQ(apply_edit(ts, reweigh, tiles, 3), 2UL);
+  EXPECT_EQ(ts.tiles[0].beneath_tile, 5) << "an edit that does not carry it leaves it alone";
 
   const TileEdit remove{.clear_property = true, .property_key = "sound"};
   EXPECT_EQ(apply_edit(ts, remove, tiles, 3), 2UL);

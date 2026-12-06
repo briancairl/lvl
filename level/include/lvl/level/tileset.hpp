@@ -53,6 +53,9 @@ struct TileRect
   int height = 0;
 };
 
+/// No tile: a group cell that stamps nothing, or a tile with no ground part split out of it
+inline constexpr TileIndex kNoTileIndex = std::numeric_limits<TileIndex>::max();
+
 /// Metadata of one tile
 struct TileInfo
 {
@@ -105,6 +108,30 @@ struct TileInfo
    * beneath the objects, where the layer's own order against the other layers still settles it.
    */
   bool beneath = false;
+  /**
+   * @brief The ground part of this tile, cut out into a tile of its own and drawn beneath the
+   *        game's objects at the same cell
+   *
+   * <code>beneath</code> covers a tile that is flat ground entire. It cannot cover the commoner
+   * case, which is a tile that is flat ground AND something standing up off it in the same
+   * sixteen pixels: in the tilesets these sprites come from, a tree's bottom row is leaves and
+   * trunk drawn over the pale skirt of grass the tree stands on, and the two are one image. Marked
+   * <code>beneath</code>, the leaves go under the character too; left alone, the skirt is painted
+   * over the feet of a character standing on it.
+   *
+   * So the ground pixels are cut out of the atlas into a tile of their own (the editor's split
+   * tool does this), and the tile they came from names it here. A game draws that tile at the same
+   * cell in the pass beneath its objects and this tile in the sorted pass, which is the one thing
+   * a single tile cannot otherwise say: the same sixteen pixels at two depths.
+   *
+   * The ground tile is one of THIS tileset's, so a tileset handed to another project takes the
+   * halves of its tiles with it -- which is also why the split appends rows to the atlas rather
+   * than writing a second one: appending preserves every existing index, so no level that already
+   * names these tiles has to be rewritten.
+   *
+   * <code>kNoTileIndex</code>, the default, means nothing was split out of this tile.
+   */
+  TileIndex beneath_tile = kNoTileIndex;
 };
 
 /// A free-form key/value property of a tile ("damage" = "5", "animated" = "water", ...)
@@ -130,9 +157,6 @@ struct SeasonalVariant
 using GroupId = std::uint16_t;
 
 inline constexpr GroupId kNoGroup = std::numeric_limits<GroupId>::max();
-
-/// A group cell that holds no tile: stamping it leaves whatever is under it alone
-inline constexpr TileIndex kNoTileIndex = std::numeric_limits<TileIndex>::max();
 
 /// Widest/tallest a group may be, in cells
 inline constexpr int kMaxGroupExtent = 64;
@@ -185,6 +209,8 @@ struct TileEdit
   float scatter_weight = 1.0F;
   bool set_beneath = false;
   bool beneath = false;
+  bool set_beneath_tile = false;
+  TileIndex beneath_tile = kNoTileIndex;
   /// Sets property <code>property_key</code> to <code>property_value</code>
   bool set_property = false;
   /// Removes property <code>property_key</code>

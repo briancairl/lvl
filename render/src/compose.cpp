@@ -229,17 +229,25 @@ Status compose(
           }
           continue;
         }
-        const TileRect r = tile_rect(ts.slice, atlas->width, atlas->height, drawn);
-        for (int py = 0; py < ppc; ++py)
-        {
-          const int sy = std::min(r.y + py * r.height / ppc, atlas->height - 1);
-          for (int px = 0; px < ppc; ++px)
+        const auto blit = [&](const TileIndex which) {
+          const TileRect r = tile_rect(ts.slice, atlas->width, atlas->height, which);
+          for (int py = 0; py < ppc; ++py)
           {
-            const int sx = std::min(r.x + px * r.width / ppc, atlas->width - 1);
-            Rgba& dst = out.at(cx * ppc + px, cy * ppc + py);
-            dst = image::blend(dst, atlas->at(sx, sy), layer.opacity);
+            const int sy = std::min(r.y + py * r.height / ppc, atlas->height - 1);
+            for (int px = 0; px < ppc; ++px)
+            {
+              const int sx = std::min(r.x + px * r.width / ppc, atlas->width - 1);
+              Rgba& dst = out.at(cx * ppc + px, cy * ppc + py);
+              dst = image::blend(dst, atlas->at(sx, sy), layer.opacity);
+            }
           }
+        };
+        // The ground part split out of this tile goes down first; see TileInfo::beneath_tile
+        if (drawn < ts.tiles.size() and ts.tiles[drawn].beneath_tile != kNoTileIndex)
+        {
+          blit(ts.tiles[drawn].beneath_tile);
         }
+        blit(drawn);
       }
     }
     if (season != nullptr)

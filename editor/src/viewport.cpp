@@ -452,11 +452,21 @@ void draw_layers(App& app, const Canvas& cv)
             continue;
           }
           const TileSet& ts = pr.tilesets[t.tileset];
-          const TileRect r = tile_rect(ts.slice, tex.width, tex.height, drawn);
-          const ImVec2 uv0{static_cast<float>(r.x) / tex.width, static_cast<float>(r.y) / tex.height};
-          const ImVec2 uv1{
-            static_cast<float>(r.x + r.width) / tex.width, static_cast<float>(r.y + r.height) / tex.height};
-          cv.draw->AddImage(texture_id(tex), p0, p1, uv0, uv1, col);
+          const auto blit = [&](const TileIndex which) {
+            const TileRect r = tile_rect(ts.slice, tex.width, tex.height, which);
+            const ImVec2 uv0{static_cast<float>(r.x) / tex.width, static_cast<float>(r.y) / tex.height};
+            const ImVec2 uv1{
+              static_cast<float>(r.x + r.width) / tex.width, static_cast<float>(r.y + r.height) / tex.height};
+            cv.draw->AddImage(texture_id(tex), p0, p1, uv0, uv1, col);
+          };
+          // The ground part split out of this tile (TileInfo::beneath_tile) goes down first, so the
+          // editor shows the tile whole -- a game draws the two at different depths, but here they
+          // are simply the same sixteen pixels and the standing half belongs on top
+          if (drawn < ts.tiles.size() and ts.tiles[drawn].beneath_tile != kNoTileIndex)
+          {
+            blit(ts.tiles[drawn].beneath_tile);
+          }
+          blit(drawn);
         }
       }
       continue;

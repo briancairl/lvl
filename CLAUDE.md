@@ -109,7 +109,7 @@ allocations, GL/GLFW, `std::thread` bookkeeping, and `std::filesystem` in the fi
 | `//project` | `paths`: the folder tree a project owns (`Folder`, `subfolder`/`resolve`/`relativize`, `ensure_tree`, `plan_copy`/`apply_copy` for copying an asset in). `model`: `Project` (the tilesets its levels draw from, the `RuleSet`s they auto-tile with (`find_rules`/`add_rules`/`intern_rules`/`rules_of`/`remove_rules`), the seasons they follow and the semantic/material catalogs their cells index, the tileset/rule-set files it owns, the `ScatterProfile`s its levels are populated from (`find_scatter`/`add_scatter`/`remove_scatter`/`add_scatter_object`/`remove_scatter_object`/`validate_scatter`), and a `LevelEntry` index of its member levels), `portal_link`. `io`: the `project.json` manifest |
 | `//procgen` | `noise` (heightmaps), `watershed` (erosion, flow routing, rivers/lakes/tunnels; a river's bed widens with the flow it gathers past the threshold and tapers into the terrain over its banks), `wfc` (solver), `autotile` (`paint_terrain`: a terrain and its border; `autotile`: the WFC-scored fallback), `fill` (`fill_masked`: a whole-map fill masked by the other layers), `scatter` (`scatter_groups`: tile groups placed over an area, whole and clear of each other), `steps` (`terrace`: a heightmap cut into whole levels; `tidy_levels`: squaring them into shapes the tiles can draw; `tile_steps`: the cliffs between them), `shape` (`apply_pyramid`: a mound stamped over a rectangle; `smooth_scalar`/`blurred_at`: a heightmap box-blurred) |
 | `//render` | `preview` (`colorize`: a layer as one RGBA pixel per cell, used by the editor's overlays, the layer export and the mini-preview; a tile's pixel is its atlas tile's alpha-weighted mean color with its mean *coverage* as the alpha, so a part-transparent tile lets the layers under it through there as it does when drawn from the atlas), `compose` (full map PNG, mini-preview, `export_layer_png`) |
-| `//editor` | `undo`, `jobs` (background jobs, incl. `RescanProjectJob` and `CompactCatalogsJob`), `style` (ImGui style profiles <-> JSON), `editor` (UI: `app.cpp` menus/jobs/dialogs/demo level, `viewport.cpp` canvas and tools, `panels.cpp`, `generate.cpp` the Generate panel's tabs (heightmap, water-shedding, WFC, fill, scatter, height steps), `panels.cpp` (including the Project panel: members, tilesets, rule sets), `adjacency.cpp` the Tile adjacency rules window, `neighbors.cpp` the pop-out drag-and-drop neighbor editor, `platform.cpp` window/GL/ImGui, `file_dialog.cpp` file dialogs, `recent.cpp` the recent levels, `deletion.cpp` delete buttons, `web.cpp` browser file upload/download), `config` (`config_path`/`write_config`: per-user settings files), `lvl` binary, `web` (wasm) |
+| `//editor` | `undo`, `jobs` (background jobs, incl. `RescanProjectJob` and `CompactCatalogsJob`), `style` (ImGui style profiles <-> JSON), `editor` (UI: `app.cpp` menus/jobs/dialogs/demo level, `viewport.cpp` canvas and tools, `panels.cpp`, `generate.cpp` the Generate panel's tabs (heightmap, water-shedding, WFC, fill, scatter, height steps), `panels.cpp` (including the Project panel: members, tilesets, rule sets), `adjacency.cpp` the Tile adjacency rules window, `neighbors.cpp` the pop-out drag-and-drop neighbor editor, `platform.cpp` window/GL/ImGui, `file_dialog.cpp` file dialogs, `recent.cpp` the recent levels, `deletion.cpp` delete buttons, `split.cpp` the Split tiles window, `web.cpp` browser file upload/download), `config` (`config_path`/`write_config`: per-user settings files), `lvl` binary, `web` (wasm) |
 | `//tools` | `lvl_convert` |
 | `//platform/web` | HTML shell, browser smoke test |
 | `//third_party` | BUILD files and patches for `http_archive` dependencies |
@@ -1171,6 +1171,49 @@ it is read from the tile's metadata exactly as the baseline is. The Tile metadat
 checkbox, and the **batch edit** carries it, since what gets marked is usually a whole row of
 tiles at once.
 
+### Splitting the ground out of a tile
+
+`beneath` covers a tile that is flat ground entire, and in a real tileset almost none are. Measured
+over the tree groups of the project these sprites come from, the ground ink -- the pale skirt, the
+shadow ellipse -- is 10-20% of each tree's **bottom row** and ~0% of every other row, and it is
+mixed into the same tiles as the canopy and the trunk: not one tile of any of those groups is
+purely ground. Marked `beneath` the leaves go under the character too; left alone the skirt is
+painted over the feet of a character standing on it. One tile cannot say "these sixteen pixels at
+two depths", and no flag can make it, because the division is in the art.
+
+So the art is cut. **`TileInfo::beneath_tile`** names the tile holding the ground that was taken
+out of this one, and a game draws that at the same cell in the pass beneath its objects while this
+tile sorts among them.
+
+**The ground tiles are appended to the same atlas, as whole rows below the last one.** A tile's
+index is its place in the slicing grid, so appending moves no existing tile and **no level has to
+be rewritten** -- the cells keep the indices they have and gain a second half. A second tileset
+would have been the other option (lvl has always drawn from many atlases at once, one per tileset,
+and gft gives each one its own texture), and it is the wrong one here: a tile's ground part has to
+travel with the tile, and a tileset file is a thing you hand to another project.
+
+**The editor's split tool** (`editor/src/split.cpp`, View > Split tiles, or "Split tiles..." in the
+Tilesets panel, which takes the palette selection as it opens) is where the cut is made. The user
+takes tiles from the palette, paints over the ground in them, and `SplitTilesJob` writes a new
+atlas with those pixels **moved** -- copied into fresh tiles and cleared where they were, so
+nothing is drawn twice -- then `finish_job` re-slices the tileset for the taller atlas (first,
+since re-slicing clears a `beneath_tile` past the end) and points each tile at its ground.
+
+Painting a mask by hand over a hundred tiles would be its own kind of unbearable, so the tool leads
+with **"pick similar colours"**: one click takes every pixel within a tolerance of the one clicked,
+across *every* tile of the working set at once, which is what the ground in these sheets answers to
+-- it is a palette of its own, pale and washed out against the saturated greens above it. The brush
+is for the handful of pixels where leaf meets grass.
+
+The original atlas is kept: the split writes `<stem>-split.png` beside it and repoints the tileset,
+and a later split overwrites that rather than making `-split-split.png`. The mask lives in an arena
+of its own (`Memory::split`), because it is the user's work and has to survive between frames, and
+the working set is capped at `kMaxSplitTiles`.
+
+**The editor draws the two halves together** -- the ground part first, under the tile, in the
+viewport, in `render::compose` and in `render::colorize`'s mean colour -- so the map looks exactly
+as it did before the cut. Only a game that sorts against objects has any reason to separate them.
+
 ### Deriving a layer from the tiles
 
 Three passes recompute a per-cell layer from what the tile layers' metadata says, so the data the
@@ -1343,7 +1386,11 @@ one check to mark required:
   `apply_group_baselines` giving each row of a group's footprint the baseline of its bottom row
   (holes skipped, another group's tiles untouched), and a batch edit marking a row of tiles
   `beneath` while leaving the tiles it does not name alone and an edit that does not carry the
-  field leaving it as it was; a layer's `z_sorted` flag travelling through both formats (one layer authored
+  field leaving it as it was;
+  a tile naming the ground cut out of it travelling through both formats (and a tile with nothing
+  split out of it coming back with none), a re-slice dropping a ground tile the atlas no longer
+  has while keeping one it does, and a batch edit pointing a row of tiles at their ground;
+  a layer's `z_sorted` flag travelling through both formats (one layer authored
   z-sorted and the ground under it not, so both states round-trip); model operations (resize,
   derivation -- including collision replaced or only added to
   (a cell blocked by hand surviving the additive pass and its wall outliving the tile, both going
@@ -1488,7 +1535,12 @@ one check to mark required:
   rewriting the other member, a rescan leaving every member with a size, Ctrl+S writing the manifest
   and the level, the manifest recording a member as soon as the level is saved into the tree rather
   than only at a later Ctrl+S, "Save and switch" saving and then actually switching, and the whole
-  project read back with both levels, its tilesets and itself in the recent list); a layer written to the project's artifacts folder as a PNG; an atlas chosen from
+  project read back with both levels, its tilesets and itself in the recent list); the split tool run over two palette tiles with only one of them painted (the atlas and the
+tileset both growing, the painted tile pointing at a newly appended ground tile and the unpainted
+one at nothing, the atlas reloading without error, the tileset naming the split image beside the
+original, and the opaque pixels of the two halves adding up to what the tile had -- so the split
+moves pixels rather than copying or dropping them);
+a layer written to the project's artifacts folder as a PNG; an atlas chosen from
   outside the project asking first, with the plan naming where it would land, and once copied in
   being stored relative to the root and asking nothing; saving a level and exporting a tileset each
   offering the project folder that kind of file belongs in; a member level opened by its own file

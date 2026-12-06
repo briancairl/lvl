@@ -53,6 +53,10 @@ template <typename S> void serialize(S& s, TileInfo& v)
   {
     s.value1b(v.beneath);
   }
+  if (binary::has_version(s, 900))
+  {
+    s.value2b(v.beneath_tile);
+  }
 }
 
 template <typename S> void serialize(S& s, StepTerrain& v)

@@ -386,4 +386,116 @@ void WfcJob::run(jobs::Progress& progress)
   result = procgen::solve(project->rules[rules].wfc, constraints, params, tiles, memory->workers[0].scratch, &progress);
 }
 
+void SplitTilesJob::run(jobs::Progress& progress)
+{
+  progress.reset(3);
+  progress.stage("Planning the split");
+
+  const level::Extents grid = level::slice_grid(slice, source.width, source.height);
+  const int tw = slice.tile_width;
+  const int th = slice.tile_height;
+  if (grid.width <= 0 or grid.height <= 0 or tw <= 0 or th <= 0)
+  {
+    result = Status::error("the tileset has no tiles to split");
+    return;
+  }
+  // The split appends ROWS, so the grid has to be the one the image's size gives. With a row count
+  // fixed by hand the extra tiles would simply not be sliced, and the tile each one was cut from
+  // would end up pointing at nothing
+  if (slice.rows != 0)
+  {
+    result = Status::error("the tileset's slicing fixes its row count, so no rows can be added to it");
+    return;
+  }
+
+  created = memory::allocate<level::TileIndex>(memory->general, tile_count);
+  const auto old_count = static_cast<std::size_t>(grid.count());
+  const std::size_t pixels_per_tile = static_cast<std::size_t>(tw) * static_cast<std::size_t>(th);
+  split_count = 0;
+  for (std::size_t i = 0; i < tile_count; ++i)
+  {
+    created[i] = level::kNoTileIndex;
+    const std::uint8_t* m = mask + i * pixels_per_tile;
+    const bool any = std::any_of(m, m + pixels_per_tile, [](std::uint8_t v) { return v != 0; });
+    // A tile the mask left alone keeps the whole of itself and takes no new tile; the caller reads
+    // kNoTileIndex and leaves it as it was
+    if (any and tiles[i] < old_count)
+    {
+      created[i] = static_cast<level::TileIndex>(old_count + split_count);
+      ++split_count;
+    }
+  }
+  if (split_count == 0)
+  {
+    result = Status::error("nothing is painted as ground, so there is nothing to split out");
+    return;
+  }
+  if (old_count + split_count > static_cast<std::size_t>(level::kNoTileIndex))
+  {
+    result = Status::error("the atlas has no room for that many more tiles");
+    return;
+  }
+
+  // Whole rows, so every appended tile sits in the slicing grid where its index says
+  const auto added_rows = static_cast<int>((split_count + grid.width - 1) / grid.width);
+  const int new_height = source.height + added_rows * (th + slice.spacing_y);
+  progress.advance();
+
+  progress.stage("Cutting the tiles");
+  image::Image out;
+  out.width = source.width;
+  out.height = new_height;
+  const auto total_pixels = static_cast<std::size_t>(out.width) * static_cast<std::size_t>(out.height);
+  // The atlas is sized by the user's art, so running out is a Status rather than an assert
+  if (memory::available(memory->general) < total_pixels * sizeof(image::Rgba))
+  {
+    result = Status::error("not enough memory for an atlas that size");
+    return;
+  }
+  out.pixels = memory::allocate<image::Rgba>(memory->general, total_pixels);
+  std::fill_n(out.pixels, total_pixels, image::Rgba{0, 0, 0, 0});
+  std::copy_n(
+    source.pixels, static_cast<std::size_t>(source.width) * static_cast<std::size_t>(source.height), out.pixels);
+
+  for (std::size_t i = 0; i < tile_count; ++i)
+  {
+    if (created[i] == level::kNoTileIndex)
+    {
+      continue;
+    }
+    const level::TileRect from = level::tile_rect(slice, out.width, out.height, tiles[i]);
+    const level::TileRect to = level::tile_rect(slice, out.width, out.height, created[i]);
+    const std::uint8_t* m = mask + i * pixels_per_tile;
+    for (int y = 0; y < th; ++y)
+    {
+      for (int x = 0; x < tw; ++x)
+      {
+        if (m[static_cast<std::size_t>(y) * tw + x] == 0)
+        {
+          continue;
+        }
+        const int sx = from.x + x;
+        const int sy = from.y + y;
+        const int dx = to.x + x;
+        const int dy = to.y + y;
+        if (sx >= out.width or sy >= out.height or dx >= out.width or dy >= out.height)
+        {
+          continue;
+        }
+        // Moved, not copied: the pixel has to leave the tile it came from, or the ground would be
+        // drawn twice -- once flat and once among the objects
+        out.at(dx, dy) = out.at(sx, sy);
+        out.at(sx, sy) = image::Rgba{0, 0, 0, 0};
+      }
+    }
+  }
+  progress.advance();
+
+  progress.stage("Writing the atlas");
+  result = image::save_png(path.c_str(), out, memory->general);
+  image_width = out.width;
+  image_height = out.height;
+  progress.advance();
+}
+
 }  // namespace lvl::editor

@@ -17,6 +17,12 @@ namespace lvl
  * rather than beside the other objects, because the block is positional and putting them where they
  * belong by kind would move every byte after them -- so a 0.4 file simply has none.
  *
+ * 0.9 lets a tile name the ground part cut out of it: the pale skirt a tree stands on, drawn in
+ * the same sixteen pixels as the leaves above it, split into a tile of its own that a game draws
+ * beneath its objects at the same cell. The split appends rows to the atlas, which preserves every
+ * existing tile index, so no level naming those tiles has to be rewritten. It is appended to the
+ * tile block in binary, so a 0.8 file's tiles all read as having nothing split out of them.
+ *
  * 0.8 lets a tile say it is drawn BENEATH the game's objects whatever its layer says, for the
  * parts of an object that lie flat on the ground -- the skirt around a tree's base, a doorstep --
  * which a character should walk over rather than be hidden by. It is appended to the tile block in
@@ -45,7 +51,7 @@ namespace lvl
  * happening quietly. Every 0.1 file still loads: it carries them, as they all did.
  */
 inline constexpr int kVersionMajor = 0;
-inline constexpr int kVersionMinor = 8;
+inline constexpr int kVersionMinor = 9;
 inline constexpr int kVersionPatch = 0;
 
 /// Packed version number: <code>major * 10000 + minor * 100 + patch</code>

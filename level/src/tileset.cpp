@@ -72,6 +72,11 @@ void reslice(TileSet& tileset)
   {
     cell = (cell >= count) ? kNoTileIndex : cell;
   }
+  // The same for a tile's split-out ground part, which is an index into this same tileset
+  for (TileInfo& info : tileset.tiles)
+  {
+    info.beneath_tile = (info.beneath_tile >= count) ? kNoTileIndex : info.beneath_tile;
+  }
 }
 
 GroupId find_group(const TileSet& tileset, std::string_view name)
@@ -334,6 +339,7 @@ std::size_t apply_edit(TileSet& tileset, const TileEdit& edit, const TileIndex* 
     info.hidden = edit.set_hidden ? edit.hidden : info.hidden;
     info.scatter_weight = edit.set_scatter_weight ? edit.scatter_weight : info.scatter_weight;
     info.beneath = edit.set_beneath ? edit.beneath : info.beneath;
+    info.beneath_tile = edit.set_beneath_tile ? edit.beneath_tile : info.beneath_tile;
     if (edit.set_property and !edit.property_key.empty())
     {
       set_property(tileset, tile, edit.property_key.view(), edit.property_value.view());

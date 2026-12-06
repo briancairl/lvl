@@ -86,6 +86,9 @@ protected:
     ts.tiles[5].y_sort_offset = 32;
     // The row of that object that lies flat on the ground, drawn under the game's objects
     ts.tiles[7].beneath = true;
+    // And one whose ground was CUT OUT of it into a tile of its own, which is the commoner case:
+    // the tile still draws the thing standing up, tile 12 draws the ground it stands on
+    ts.tiles[6].beneath_tile = 12;
     ts.properties.push_back(TileProperty{.tile = 3, .key = "damage", .value = "2"});
     set_seasonal_variant(ts, SeasonalVariant{.tile = 3, .season = "winter", .alternate = 11, .material = snow});
     // Two tile groups, the second with holes where its bounding box is not part of the thing
@@ -295,6 +298,8 @@ protected:
     EXPECT_EQ(tb.tiles[5].y_sort_offset, 32);
     EXPECT_TRUE(tb.tiles[7].beneath);
     EXPECT_FALSE(tb.tiles[5].beneath);
+    EXPECT_EQ(tb.tiles[6].beneath_tile, 12);
+    EXPECT_EQ(tb.tiles[5].beneath_tile, kNoTileIndex) << "a tile with nothing split out of it";
     EXPECT_EQ(tb.tiles[3].y_sort_offset, 0);
     ASSERT_EQ(tb.properties.size(), 1UL);
     EXPECT_EQ(tb.properties[0].value, ta.properties[0].value);

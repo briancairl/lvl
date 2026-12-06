@@ -316,6 +316,49 @@ struct WfcJob
 };
 
 /// The (at most one) running job
+/**
+ * @brief Writes a new atlas with the masked pixels of some tiles moved into tiles of their own
+ *
+ * The ground part of a tile cannot be told from the rest of it by anything but the eye, so the
+ * mask comes from the editor (App::split). What this does is mechanical: for each tile that has
+ * any masked pixel, take a fresh tile at the end of the atlas, move the masked pixels into it and
+ * clear them where they were, then report which index each one got so the caller can point the
+ * tile at it (TileInfo::beneath_tile).
+ *
+ * The new tiles are whole rows APPENDED below the last one. A tile's index is its place in the
+ * slicing grid, so appending moves no existing tile: every level that already names them keeps
+ * naming the same art. That is the whole reason the ground goes into the same atlas rather than a
+ * tileset of its own.
+ *
+ * It is a job because the atlas is sized by the user's art -- a copy of a few thousand by a few
+ * thousand pixels, plus what the PNG encoder wants -- which is more than the UI thread should
+ * carve up or stall on.
+ */
+struct SplitTilesJob
+{
+  /// The atlas as the editor currently holds it decoded
+  image::Image source;
+  level::SliceParams slice;
+  /// The tiles to split, and one byte per pixel of each (non-zero = ground), tile by tile
+  const level::TileIndex* tiles = nullptr;
+  const std::uint8_t* mask = nullptr;
+  std::size_t tile_count = 0;
+  /// Where the new atlas is written
+  Path path;
+  JobMemory* memory = nullptr;
+  /// Per entry of <code>tiles</code>, the index its ground part got, or level::kNoTileIndex for a
+  /// tile the mask left untouched (in the job's general arena)
+  level::TileIndex* created = nullptr;
+  /// Size of the atlas written, which is what the tileset must be re-sliced for
+  int image_width = 0;
+  int image_height = 0;
+  /// How many tiles were actually split
+  std::size_t split_count = 0;
+  Status result;
+
+  void run(jobs::Progress& progress);
+};
+
 using JobSlot = std::variant<
   std::monostate,
   jobs::Background<SaveLevelJob>,
@@ -326,6 +369,7 @@ using JobSlot = std::variant<
   jobs::Background<WatershedJob>,
   jobs::Background<WfcJob>,
   jobs::Background<RescanProjectJob>,
-  jobs::Background<CompactCatalogsJob>>;
+  jobs::Background<CompactCatalogsJob>,
+  jobs::Background<SplitTilesJob>>;
 
 }  // namespace lvl::editor
