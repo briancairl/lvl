@@ -1200,10 +1200,28 @@ nothing is drawn twice -- then `finish_job` re-slices the tileset for the taller
 since re-slicing clears a `beneath_tile` past the end) and points each tile at its ground.
 
 Painting a mask by hand over a hundred tiles would be its own kind of unbearable, so the tool leads
-with **"pick similar colours"**: one click takes every pixel within a tolerance of the one clicked,
-across *every* tile of the working set at once, which is what the ground in these sheets answers to
--- it is a palette of its own, pale and washed out against the saturated greens above it. The brush
-is for the handful of pixels where leaf meets grass.
+with **"pick similar colours"**: one click takes the pixels within a tolerance of the one clicked,
+which is what the ground in these sheets answers to -- it is a palette of its own, pale and washed
+out against the saturated greens above it. The brush is for the handful of pixels where leaf meets
+grass, and right-dragging (or right-clicking a pick) takes mask away, since a cut is got to by
+overshooting and coming back.
+
+**A pick is "touching only" by default**, a flood from the pixel clicked rather than every pixel of
+that colour: matching everywhere also takes the leaf highlights that happen to share a colour with
+the grass (the top of a large tree's canopy is a third pale by the same measure that finds its
+skirt). The flood runs in **atlas space, not within the one tile**, because a thing drawn across
+several tiles is contiguous across them -- a tree's skirt runs through all three tiles of its
+bottom row -- and stopping at a tile edge would be an accident of the slicing rather than anything
+about the art; only pixels of the working set are eligible, so it cannot escape into tiles the user
+did not pick. It is four-connected, since eight leaks through the single-pixel gaps this art is
+full of.
+
+**Taking the palette selection creates nothing**; only the split does. So the window says, before
+the button is pressed, which indices the ground tiles will get and how much taller the atlas will
+be -- "7 of 9 painted -> tiles 13206..13212, in 1 new row (1502x2272 -> 1502x2288)" -- because
+where the new tiles go is the first thing anyone asks of it. "Erase the mask" and "Drop the tiles"
+are separate buttons for the same reason: wanting the mask back is the common one and must not cost
+the working set.
 
 The original atlas is kept: the split writes `<stem>-split.png` beside it and repoints the tileset,
 and a later split overwrites that rather than making `-split-split.png`. The mask lives in an arena
@@ -1535,7 +1553,11 @@ one check to mark required:
   rewriting the other member, a rescan leaving every member with a size, Ctrl+S writing the manifest
   and the level, the manifest recording a member as soon as the level is saved into the tree rather
   than only at a later Ctrl+S, "Save and switch" saving and then actually switching, and the whole
-  project read back with both levels, its tilesets and itself in the recent list); the split tool run over two palette tiles with only one of them painted (the atlas and the
+  project read back with both levels, its tilesets and itself in the recent list); "pick similar" over two tiles of a gradient atlas (a tight tolerance keeping the flood inside the
+tile it was seeded in, a loose one carrying it across the tile edge, every pixel it marks really
+being of the colour clicked -- which is what a mis-mapped mask byte would fail -- right-clicking
+taking it all back, and matching everywhere taking at least as much as the flood);
+the split tool run over two palette tiles with only one of them painted (the atlas and the
 tileset both growing, the painted tile pointing at a newly appended ground tile and the unpainted
 one at nothing, the atlas reloading without error, the tileset naming the split image beside the
 original, and the opaque pixels of the two halves adding up to what the tile had -- so the split

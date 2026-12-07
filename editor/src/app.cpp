@@ -3672,6 +3672,85 @@ void smoke(App& app)
       report(app, Status::error("the split tool did not take both selected tiles"));
       break;
     }
+    // "Pick similar", which is how the mask is really made. Checked here because the one thing
+    // that can quietly be wrong about it is the atlas-space coordinate mapping, and a wrong
+    // mapping marks pixels that have nothing to do with the colour clicked
+    {
+      const image::Image& atlas = app.assets.images[app.tileset];
+      const level::TileSet& set = pr.tilesets[app.tileset];
+      const level::TileRect r0 = level::tile_rect(set.slice, atlas.width, atlas.height, 0);
+      const image::Rgba seed = atlas.at(r0.x + 8, r0.y + 8);
+      const auto marked = [&](std::size_t slot) {
+        const auto per = static_cast<std::size_t>(app.split.tile_width) * app.split.tile_height;
+        const std::uint8_t* m = app.split.mask + slot * per;
+        return static_cast<std::size_t>(std::count_if(m, m + per, [](std::uint8_t v) { return v != 0; }));
+      };
+      // Tight: the flood cannot leave the shade it started in, which on this gradient keeps it
+      // inside the tile it was seeded in
+      app.split.contiguous = true;
+      app.split.tolerance = 0.02F;
+      clear_split_mask(app);
+      pick_similar(app, 0, 8, 8, true);
+      if (marked(0) == 0)
+      {
+        report(app, Status::error("a contiguous pick did not even take the pixel clicked"));
+      }
+      if (marked(1) != 0)
+      {
+        report(app, Status::error("a tight contiguous pick leaked into the neighbouring tile"));
+      }
+      // Loose: the shades either side of the tile edge are within tolerance, so the flood crosses
+      // it -- which is the point, since a thing drawn over several tiles carries on through them
+      app.split.tolerance = 0.3F;
+      clear_split_mask(app);
+      pick_similar(app, 0, 8, 8, true);
+      const std::size_t crossed = marked(1);
+      if (crossed == 0)
+      {
+        report(app, Status::error("a contiguous pick did not flow across the tile edge"));
+      }
+      // Whatever it took, it took pixels of the colour asked for: a mis-mapped mask byte would
+      // mark a pixel somewhere else entirely
+      for (std::size_t slot = 0; slot < 2; ++slot)
+      {
+        const level::TileRect r = level::tile_rect(set.slice, atlas.width, atlas.height, app.split.tiles[slot]);
+        const auto per = static_cast<std::size_t>(app.split.tile_width) * app.split.tile_height;
+        for (int y = 0; y < app.split.tile_height; ++y)
+        {
+          for (int x = 0; x < app.split.tile_width; ++x)
+          {
+            if (app.split.mask[slot * per + static_cast<std::size_t>(y) * app.split.tile_width + x] == 0)
+            {
+              continue;
+            }
+            const image::Rgba p = atlas.at(r.x + x, r.y + y);
+            const int d = std::max(
+              {std::abs(p.r - seed.r), std::abs(p.g - seed.g), std::abs(p.b - seed.b), std::abs(p.a - seed.a)});
+            if (static_cast<float>(d) / 255.0F > app.split.tolerance + 0.001F)
+            {
+              report(app, Status::error("a contiguous pick marked a pixel of another colour"));
+              y = app.split.tile_height;
+              break;
+            }
+          }
+        }
+      }
+      // Right-clicking takes it back, which is the erase the brush is not
+      pick_similar(app, 0, 8, 8, false);
+      if (marked(0) != 0 or marked(1) != 0)
+      {
+        report(app, Status::error("picking with the right button did not take the mask back"));
+      }
+      // And matching everywhere takes at least as much as the splash the click landed in
+      app.split.contiguous = false;
+      clear_split_mask(app);
+      pick_similar(app, 0, 8, 8, true);
+      if (marked(1) < crossed)
+      {
+        report(app, Status::error("matching the colour everywhere took less than the contiguous pick"));
+      }
+      clear_split_mask(app);
+    }
     app.smoke_tiles_before = pr.tilesets[app.tileset].tiles.size();
     app.smoke_atlas_height = pr.tilesets[app.tileset].image_height;
     app.smoke_split_opaque = smoke_opaque_pixels(app, 1);

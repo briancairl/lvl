@@ -241,6 +241,12 @@ Status take_split_selection(App& app);
 /// Drops the split tool's working set and its mask
 void clear_split(App& app);
 
+/// Unpaints the split tool's mask, keeping the working set
+void clear_split_mask(App& app);
+
+/// Takes (or takes back) the pixels like the one clicked -- the splash it is in, or all of them
+void pick_similar(App& app, std::size_t tile, int x, int y, bool add);
+
 /// Paints (or takes away) the ground mask of one tile of the split tool's working set
 void paint_split_mask(App& app, std::size_t tile, int x, int y, bool add);
 

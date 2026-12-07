@@ -133,10 +133,18 @@ Status take_split_selection(App& app)
   return Status::okay();
 }
 
+void clear_split_mask(App& app)
+{
+  if (app.split.mask != nullptr)
+  {
+    std::fill_n(app.split.mask, app.split.mask_bytes(), std::uint8_t{0});
+  }
+}
+
 void pick_similar(App& app, std::size_t tile, int x, int y, bool add)
 {
   const project::Project& pr = *app.project;
-  if (app.split.tileset >= pr.tilesets.size())
+  if (app.split.tileset >= pr.tilesets.size() or app.split.mask == nullptr)
   {
     return;
   }
@@ -149,21 +157,134 @@ void pick_similar(App& app, std::size_t tile, int x, int y, bool add)
   const image::Rgba want = source_pixel(app, atlas, ts, tile, x, y);
   const int tw = app.split.tile_width;
   const int th = app.split.tile_height;
-  // Every tile of the working set, not just the one clicked: the skirt under one tree is the skirt
-  // under all of them, and picking it tree by tree is the tedium this is here to remove
-  for (std::size_t i = 0; i < app.split.count; ++i)
+
+  if (!app.split.contiguous)
   {
-    std::uint8_t* m = app.split.mask + i * static_cast<std::size_t>(tw) * static_cast<std::size_t>(th);
-    for (int py = 0; py < th; ++py)
+    // Every tile of the working set, not just the one clicked: the skirt under one tree is the
+    // skirt under all of them, and picking it tree by tree is the tedium this is here to remove
+    for (std::size_t i = 0; i < app.split.count; ++i)
     {
-      for (int px = 0; px < tw; ++px)
+      std::uint8_t* m = app.split.mask + i * static_cast<std::size_t>(tw) * static_cast<std::size_t>(th);
+      for (int py = 0; py < th; ++py)
       {
-        if (color_distance(source_pixel(app, atlas, ts, i, px, py), want) <= app.split.tolerance)
+        for (int px = 0; px < tw; ++px)
         {
-          m[static_cast<std::size_t>(py) * tw + px] = add ? kGround : std::uint8_t{0};
+          if (color_distance(source_pixel(app, atlas, ts, i, px, py), want) <= app.split.tolerance)
+          {
+            m[static_cast<std::size_t>(py) * tw + px] = add ? kGround : std::uint8_t{0};
+          }
         }
       }
     }
+    return;
+  }
+
+  // Contiguous: a flood from the pixel clicked. Matching the colour everywhere also takes the
+  // leaf highlights that happen to share it with the grass; a flood takes the splash of ground
+  // the user pointed at and stops where it stops.
+  //
+  // It floods in ATLAS space rather than within the one tile, because a thing drawn across
+  // several tiles is contiguous across them -- a tree's skirt runs through all three tiles of its
+  // bottom row -- and stopping at a tile edge would be an accident of the slicing rather than
+  // anything about the art. Only pixels of the working set are eligible, so the flood cannot
+  // escape into tiles the user did not pick.
+  const Extents grid = slice_grid(ts.slice, atlas.width, atlas.height);
+  if (grid.width <= 0 or grid.height <= 0)
+  {
+    return;
+  }
+  // Tile index -> its slot in the working set, so a pixel's eligibility is one lookup
+  auto* slot = memory::allocate<std::uint16_t>(app.memory.frame, ts.tiles.size());
+  std::fill_n(slot, ts.tiles.size(), std::uint16_t{0xFFFF});
+  for (std::size_t i = 0; i < app.split.count; ++i)
+  {
+    if (app.split.tiles[i] < ts.tiles.size())
+    {
+      slot[app.split.tiles[i]] = static_cast<std::uint16_t>(i);
+    }
+  }
+
+  const int stride_x = tw + ts.slice.spacing_x;
+  const int stride_y = th + ts.slice.spacing_y;
+  // The mask byte for an atlas pixel, or nullptr where it is in a gap, off the grid, or in a tile
+  // the user did not pick
+  const auto mask_at = [&](int ax, int ay) -> std::uint8_t* {
+    const int rx = ax - ts.slice.margin_x;
+    const int ry = ay - ts.slice.margin_y;
+    if (rx < 0 or ry < 0 or stride_x <= 0 or stride_y <= 0)
+    {
+      return nullptr;
+    }
+    const int col = rx / stride_x;
+    const int row = ry / stride_y;
+    const int lx = rx % stride_x;
+    const int ly = ry % stride_y;
+    if (col >= grid.width or row >= grid.height or lx >= tw or ly >= th)
+    {
+      return nullptr;
+    }
+    const auto index = static_cast<std::size_t>(row) * grid.width + col;
+    if (index >= ts.tiles.size() or slot[index] == 0xFFFF)
+    {
+      return nullptr;
+    }
+    return app.split.mask + slot[index] * static_cast<std::size_t>(tw) * static_cast<std::size_t>(th) +
+      static_cast<std::size_t>(ly) * tw + lx;
+  };
+
+  const TileRect seed_rect = tile_rect(ts.slice, atlas.width, atlas.height, app.split.tiles[tile]);
+  // One byte per pixel of the working set says whether the flood has already been here. The mask
+  // itself cannot serve: erasing floods through pixels whose mask is being cleared
+  const std::size_t bytes = app.split.mask_bytes();
+  if (memory::available(app.memory.frame) < bytes * (1 + 2 * sizeof(std::int32_t)))
+  {
+    LVL_LOG_WARN() << "not enough scratch for a contiguous pick; falling back to the whole set";
+    return;
+  }
+  memory::Scope scope{app.memory.frame};
+  auto* seen = memory::allocate<std::uint8_t>(app.memory.frame, bytes);
+  std::fill_n(seen, bytes, std::uint8_t{0});
+  auto* stack_x = memory::allocate<std::int32_t>(app.memory.frame, bytes);
+  auto* stack_y = memory::allocate<std::int32_t>(app.memory.frame, bytes);
+  std::size_t top = 0;
+
+  const auto push = [&](int ax, int ay) {
+    if (ax < 0 or ay < 0 or ax >= atlas.width or ay >= atlas.height or top >= bytes)
+    {
+      return;
+    }
+    std::uint8_t* m = mask_at(ax, ay);
+    if (m == nullptr)
+    {
+      return;
+    }
+    std::uint8_t& been = seen[static_cast<std::size_t>(m - app.split.mask)];
+    if (been != 0 or color_distance(atlas.at(ax, ay), want) > app.split.tolerance)
+    {
+      return;
+    }
+    been = 1;
+    stack_x[top] = ax;
+    stack_y[top] = ay;
+    ++top;
+  };
+
+  push(seed_rect.x + x, seed_rect.y + y);
+  while (top > 0)
+  {
+    --top;
+    const int ax = stack_x[top];
+    const int ay = stack_y[top];
+    if (std::uint8_t* m = mask_at(ax, ay); m != nullptr)
+    {
+      *m = add ? kGround : std::uint8_t{0};
+    }
+    // Four-connected: a diagonal touch is a corner, not a continuation, and eight-connected leaks
+    // through the single-pixel gaps this art is full of
+    push(ax + 1, ay);
+    push(ax - 1, ay);
+    push(ax, ay + 1);
+    push(ax, ay - 1);
   }
 }
 
@@ -217,10 +338,19 @@ void split_window(App& app)
   ImGui::SetItemTooltip("Work on the tiles selected in the Tilesets panel's palette.");
   ImGui::SameLine();
   ImGui::BeginDisabled(app.split.count == 0);
-  if (ImGui::Button("Clear"))
+  // Two different undos, and conflating them was a trap: wanting the mask back is the common one,
+  // and it must not cost the working set
+  if (ImGui::Button("Erase the mask"))
+  {
+    clear_split_mask(app);
+  }
+  ImGui::SetItemTooltip("Unpaint every tile here, keeping the tiles themselves.");
+  ImGui::SameLine();
+  if (ImGui::Button("Drop the tiles"))
   {
     clear_split(app);
   }
+  ImGui::SetItemTooltip("Let go of the working set and its mask.");
   ImGui::EndDisabled();
 
   if (app.split.count == 0)
@@ -260,13 +390,19 @@ void split_window(App& app)
   ImGui::SetItemTooltip("Tint the pixels painted as ground.");
 
   ImGui::Checkbox("Pick similar colours", &app.split.picking);
-  ImGui::SetItemTooltip("Click a pixel to take every pixel of the same colour, in every tile of\n"
-                        "the working set, rather than painting with the brush. The ground in\n"
-                        "these sheets is a palette of its own, so this takes nearly all of it.");
+  ImGui::SetItemTooltip("Click a pixel to take the pixels of the same colour rather than painting\n"
+                        "with the brush. The ground in these sheets is a palette of its own, so\n"
+                        "this takes nearly all of it. Right-click to take it back again.");
   ImGui::SameLine();
   ImGui::BeginDisabled(!app.split.picking);
   ImGui::SetNextItemWidth(120.0F);
   ImGui::SliderFloat("Tolerance", &app.split.tolerance, 0.0F, 0.6F, "%.2f");
+  ImGui::SameLine();
+  ImGui::Checkbox("Touching only", &app.split.contiguous);
+  ImGui::SetItemTooltip("Take only the splash of colour the click lands in, rather than every\n"
+                        "pixel of that colour wherever it is. It flows across tile edges, since a\n"
+                        "thing drawn over several tiles carries on through them, but not into\n"
+                        "tiles outside the working set.");
   ImGui::EndDisabled();
 
   ImGui::TextDisabled("Left-drag paints ground, right-drag takes it away. %zu tile(s).", app.split.count);
@@ -360,7 +496,32 @@ void split_window(App& app)
     const std::uint8_t* m = app.split.mask + i * static_cast<std::size_t>(tw) * static_cast<std::size_t>(th);
     masked += std::any_of(m, m + static_cast<std::size_t>(tw) * th, [](std::uint8_t v) { return v != 0; }) ? 1 : 0;
   }
-  ImGui::Text("%zu of %zu tile(s) have ground painted on them.", masked, app.split.count);
+  // Taking the selection creates nothing; the split does. Saying where the tiles will land, before
+  // the button is pressed, is the difference between a tool you can predict and one you try
+  if (masked == 0)
+  {
+    ImGui::Text("%zu tile(s) taken, none painted yet.", app.split.count);
+  }
+  else
+  {
+    const Extents grid = slice_grid(ts.slice, atlas.width, atlas.height);
+    const auto first = static_cast<std::size_t>(grid.count());
+    const int added_rows = (grid.width > 0) ? static_cast<int>((masked + grid.width - 1) / grid.width) : 0;
+    ImGui::Text(
+      "%zu of %zu tile(s) painted -> tiles %zu..%zu, in %d new row(s) at the bottom of the atlas "
+      "(%dx%d -> %dx%d).",
+      masked,
+      app.split.count,
+      first,
+      first + masked - 1,
+      added_rows,
+      atlas.width,
+      atlas.height,
+      atlas.width,
+      atlas.height + added_rows * (ts.slice.tile_height + ts.slice.spacing_y));
+    ImGui::SetItemTooltip("Appending rows leaves every existing tile where it is, so no level that\n"
+                          "already names these tiles has to be rewritten.");
+  }
   ImGui::BeginDisabled(masked == 0 or app.job.index() != 0);
   if (ImGui::Button("Split"))
   {

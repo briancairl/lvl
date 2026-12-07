@@ -297,6 +297,10 @@ struct SplitTiles
   float tolerance = 0.12F;
   /// Pick similar colours rather than paint with the brush
   bool picking = false;
+  /// A pick takes only the splash of colour the click lands in, rather than every pixel of that
+  /// colour in the working set. On by default: matching everywhere also takes the leaf highlights
+  /// that happen to share a colour with the grass
+  bool contiguous = true;
   /// Draw the mask over the art rather than beside it
   bool overlay = true;
 
