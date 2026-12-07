@@ -1648,6 +1648,9 @@ void main_menu(App& app)
       ImGui::MenuItem("Grid", nullptr, &app.view.grid);
       ImGui::MenuItem("Objects", nullptr, &app.view.objects);
       ImGui::MenuItem("Season tint", nullptr, &app.view.tint);
+      ImGui::MenuItem("Ground parts", nullptr, &app.view.split_parts);
+      ImGui::SetItemTooltip("Colour the ground split out of tiles (Split tiles), which the editor\n"
+                            "otherwise draws under them so the map looks as it always did.");
       if (ImGui::MenuItem("Fit map", "F"))
       {
         app.view.fit = true;
@@ -3810,6 +3813,9 @@ void smoke(App& app)
     {
       report(app, Status::error("splitting tiles did not mark the project modified"));
     }
+    // View > Ground parts colours the halves that were cut out, which is the only way to see from
+    // the map that a split happened at all -- the editor otherwise draws the two together
+    app.view.split_parts = true;
     // The pixels were MOVED, not copied: what the tile had is what the two halves have between
     // them, so nothing is drawn twice (once flat and once among the objects) and nothing is lost
     {
@@ -3833,6 +3839,8 @@ void smoke(App& app)
     break;
   }
   case 62:
+    // Drawn for a frame with the ground parts coloured; back to drawing the map as it is
+    app.view.split_parts = false;
     // Quitting with unsaved changes asks first; Cancel keeps the editor open
     app.modified = true;
     request_exit(app);

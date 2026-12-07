@@ -1232,6 +1232,11 @@ the working set is capped at `kMaxSplitTiles`.
 viewport, in `render::compose` and in `render::colorize`'s mean colour -- so the map looks exactly
 as it did before the cut. Only a game that sorts against objects has any reason to separate them.
 
+Which leaves a correct split looking like nothing happened, and a tool you cannot tell has worked
+is a bad tool. So **View > Ground parts** (`View::split_parts`) colours those halves where they
+lie: it both proves the cut took and shows what came out of it, in the map rather than in the
+atlas.
+
 ### Deriving a layer from the tiles
 
 Three passes recompute a per-cell layer from what the tile layers' metadata says, so the data the

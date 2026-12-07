@@ -243,11 +243,19 @@ struct View
   /// Season whose tile variants are shown
   std::size_t season = 0;
   bool tint = false;
+  /**
+   * @brief Tint the ground parts split out of tiles, so a split can be seen to have happened
+   *
+   * The editor draws a tile and the ground cut out of it together (TileInfo::beneath_tile), which
+   * is right -- the map should look as it did -- and leaves a correct split looking like nothing
+   * happened at all. This colours those halves where they lie, which both proves the cut took and
+   * shows what came out of it.
+   */
+  bool split_parts = false;
   /// Request to fit the map in the viewport on the next frame
   bool fit = true;
 };
 
-/// Atlas images (in the current asset arena) and their GPU textures/average colors
 /// Widest/tallest a tile the split tool will work on, in pixels
 inline constexpr int kMaxSplitTileExtent = 128;
 
@@ -310,6 +318,7 @@ struct SplitTiles
   }
 };
 
+/// Atlas images (in the current asset arena) and their GPU textures/average colors
 struct Assets
 {
   std::size_t current = 0;
