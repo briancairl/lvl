@@ -469,9 +469,11 @@ void draw_layers(App& app, const Canvas& cv)
           // The ground part split out of this tile (TileInfo::beneath_tile) goes down first, so the
           // editor shows the tile whole -- a game draws the two at different depths, but here they
           // are simply the same sixteen pixels and the standing half belongs on top
-          if (drawn < ts.tiles.size() and ts.tiles[drawn].beneath_tile != kNoTileIndex)
+          if (
+            drawn < ts.tiles.size() and ts.tiles[drawn].beneath_tile != kNoTileIndex and
+            app.view.split_parts != SplitParts::kHidden)
           {
-            blit(ts.tiles[drawn].beneath_tile, app.view.split_parts ? kSplitPartTint : col);
+            blit(ts.tiles[drawn].beneath_tile, (app.view.split_parts == SplitParts::kColoured) ? kSplitPartTint : col);
           }
           blit(drawn, col);
         }

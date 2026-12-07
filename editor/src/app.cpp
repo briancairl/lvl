@@ -1648,9 +1648,29 @@ void main_menu(App& app)
       ImGui::MenuItem("Grid", nullptr, &app.view.grid);
       ImGui::MenuItem("Objects", nullptr, &app.view.objects);
       ImGui::MenuItem("Season tint", nullptr, &app.view.tint);
-      ImGui::MenuItem("Ground parts", nullptr, &app.view.split_parts);
-      ImGui::SetItemTooltip("Colour the ground split out of tiles (Split tiles), which the editor\n"
-                            "otherwise draws under them so the map looks as it always did.");
+      if (ImGui::BeginMenu("Ground parts"))
+      {
+        // The ground split out of a tile is drawn under it, so a correct split looks like nothing
+        // happened. These are the two ways of seeing one: where it landed, and what is left
+        // without it
+        if (ImGui::MenuItem("Drawn", nullptr, app.view.split_parts == SplitParts::kDrawn))
+        {
+          app.view.split_parts = SplitParts::kDrawn;
+        }
+        ImGui::SetItemTooltip("Under the tiles they came from, as a game draws them beneath its objects.");
+        if (ImGui::MenuItem("Coloured", nullptr, app.view.split_parts == SplitParts::kColoured))
+        {
+          app.view.split_parts = SplitParts::kColoured;
+        }
+        ImGui::SetItemTooltip("Coloured where they lie, so a split can be seen to have happened.");
+        if (ImGui::MenuItem("Hidden", nullptr, app.view.split_parts == SplitParts::kHidden))
+        {
+          app.view.split_parts = SplitParts::kHidden;
+        }
+        ImGui::SetItemTooltip("Not drawn at all, leaving the half that stands up off the ground --\n"
+                              "which is what a character standing there will be sorted against.");
+        ImGui::EndMenu();
+      }
       if (ImGui::MenuItem("Fit map", "F"))
       {
         app.view.fit = true;
@@ -3815,7 +3835,7 @@ void smoke(App& app)
     }
     // View > Ground parts colours the halves that were cut out, which is the only way to see from
     // the map that a split happened at all -- the editor otherwise draws the two together
-    app.view.split_parts = true;
+    app.view.split_parts = SplitParts::kColoured;
     // The pixels were MOVED, not copied: what the tile had is what the two halves have between
     // them, so nothing is drawn twice (once flat and once among the objects) and nothing is lost
     {
@@ -3839,8 +3859,13 @@ void smoke(App& app)
     break;
   }
   case 62:
-    // Drawn for a frame with the ground parts coloured; back to drawing the map as it is
-    app.view.split_parts = false;
+    // A frame was drawn with the ground parts coloured; now a frame with them hidden, which is
+    // the other way of looking at a split
+    app.view.split_parts = SplitParts::kHidden;
+    break;
+  case 63:
+    // Both ways exercised; back to drawing the map as it is
+    app.view.split_parts = SplitParts::kDrawn;
     // Quitting with unsaved changes asks first; Cancel keeps the editor open
     app.modified = true;
     request_exit(app);
@@ -3849,7 +3874,7 @@ void smoke(App& app)
       report(app, Status::error("quitting with unsaved changes did not ask first"));
     }
     break;
-  case 63:
+  case 64:
     // The prompt was drawn; choose Cancel
     if (!ImGui::IsPopupOpen("Unsaved changes") or app.exit)
     {

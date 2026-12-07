@@ -1233,9 +1233,11 @@ viewport, in `render::compose` and in `render::colorize`'s mean colour -- so the
 as it did before the cut. Only a game that sorts against objects has any reason to separate them.
 
 Which leaves a correct split looking like nothing happened, and a tool you cannot tell has worked
-is a bad tool. So **View > Ground parts** (`View::split_parts`) colours those halves where they
-lie: it both proves the cut took and shows what came out of it, in the map rather than in the
-atlas.
+is a bad tool. So **View > Ground parts** (`View::split_parts`, a `SplitParts`) is how one is
+seen, in the map rather than in the atlas. **Drawn** is the default and the truth. **Coloured**
+tints those halves where they lie, which says the cut took and where it landed. **Hidden** leaves
+them out, which says whether it took the right pixels: what is left is the half that will sort
+among the game's objects, so a skirt still clinging to the canopy shows up at once.
 
 ### Deriving a layer from the tiles
 
@@ -1562,6 +1564,7 @@ one check to mark required:
 tile it was seeded in, a loose one carrying it across the tile edge, every pixel it marks really
 being of the colour clicked -- which is what a mis-mapped mask byte would fail -- right-clicking
 taking it all back, and matching everywhere taking at least as much as the flood);
+the ground parts drawn coloured and then hidden for a frame each;
 the split tool run over two palette tiles with only one of them painted (the atlas and the
 tileset both growing, the painted tile pointing at a newly appended ground tile and the unpainted
 one at nothing, the atlas reloading without error, the tileset naming the split image beside the

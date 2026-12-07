@@ -231,6 +231,25 @@ struct GroupSelection
   void clear() { group = level::kNoGroup; }
 };
 
+/**
+ * @brief What the viewport does with the ground split out of a tile (TileInfo::beneath_tile)
+ *
+ * The editor draws a tile and its ground part together, which is right -- the map should look as
+ * it did before the cut -- and leaves a correct split looking like nothing happened at all. The
+ * other two states are how a split is seen, and they answer different questions: whether the cut
+ * took and where it landed (colour it), and whether it took the right pixels (take it away, and
+ * what is left is the half that will sort among the game's objects).
+ */
+enum class SplitParts : std::uint8_t
+{
+  /// Under the tile they came from, as a game draws them beneath its objects
+  kDrawn,
+  /// Coloured where they lie, so a split can be seen to have happened
+  kColoured,
+  /// Not drawn at all, leaving the half that stands up off the ground
+  kHidden,
+};
+
 struct View
 {
   /// Cell at the viewport's top-left corner
@@ -243,15 +262,8 @@ struct View
   /// Season whose tile variants are shown
   std::size_t season = 0;
   bool tint = false;
-  /**
-   * @brief Tint the ground parts split out of tiles, so a split can be seen to have happened
-   *
-   * The editor draws a tile and the ground cut out of it together (TileInfo::beneath_tile), which
-   * is right -- the map should look as it did -- and leaves a correct split looking like nothing
-   * happened at all. This colours those halves where they lie, which both proves the cut took and
-   * shows what came out of it.
-   */
-  bool split_parts = false;
+  /// How the viewport treats the ground split out of tiles -- see SplitParts
+  SplitParts split_parts = SplitParts::kDrawn;
   /// Request to fit the map in the viewport on the next frame
   bool fit = true;
 };
