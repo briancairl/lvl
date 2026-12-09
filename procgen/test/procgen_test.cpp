@@ -1094,8 +1094,8 @@ TEST_F(Procgen, FillStaysInsideItsRegionAndSparesWhatIsDrawn)
   const TileRef one = fill_tile(0);
   const TileRef drawn = fill_tile(9);
   f.tiles.at(5, 5) = drawn;
-  const FillResult result =
-    fill_masked(&one, nullptr, 1, FillMask{.region = Region{.x = 4, .y = 4, .width = 3, .height = 3}}, 1, f.tiles);
+  const FillResult result = fill_masked(
+    &one, nullptr, 1, FillMask{.region = procgen::Region{.x = 4, .y = 4, .width = 3, .height = 3}}, 1, f.tiles);
   EXPECT_EQ(result.matched, 9U);
   EXPECT_EQ(f.tiles.at(4, 4), one);
   EXPECT_EQ(f.tiles.at(6, 6), one);
@@ -1103,7 +1103,8 @@ TEST_F(Procgen, FillStaysInsideItsRegionAndSparesWhatIsDrawn)
   EXPECT_EQ(f.tiles.at(7, 4), kEmptyTile);
   // A region hanging off the grid is clipped, not an error
   EXPECT_EQ(
-    fill_masked(&one, nullptr, 1, FillMask{.region = Region{.x = 10, .y = 10, .width = 8, .height = 8}}, 1, f.tiles)
+    fill_masked(
+      &one, nullptr, 1, FillMask{.region = procgen::Region{.x = 10, .y = 10, .width = 8, .height = 8}}, 1, f.tiles)
       .matched,
     4U);
 
@@ -2169,7 +2170,7 @@ TEST_F(Procgen, ScatterSparesWhatIsDrawnAndHonoursTheRegion)
     o.tilesets,
     objects,
     1,
-    ScatterMask{.region = Region{.x = 4, .y = 5, .width = 3, .height = 2}},
+    ScatterMask{.region = procgen::Region{.x = 4, .y = 5, .width = 3, .height = 2}},
     ScatterParams{.count = 50, .spacing = 0, .attempts = 200},
     9,
     scratch,
@@ -2199,7 +2200,7 @@ TEST_F(Procgen, ScatterSkipsObjectsItCannotPlace)
     o.tilesets,
     objects,
     3,
-    ScatterMask{.region = Region{.x = 0, .y = 0, .width = 2, .height = 2}},
+    ScatterMask{.region = procgen::Region{.x = 0, .y = 0, .width = 2, .height = 2}},
     ScatterParams{.count = 5, .spacing = 0, .attempts = 50},
     1,
     scratch,
@@ -2236,7 +2237,7 @@ TEST_F(Procgen, PyramidIsSquareAndFlatAlongEveryRing)
 {
   Grid<float> g = flat(doc, Extents{9, 9}, 0.0F);
   const PyramidParams params{.blend = ShapeBlend::kReplace, .peak = 1.0F, .base = 0.0F};
-  const ShapeResult result = apply_pyramid(params, Region{}, g);
+  const ShapeResult result = apply_pyramid(params, procgen::Region{}, g);
   EXPECT_EQ(result.cells, 81U);
   EXPECT_EQ(result.changed, 49U) << "every cell but the outermost ring, which is already the base height";
 
@@ -2269,7 +2270,7 @@ TEST_F(Procgen, PyramidRoundShapesAreRoundAndTheFlatTopIsFlat)
 {
   // A cone's corner is further from the center than its edge, so it bottoms out before it
   Grid<float> cone = flat(doc, Extents{9, 9}, 0.0F);
-  apply_pyramid(PyramidParams{.kind = ShapeKind::kCone, .blend = ShapeBlend::kReplace}, Region{}, cone);
+  apply_pyramid(PyramidParams{.kind = ShapeKind::kCone, .blend = ShapeBlend::kReplace}, procgen::Region{}, cone);
   EXPECT_FLOAT_EQ(cone.at(4, 4), 1.0F);
   EXPECT_FLOAT_EQ(cone.at(0, 4), 0.0F);
   EXPECT_FLOAT_EQ(cone.at(0, 0), 0.0F) << "the corner is past the rim, and is clamped to the base";
@@ -2278,13 +2279,13 @@ TEST_F(Procgen, PyramidRoundShapesAreRoundAndTheFlatTopIsFlat)
 
   // A diamond is the other way round: its corners are the base and its axes reach furthest
   Grid<float> diamond = flat(doc, Extents{9, 9}, 0.0F);
-  apply_pyramid(PyramidParams{.kind = ShapeKind::kDiamond, .blend = ShapeBlend::kReplace}, Region{}, diamond);
+  apply_pyramid(PyramidParams{.kind = ShapeKind::kDiamond, .blend = ShapeBlend::kReplace}, procgen::Region{}, diamond);
   EXPECT_FLOAT_EQ(diamond.at(2, 2), 0.0F);
   EXPECT_GT(diamond.at(2, 4), 0.0F);
 
   // The flat top takes the given fraction of the way out, and the slope is the rest
   Grid<float> plateau = flat(doc, Extents{9, 9}, 0.0F);
-  apply_pyramid(PyramidParams{.blend = ShapeBlend::kReplace, .plateau = 0.5F}, Region{}, plateau);
+  apply_pyramid(PyramidParams{.blend = ShapeBlend::kReplace, .plateau = 0.5F}, procgen::Region{}, plateau);
   for (int y = 3; y <= 5; ++y)
   {
     for (int x = 3; x <= 5; ++x)
@@ -2299,7 +2300,7 @@ TEST_F(Procgen, PyramidRoundShapesAreRoundAndTheFlatTopIsFlat)
 TEST_F(Procgen, PyramidStepsAreFlatRingsOfExactHeights)
 {
   Grid<float> g = flat(doc, Extents{17, 17}, 0.0F);
-  apply_pyramid(PyramidParams{.blend = ShapeBlend::kReplace, .steps = 4}, Region{}, g);
+  apply_pyramid(PyramidParams{.blend = ShapeBlend::kReplace, .steps = 4}, procgen::Region{}, g);
   // Quantized to steps + 1 heights, the innermost exactly the peak and the outermost exactly the
   // base, so the mound is already the terraces it will be cut into
   for (const float v : g.values)
@@ -2325,7 +2326,7 @@ TEST_F(Procgen, PyramidTerracesIntoGroundTheStepTilesCanDraw)
   // The point of a square pyramid: cut into levels it is nested squares, which the step table has
   // an answer for everywhere -- so it needs no tidying at all
   Grid<float> heights = flat(doc, Extents{33, 33}, 0.0F);
-  apply_pyramid(PyramidParams{.blend = ShapeBlend::kReplace, .steps = 4}, Region{}, heights);
+  apply_pyramid(PyramidParams{.blend = ShapeBlend::kReplace, .steps = 4}, procgen::Region{}, heights);
   Grid<std::uint16_t> levels{doc};
   levels.assign(heights.extents, std::uint16_t{0});
   const TerraceResult cut = terrace(heights, TerraceParams{.levels = 5}, levels);
@@ -2354,20 +2355,20 @@ TEST_F(Procgen, PyramidCombinesWithWhatIsThere)
 
   // kMax never digs into higher ground
   Grid<float> high = flat(doc, Extents{9, 9}, 0.8F);
-  apply_pyramid(shape, Region{}, high);
+  apply_pyramid(shape, procgen::Region{}, high);
   for (const float v : high.values)
   {
     EXPECT_FLOAT_EQ(v, 0.8F);
   }
 
   Grid<float> add = flat(doc, Extents{9, 9}, 0.1F);
-  apply_pyramid(PyramidParams{.blend = ShapeBlend::kAdd, .peak = 1.0F}, Region{}, add);
+  apply_pyramid(PyramidParams{.blend = ShapeBlend::kAdd, .peak = 1.0F}, procgen::Region{}, add);
   EXPECT_FLOAT_EQ(add.at(4, 4), 1.1F);
   EXPECT_FLOAT_EQ(add.at(0, 0), 0.1F);
 
   // Multiply fades what is there to the rim, which is the island shape
   Grid<float> fade = flat(doc, Extents{9, 9}, 1.0F);
-  apply_pyramid(PyramidParams{.blend = ShapeBlend::kMultiply, .peak = 1.0F, .base = 0.0F}, Region{}, fade);
+  apply_pyramid(PyramidParams{.blend = ShapeBlend::kMultiply, .peak = 1.0F, .base = 0.0F}, procgen::Region{}, fade);
   EXPECT_FLOAT_EQ(fade.at(4, 4), 1.0F);
   EXPECT_FLOAT_EQ(fade.at(0, 0), 0.0F);
 }
@@ -2375,7 +2376,7 @@ TEST_F(Procgen, PyramidCombinesWithWhatIsThere)
 TEST_F(Procgen, PyramidOverARegionLeavesTheRestOfTheMapAlone)
 {
   Grid<float> g = flat(doc, Extents{20, 20}, 0.25F);
-  const Region region{.x = 4, .y = 6, .width = 5, .height = 5};
+  const procgen::Region region{.x = 4, .y = 6, .width = 5, .height = 5};
   const ShapeResult result =
     apply_pyramid(PyramidParams{.blend = ShapeBlend::kReplace, .peak = 1.0F, .base = 0.0F}, region, g);
   EXPECT_EQ(result.cells, 25U);
@@ -2394,7 +2395,8 @@ TEST_F(Procgen, PyramidOverARegionLeavesTheRestOfTheMapAlone)
 
   // An oblong region gives an oblong mound: the rim is the rim on both axes
   Grid<float> oblong = flat(doc, Extents{20, 20}, 0.0F);
-  apply_pyramid(PyramidParams{.blend = ShapeBlend::kReplace}, Region{.x = 0, .y = 0, .width = 17, .height = 5}, oblong);
+  apply_pyramid(
+    PyramidParams{.blend = ShapeBlend::kReplace}, procgen::Region{.x = 0, .y = 0, .width = 17, .height = 5}, oblong);
   EXPECT_FLOAT_EQ(oblong.at(8, 2), 1.0F);
   EXPECT_FLOAT_EQ(oblong.at(0, 2), 0.0F);
   EXPECT_FLOAT_EQ(oblong.at(8, 0), 0.0F);
@@ -2405,7 +2407,8 @@ TEST_F(Procgen, PyramidHalfOffTheMapIsHalfAMound)
   // The base is the rectangle as asked for, not as clipped, so a mound running off the map is the
   // part of it that fits rather than a whole one squeezed into what is left
   Grid<float> g = flat(doc, Extents{9, 9}, 0.0F);
-  apply_pyramid(PyramidParams{.blend = ShapeBlend::kReplace}, Region{.x = -4, .y = 0, .width = 9, .height = 9}, g);
+  apply_pyramid(
+    PyramidParams{.blend = ShapeBlend::kReplace}, procgen::Region{.x = -4, .y = 0, .width = 9, .height = 9}, g);
   EXPECT_FLOAT_EQ(g.at(0, 4), 1.0F) << "the peak is off the left edge, so column 0 is the ridge";
   EXPECT_FLOAT_EQ(g.at(4, 4), 0.0F) << "and the rim lands four cells in";
 }
@@ -2413,14 +2416,14 @@ TEST_F(Procgen, PyramidHalfOffTheMapIsHalfAMound)
 TEST_F(Procgen, SmoothEvensOutASpikeAndLeavesFlatGroundAlone)
 {
   Grid<float> flat_map = flat(doc, Extents{16, 16}, 0.3F);
-  const SmoothResult none = smooth_scalar(SmoothParams{}, Region{}, flat_map, scratch);
+  const SmoothResult none = smooth_scalar(SmoothParams{}, procgen::Region{}, flat_map, scratch);
   EXPECT_EQ(none.cells, 256U);
   EXPECT_EQ(none.changed, 0U) << "there is nothing to smooth out of flat ground";
   EXPECT_FLOAT_EQ(none.max_delta, 0.0F);
 
   Grid<float> spike = flat(doc, Extents{16, 16}, 0.0F);
   spike.at(8, 8) = 0.9F;
-  const SmoothResult result = smooth_scalar(SmoothParams{}, Region{}, spike, scratch);
+  const SmoothResult result = smooth_scalar(SmoothParams{}, procgen::Region{}, spike, scratch);
   EXPECT_EQ(result.changed, 9U) << "the spike and its eight neighbors";
   EXPECT_FLOAT_EQ(spike.at(8, 8), 0.1F) << "a ninth of the spike, the kernel being 3x3";
   EXPECT_FLOAT_EQ(spike.at(7, 8), 0.1F);
@@ -2430,7 +2433,7 @@ TEST_F(Procgen, SmoothEvensOutASpikeAndLeavesFlatGroundAlone)
   // Half the amount takes half of the way there
   Grid<float> half = flat(doc, Extents{16, 16}, 0.0F);
   half.at(8, 8) = 0.9F;
-  smooth_scalar(SmoothParams{.amount = 0.5F}, Region{}, half, scratch);
+  smooth_scalar(SmoothParams{.amount = 0.5F}, procgen::Region{}, half, scratch);
   EXPECT_FLOAT_EQ(half.at(8, 8), 0.5F);
 }
 
@@ -2439,7 +2442,7 @@ TEST_F(Procgen, SmoothKeepsTheMapEdgeWhereItIs)
   // Off-grid cells are left out of the mean rather than counted as 0, so smoothing never pulls the
   // edge of the map down towards nothing
   Grid<float> g = flat(doc, Extents{8, 8}, 0.6F);
-  smooth_scalar(SmoothParams{.iterations = 4}, Region{}, g, scratch);
+  smooth_scalar(SmoothParams{.iterations = 4}, procgen::Region{}, g, scratch);
   EXPECT_FLOAT_EQ(g.at(0, 0), 0.6F);
   EXPECT_FLOAT_EQ(g.at(7, 0), 0.6F);
   EXPECT_FLOAT_EQ(blurred_at(g, Cell{0, 0}, 1), 0.6F);
@@ -2461,16 +2464,16 @@ TEST_F(Procgen, SmoothPassesEachReadWhatTheLastLeft)
   Grid<float> once = spiked(doc);
   Grid<float> twice = spiked(doc);
   Grid<float> stepwise = spiked(doc);
-  smooth_scalar(SmoothParams{}, Region{}, once, scratch);
-  smooth_scalar(SmoothParams{.iterations = 2}, Region{}, twice, scratch);
-  smooth_scalar(SmoothParams{}, Region{}, stepwise, scratch);
-  smooth_scalar(SmoothParams{}, Region{}, stepwise, scratch);
+  smooth_scalar(SmoothParams{}, procgen::Region{}, once, scratch);
+  smooth_scalar(SmoothParams{.iterations = 2}, procgen::Region{}, twice, scratch);
+  smooth_scalar(SmoothParams{}, procgen::Region{}, stepwise, scratch);
+  smooth_scalar(SmoothParams{}, procgen::Region{}, stepwise, scratch);
   EXPECT_NE(twice.values, once.values);
   EXPECT_EQ(twice.values, stepwise.values) << "two passes are the one-pass call run twice";
 
   // A larger radius takes out a wider bump; the peak comes down further in one pass
   Grid<float> wide = spiked(doc);
-  smooth_scalar(SmoothParams{.radius = 2}, Region{}, wide, scratch);
+  smooth_scalar(SmoothParams{.radius = 2}, procgen::Region{}, wide, scratch);
   EXPECT_LT(wide.at(8, 8), once.at(8, 8));
   EXPECT_GT(wide.at(6, 8), 0.0F) << "and it reaches two cells out";
 }
@@ -2480,7 +2483,7 @@ TEST_F(Procgen, SmoothOverARegionWritesOnlyInsideItButReadsOutside)
   Grid<float> g = flat(doc, Extents{16, 16}, 0.0F);
   // A spike just outside the region, beside the cell at its edge
   g.at(3, 8) = 0.9F;
-  const Region region{.x = 4, .y = 4, .width = 8, .height = 8};
+  const procgen::Region region{.x = 4, .y = 4, .width = 8, .height = 8};
   const SmoothResult result = smooth_scalar(SmoothParams{}, region, g, scratch);
   EXPECT_EQ(result.cells, 64U);
   EXPECT_FLOAT_EQ(g.at(3, 8), 0.9F) << "the cell outside the region keeps its height";

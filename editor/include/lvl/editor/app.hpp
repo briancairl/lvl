@@ -67,6 +67,8 @@ struct Memory
   memory::Arena undo;
   memory::Arena frame;
   memory::Arena json;
+  /// The split tool's paint mask, which has to survive between frames while it is painted
+  memory::Arena split;
   memory::Arena jobs;
 };
 
@@ -229,6 +231,25 @@ struct GroupSelection
   void clear() { group = level::kNoGroup; }
 };
 
+/**
+ * @brief What the viewport does with the ground split out of a tile (TileInfo::beneath_tile)
+ *
+ * The editor draws a tile and its ground part together, which is right -- the map should look as
+ * it did before the cut -- and leaves a correct split looking like nothing happened at all. The
+ * other two states are how a split is seen, and they answer different questions: whether the cut
+ * took and where it landed (colour it), and whether it took the right pixels (take it away, and
+ * what is left is the half that will sort among the game's objects).
+ */
+enum class SplitParts : std::uint8_t
+{
+  /// Under the tile they came from, as a game draws them beneath its objects
+  kDrawn,
+  /// Coloured where they lie, so a split can be seen to have happened
+  kColoured,
+  /// Not drawn at all, leaving the half that stands up off the ground
+  kHidden,
+};
+
 struct View
 {
   /// Cell at the viewport's top-left corner
@@ -241,8 +262,72 @@ struct View
   /// Season whose tile variants are shown
   std::size_t season = 0;
   bool tint = false;
+  /// How the viewport treats the ground split out of tiles -- see SplitParts
+  SplitParts split_parts = SplitParts::kDrawn;
   /// Request to fit the map in the viewport on the next frame
   bool fit = true;
+};
+
+/// Widest/tallest a tile the split tool will work on, in pixels
+inline constexpr int kMaxSplitTileExtent = 128;
+
+/// Most tiles one split works on at a time
+inline constexpr std::size_t kMaxSplitTiles = 256;
+
+/**
+ * @brief The split tool: which tiles are being cut in two, and the mask saying where
+ *
+ * TileInfo::beneath is enough for a tile that is flat ground entire, and in a real tileset almost
+ * none are: a tree's bottom row is leaves and trunk drawn OVER the pale skirt of grass the tree
+ * stands on, in the same sixteen pixels. So the ground has to come out of the art, and this is
+ * what takes it out -- the user paints over the ground pixels of the tiles they picked in the
+ * palette, and the split writes a new atlas with those pixels moved into tiles of their own and
+ * erased where they were, then points each tile at the one holding its ground (TileInfo::
+ * beneath_tile).
+ *
+ * The new tiles are APPENDED to the atlas, as whole rows below the last one, because the tile
+ * index of a cell is its position in the slicing grid: appending leaves every existing index
+ * where it is, so not one level that already names these tiles has to be rewritten.
+ */
+struct SplitTiles
+{
+  bool open = false;
+  /// Tileset the working set belongs to
+  std::size_t tileset = 0;
+  /// The tiles being split, taken from the palette selection
+  std::array<level::TileIndex, kMaxSplitTiles> tiles = {};
+  std::size_t count = 0;
+  /// Tile size the mask was taken at; a re-slice since then invalidates the working set
+  int tile_width = 0;
+  int tile_height = 0;
+  /**
+   * @brief One byte per pixel of each tile of the working set, non-zero where the ground is
+   *
+   * <code>count * tile_width * tile_height</code> bytes in Memory::split, laid out tile by tile
+   * in the order <code>tiles</code> lists them.
+   */
+  std::uint8_t* mask = nullptr;
+  /// Zoom of the working set, in screen pixels per atlas pixel
+  float zoom = 8.0F;
+  /// Brush radius in atlas pixels (0 paints one pixel)
+  int brush = 1;
+  /// Painting takes ground away rather than adding it
+  bool erasing = false;
+  /// How near a colour has to be to the one clicked for "pick similar" to take it, in [0, 1]
+  float tolerance = 0.12F;
+  /// Pick similar colours rather than paint with the brush
+  bool picking = false;
+  /// A pick takes only the splash of colour the click lands in, rather than every pixel of that
+  /// colour in the working set. On by default: matching everywhere also takes the leaf highlights
+  /// that happen to share a colour with the grass
+  bool contiguous = true;
+  /// Draw the mask over the art rather than beside it
+  bool overlay = true;
+
+  [[nodiscard]] std::size_t mask_bytes() const
+  {
+    return count * static_cast<std::size_t>(tile_width) * static_cast<std::size_t>(tile_height);
+  }
 };
 
 /// Atlas images (in the current asset arena) and their GPU textures/average colors
@@ -511,6 +596,8 @@ enum class FileAction : std::uint8_t
   kSaveTileSet,
   kAtlasImage,
   kSeedImage,
+  /// An ambient track for a region (assets/audio), imported like an atlas
+  kRegionTrack,
   kLoadWfc,
   kSaveWfc,
   kLoadScatter,
@@ -616,6 +703,11 @@ struct App
   TileSelection selection;
   /// What the batch metadata edit applies to the selected tiles
   level::TileEdit batch;
+  /// What the split tool is working on -- see SplitTiles
+  SplitTiles split;
+  /// A finished job asked for the atlases to be decoded again; done at the tail of finish_job,
+  /// since starting a job needs the slot the finished one still holds
+  bool reload_atlases_after_job = false;
   /// What Edit > Refresh semantics from tiles reads and writes
   SemanticDerive derive;
   /// What Edit > Refresh collision from tiles writes
@@ -628,8 +720,14 @@ struct App
   FixedString<64> group_folder;
   /// Shift+G in the Tilesets panel: the New group prompt is up (the fields without the listing)
   bool new_group_prompt = false;
-  /// Selected object (portal, marker or path node)
+  /// Selected object (portal, region, marker or path node)
   level::Entity entity = level::kNullEntity;
+  /**
+   * @brief The region track whose file the open dialog (and the copy prompt after it) will fill
+   *
+   * Remembered rather than passed along, because both outlive the frame whose row was clicked.
+   */
+  level::Entity track_target = level::kNullEntity;
   level::GraphId graph = 0;
   /// First node of an edge being drawn
   level::Entity edge_start = level::kNullEntity;
@@ -688,6 +786,8 @@ struct App
     std::size_t tilesets = 0;
     std::size_t semantics = 0;
     std::size_t assets = 0;
+    /// Ambient tracks a region held, for the step that checks deleting it took them with it
+    std::size_t tracks = 0;
     /// The manifest that was open, for a step that checks a load did not change which project it is
     Path project_path;
     /// The level a step expects the next one to have switched to
@@ -728,6 +828,10 @@ struct App
   /// Scripted smoke test: drives generators, undo, save/load and exports through the UI code paths
   bool smoke = false;
   int smoke_step = 0;
+  /// What the scripted session noted before the split, to check the atlas and the tileset grew
+  std::size_t smoke_tiles_before = 0;
+  int smoke_atlas_height = 0;
+  std::size_t smoke_split_opaque = 0;
   std::size_t frame_count = 0;
 };
 

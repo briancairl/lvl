@@ -82,6 +82,13 @@ protected:
       .name = "rock", .semantic = road, .material = grass, .collision = collision::kSolid | collision::kSightBlocker};
     ts.tiles[4].hidden = true;
     ts.tiles[4].scatter_weight = 0.25F;
+    // A tile whose object continues two rows below it, so the baseline travels
+    ts.tiles[5].y_sort_offset = 32;
+    // The row of that object that lies flat on the ground, drawn under the game's objects
+    ts.tiles[7].beneath = true;
+    // And one whose ground was CUT OUT of it into a tile of its own, which is the commoner case:
+    // the tile still draws the thing standing up, tile 12 draws the ground it stands on
+    ts.tiles[6].beneath_tile = 12;
     ts.properties.push_back(TileProperty{.tile = 3, .key = "damage", .value = "2"});
     set_seasonal_variant(ts, SeasonalVariant{.tile = 3, .season = "winter", .alternate = 11, .material = snow});
     // Two tile groups, the second with holes where its bounding box is not part of the thing
@@ -102,6 +109,9 @@ protected:
     {
       ground.values[i] = (i % 5 == 0) ? kEmptyTile : TileRef{id, static_cast<TileIndex>(i % ts.tiles.size())};
     }
+    // A canopy layer draws among the game's objects; the ground under it does not, so both
+    // states of the flag travel through every round trip
+    level.layers[1].z_sorted = true;
     plane<MaskGrid>(level.layers[3]).at(4, 5) = collision::kSolid;
     const auto water = add_layer(level, LayerKind::kWater, "rivers");
     plane<ScalarGrid>(level.layers[water]).at(1, 2) = 0.5F;
@@ -160,6 +170,27 @@ protected:
       {2, 1},
       Portal{.target_level = "cave", .target_portal = "exit", .exit = Direction::kWest, .interact = true});
     create_marker(level.registry, "spawn", "player", {10.5F, 11.25F});
+    // Two regions that deliberately overlap -- a catch-all and a box inside it -- because the game
+    // mixes them by proximity rather than choosing one, which is why they are not cell semantics
+    const Entity outer = create_region(
+      level.registry,
+      "overworld",
+      {0, 0},
+      {37, 23},
+      Region{
+        .biome = "temperate",
+        .delay = {.wet = 0.1F, .time_s = 0.25F, .feedback = 0.3F},
+        .reverb = {.wet = 0.2F, .room_size = 0.4F, .damping = 0.6F}});
+    const Entity temple = create_region(level.registry, "temple", {4, 5}, {6, 3}, Region{.biome = "temple"});
+    create_region_track(
+      level.registry, outer, RegionTrack{.track = "assets/audio/meadow_day.ogg", .season = "summer", .level = 0.8F});
+    // An empty season means every season, which is how always-on ambience is said once
+    create_region_track(
+      level.registry,
+      outer,
+      RegionTrack{.track = "assets/audio/wind.ogg", .day_night = DayNight::kNight, .level = 0.35F});
+    // The temple deliberately has no tracks of its own, so a region with none round-trips too
+    (void)temple;
     const GraphId g0 = add_graph(level, "roads", GraphKind::kRoad);
     const GraphId g1 = add_graph(level, "guards", GraphKind::kPatrol);
     const Entity n0 = create_path_node(level.registry, g0, {0, 0});
@@ -214,6 +245,7 @@ protected:
       EXPECT_EQ(la.name, lb.name);
       EXPECT_EQ(la.kind, lb.kind);
       EXPECT_EQ(la.visible, lb.visible);
+      EXPECT_EQ(la.z_sorted, lb.z_sorted);
       EXPECT_EQ(la.preview, lb.preview);
       EXPECT_FLOAT_EQ(la.opacity, lb.opacity);
       std::visit(
@@ -263,6 +295,12 @@ protected:
     EXPECT_TRUE(tb.tiles[4].hidden);
     EXPECT_FLOAT_EQ(tb.tiles[4].scatter_weight, 0.25F);
     EXPECT_FLOAT_EQ(tb.tiles[3].scatter_weight, 1.0F);
+    EXPECT_EQ(tb.tiles[5].y_sort_offset, 32);
+    EXPECT_TRUE(tb.tiles[7].beneath);
+    EXPECT_FALSE(tb.tiles[5].beneath);
+    EXPECT_EQ(tb.tiles[6].beneath_tile, 12);
+    EXPECT_EQ(tb.tiles[5].beneath_tile, kNoTileIndex) << "a tile with nothing split out of it";
+    EXPECT_EQ(tb.tiles[3].y_sort_offset, 0);
     ASSERT_EQ(tb.properties.size(), 1UL);
     EXPECT_EQ(tb.properties[0].value, ta.properties[0].value);
     EXPECT_EQ(seasonal_tile(tb, 3, "winter"), 11);
@@ -348,6 +386,42 @@ protected:
     EXPECT_TRUE(b.registry.get<Portal>(cave).interact);
     EXPECT_FLOAT_EQ(b.registry.get<Extent>(cave).width, 2.0F);
     EXPECT_EQ(b.registry.view<Marker>().size(), 1UL);
+
+    ASSERT_EQ(b.registry.view<Region>().size(), 2UL);
+    const Entity outer = find_region(b.registry, "overworld");
+    const Entity temple = find_region(b.registry, "temple");
+    ASSERT_NE(outer, kNullEntity);
+    ASSERT_NE(temple, kNullEntity);
+    EXPECT_EQ(b.registry.get<Region>(outer).biome, std::string_view{"temperate"});
+    EXPECT_FLOAT_EQ(b.registry.get<Region>(outer).delay.time_s, 0.25F);
+    EXPECT_FLOAT_EQ(b.registry.get<Region>(outer).reverb.damping, 0.6F);
+    EXPECT_FLOAT_EQ(b.registry.get<Position>(temple).x, 4.0F);
+    EXPECT_FLOAT_EQ(b.registry.get<Extent>(temple).width, 6.0F);
+    // The tracks came back under the region they belong to, and none under the one with none
+    std::size_t outer_tracks = 0;
+    std::size_t temple_tracks = 0;
+    bool every_season = false;
+    for (auto [e, track] : b.registry.view<RegionTrack>().each())
+    {
+      outer_tracks += (track.region == outer) ? 1 : 0;
+      temple_tracks += (track.region == temple) ? 1 : 0;
+      if (track.season.empty())
+      {
+        every_season = true;
+        EXPECT_EQ(track.track, std::string_view{"assets/audio/wind.ogg"});
+        EXPECT_EQ(track.day_night, DayNight::kNight);
+        EXPECT_FLOAT_EQ(track.level, 0.35F);
+      }
+      else
+      {
+        EXPECT_EQ(track.season, std::string_view{"summer"});
+        EXPECT_EQ(track.day_night, DayNight::kDay);
+        EXPECT_FLOAT_EQ(track.level, 0.8F);
+      }
+    }
+    EXPECT_EQ(outer_tracks, 2UL);
+    EXPECT_EQ(temple_tracks, 0UL);
+    EXPECT_TRUE(every_season);
   }
 
   memory::Arena root;
@@ -1009,6 +1083,55 @@ TEST_F(LevelIo, RoundTripsLayerHeadersAtTheirWidest)
   const auto status = load_level(path.c_str(), *pr_b, loaded, ctx);
   ASSERT_TRUE(status.ok) << status;
   expect_equal_layers(original, loaded);
+}
+
+TEST_F(LevelIo, DeletingARegionTakesItsTracksAndRenumbersTheRest)
+{
+  Level original{doc_a};
+  populate(*pr_a, original);
+  // A third region with a track of its own, deleted between the other two, so what is written is
+  // not simply what was made: the tracks are renumbered per region on save, exactly as path nodes
+  // are renumbered per graph, and an off-by-one there would hand the wrong region's ambience over
+  const Entity cave = create_region(original.registry, "cave", {20, 2}, {4, 4}, Region{.biome = "cave"});
+  create_region_track(original.registry, cave, RegionTrack{.track = "assets/audio/drip.ogg", .season = "winter"});
+  const Entity temple = find_region(original.registry, "temple");
+  ASSERT_NE(temple, kNullEntity);
+  create_region_track(original.registry, temple, RegionTrack{.track = "assets/audio/chant.ogg", .season = "summer"});
+  ASSERT_EQ(original.registry.view<RegionTrack>().size(), 4UL);
+
+  destroy_region(original.registry, cave);
+  // The region's own track went with it, and nothing else did
+  EXPECT_EQ(original.registry.view<Region>().size(), 2UL);
+  ASSERT_EQ(original.registry.view<RegionTrack>().size(), 3UL);
+
+  for (const char* name : {"regions_compact.json", "regions_compact.lvlb"})
+  {
+    const auto path = temp(name);
+    ASSERT_TRUE(save_level(path.c_str(), *pr_a, original, ctx).ok) << name;
+    Level loaded{doc_b};
+    const auto status = load_level(path.c_str(), *pr_b, loaded, ctx);
+    ASSERT_TRUE(status.ok) << name << ": " << status;
+    ASSERT_EQ(loaded.registry.view<Region>().size(), 2UL) << name;
+    EXPECT_EQ(find_region(loaded.registry, "cave"), kNullEntity) << name;
+    const Entity outer = find_region(loaded.registry, "overworld");
+    const Entity inner = find_region(loaded.registry, "temple");
+    ASSERT_NE(outer, kNullEntity) << name;
+    ASSERT_NE(inner, kNullEntity) << name;
+    std::size_t outer_tracks = 0;
+    std::size_t inner_tracks = 0;
+    for (auto [e, track] : loaded.registry.view<RegionTrack>().each())
+    {
+      outer_tracks += (track.region == outer) ? 1 : 0;
+      if (track.region == inner)
+      {
+        ++inner_tracks;
+        // The one the temple was given, and not the deleted cave's
+        EXPECT_EQ(track.track, std::string_view{"assets/audio/chant.ogg"}) << name;
+      }
+    }
+    EXPECT_EQ(outer_tracks, 2UL) << name;
+    EXPECT_EQ(inner_tracks, 1UL) << name;
+  }
 }
 
 TEST_F(LevelIo, SingleWorkerWorksToo)

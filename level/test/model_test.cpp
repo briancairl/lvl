@@ -90,6 +90,29 @@ TEST_F(LevelModel, SlicingAndSeasonalVariants)
   EXPECT_EQ(lookup[3], 3);
 }
 
+TEST_F(LevelModel, ResliceDropsAGroundTileThatIsGone)
+{
+  TileSets tilesets = memory::make_vector<TileSet>(arena);
+  tilesets.emplace_back(arena);
+  auto& ts = tilesets.back();
+  ts.slice = SliceParams{.tile_width = 16, .tile_height = 16};
+  ts.image_width = 16 * 8;
+  ts.image_height = 16 * 4;
+  reslice(ts);
+  ASSERT_EQ(ts.tiles.size(), 32UL);
+
+  // A tile whose ground was split into one of the rows the split appended
+  ts.tiles[3].beneath_tile = 30;
+  ts.tiles[4].beneath_tile = 2;
+
+  // The atlas shrinks back, so the appended row is no longer there to point at
+  ts.image_height = 16 * 2;
+  reslice(ts);
+  ASSERT_EQ(ts.tiles.size(), 16UL);
+  EXPECT_EQ(ts.tiles[3].beneath_tile, kNoTileIndex) << "a ground tile the atlas no longer has";
+  EXPECT_EQ(ts.tiles[4].beneath_tile, 2) << "one it still has is kept";
+}
+
 TEST_F(LevelModel, TileGroupsSpanOneCellTable)
 {
   TileSets tilesets = memory::make_vector<TileSet>(arena);
@@ -114,6 +137,19 @@ TEST_F(LevelModel, TileGroupsSpanOneCellTable)
   EXPECT_EQ(ts.groups[b].first, 4U);
   EXPECT_EQ(group_cell(ts, ts.groups[a], 1, 1), 9);
   EXPECT_EQ(group_cell(ts, ts.groups[b], 0, 0), kNoTileIndex);
+
+  // The footprint says which row each tile is on, which is the z-sort baseline: the bottom row
+  // meets the ground at its own edge, the row above it sixteen pixels lower down. A hole is not
+  // one of the group's tiles, so the tile it would have named keeps whatever it had.
+  apply_group_baselines(ts, b);
+  EXPECT_EQ(ts.tiles[2].y_sort_offset, 16);  // top row, one row above the base
+  EXPECT_EQ(ts.tiles[10].y_sort_offset, 0);  // bottom row
+  EXPECT_EQ(ts.tiles[11].y_sort_offset, 0);
+  EXPECT_EQ(ts.tiles[12].y_sort_offset, 0);
+  EXPECT_EQ(ts.tiles[0].y_sort_offset, 0) << "a tile of another group is untouched";
+  apply_group_baselines(ts, a);
+  EXPECT_EQ(ts.tiles[0].y_sort_offset, 16);
+  EXPECT_EQ(ts.tiles[8].y_sort_offset, 0);
   EXPECT_EQ(group_cell(ts, ts.groups[b], 1, 0), 2);
   EXPECT_EQ(group_cell(ts, ts.groups[b], 2, 1), 12);
   // Outside the footprint is a hole, not a read of the next group's cells
@@ -287,6 +323,25 @@ TEST_F(LevelModel, BatchTileEditWritesOnlyTheFieldsItIsGiven)
   EXPECT_FLOAT_EQ(ts.tiles[0].scatter_weight, 0.25F);
   EXPECT_FLOAT_EQ(ts.tiles[2].scatter_weight, 0.25F);
   EXPECT_FLOAT_EQ(ts.tiles[1].scatter_weight, 1.0F);
+
+  // Marking a whole row of an object as flat ground, which is what this one is for
+  const TileEdit underfoot{.set_beneath = true, .beneath = true};
+  EXPECT_EQ(apply_edit(ts, underfoot, tiles, 3), 2UL);
+  EXPECT_TRUE(ts.tiles[0].beneath);
+  EXPECT_TRUE(ts.tiles[2].beneath);
+  EXPECT_FALSE(ts.tiles[1].beneath) << "a tile the edit does not name";
+  EXPECT_EQ(apply_edit(ts, reweigh, tiles, 3), 2UL);
+  EXPECT_TRUE(ts.tiles[0].beneath) << "an edit that does not carry it leaves it alone";
+
+  // Pointing a row of tiles at the ground cut out of them. The index is the same for all three
+  // only because this is a batch edit; the split tool gives each tile its own
+  const TileEdit grounded{.set_beneath_tile = true, .beneath_tile = 5};
+  EXPECT_EQ(apply_edit(ts, grounded, tiles, 3), 2UL);
+  EXPECT_EQ(ts.tiles[0].beneath_tile, 5);
+  EXPECT_EQ(ts.tiles[2].beneath_tile, 5);
+  EXPECT_EQ(ts.tiles[1].beneath_tile, kNoTileIndex) << "a tile the edit does not name";
+  EXPECT_EQ(apply_edit(ts, reweigh, tiles, 3), 2UL);
+  EXPECT_EQ(ts.tiles[0].beneath_tile, 5) << "an edit that does not carry it leaves it alone";
 
   const TileEdit remove{.clear_property = true, .property_key = "sound"};
   EXPECT_EQ(apply_edit(ts, remove, tiles, 3), 2UL);
@@ -549,6 +604,47 @@ TEST_F(LevelModel, PortalsAndPathGraphs)
   remove_graph(level, road);
   EXPECT_TRUE(level.registry.view<PathNode>().empty());
   EXPECT_TRUE(level.registry.view<PathEdge>().empty());
+}
+
+TEST_F(LevelModel, RegionsAreNotPickedWithTheObjectsStandingInThem)
+{
+  Level level{arena};
+  create_default(level, Settings{.extents = {32, 32}});
+  // The catch-all every level needs, and a box inside it: they overlap on purpose
+  const Entity outer = create_region(level.registry, "overworld", {0, 0}, {32, 32}, Region{.biome = "temperate"});
+  const Entity temple = create_region(level.registry, "temple", {4, 4}, {8, 8}, Region{.biome = "temple"});
+  const Entity door = create_portal(level.registry, "door", {5, 5}, {1, 1}, Portal{});
+  EXPECT_EQ(find_region(level.registry, "temple"), temple);
+
+  // A region covering the whole map must not swallow the portal standing in it
+  EXPECT_EQ(pick(level.registry, Position{5.5F, 5.5F}, 0.5F), door);
+  // Nor anything else: pick never answers with a region at all
+  EXPECT_EQ(pick(level.registry, Position{20.0F, 20.0F}, 0.5F), kNullEntity);
+  // The smallest containing region wins, so the box nested in the catch-all is still reachable
+  EXPECT_EQ(pick_region(level.registry, Position{5.5F, 5.5F}), temple);
+  EXPECT_EQ(pick_region(level.registry, Position{20.0F, 20.0F}), outer);
+  EXPECT_EQ(pick_region(level.registry, Position{40.0F, 40.0F}), kNullEntity);
+}
+
+TEST_F(LevelModel, DestroyingARegionTakesItsTracks)
+{
+  Level level{arena};
+  create_default(level, Settings{.extents = {8, 8}});
+  const Entity a = create_region(level.registry, "a", {0, 0}, {8, 8}, Region{});
+  const Entity b = create_region(level.registry, "b", {1, 1}, {2, 2}, Region{});
+  create_region_track(level.registry, a, RegionTrack{.track = "a_day.ogg", .season = "summer"});
+  create_region_track(level.registry, a, RegionTrack{.track = "a_night.ogg", .day_night = DayNight::kNight});
+  create_region_track(level.registry, b, RegionTrack{.track = "b.ogg"});
+  ASSERT_EQ(level.registry.view<RegionTrack>().size(), 3UL);
+  // A track belongs to its region the way an edge belongs to its nodes, so it goes with it
+  destroy_region(level.registry, a);
+  EXPECT_EQ(level.registry.view<Region>().size(), 1UL);
+  ASSERT_EQ(level.registry.view<RegionTrack>().size(), 1UL);
+  for (auto [e, track] : level.registry.view<RegionTrack>().each())
+  {
+    EXPECT_EQ(track.region, b);
+    EXPECT_EQ(track.track, std::string_view{"b.ogg"});
+  }
 }
 
 TEST_F(LevelModel, WfcRulesLearnFromExample)

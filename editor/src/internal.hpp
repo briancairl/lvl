@@ -232,6 +232,27 @@ inline std::size_t selection_size(const App& app)
 /// Tile grid a tileset's atlas slices into (0 x 0 if it has no image yet)
 level::Extents palette_grid(const App& app, std::size_t tileset);
 
+/// The split tool's window (View > Split tiles) -- see split.cpp
+void split_window(App& app);
+
+/// Takes the palette selection as the split tool's working set, with a blank mask
+Status take_split_selection(App& app);
+
+/// Drops the split tool's working set and its mask
+void clear_split(App& app);
+
+/// Unpaints the split tool's mask, keeping the working set
+void clear_split_mask(App& app);
+
+/// Takes (or takes back) the pixels like the one clicked -- the splash it is in, or all of them
+void pick_similar(App& app, std::size_t tile, int x, int y, bool add);
+
+/// Paints (or takes away) the ground mask of one tile of the split tool's working set
+void paint_split_mask(App& app, std::size_t tile, int x, int y, bool add);
+
+/// Starts the job that writes the split atlas
+void split_tiles(App& app);
+
 /// The selected tiles, in index order, in <code>arena</code>
 memory::Vector<level::TileIndex> selected_tiles(const App& app, memory::Arena& arena);
 

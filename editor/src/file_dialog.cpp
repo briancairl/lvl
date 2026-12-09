@@ -44,6 +44,7 @@ constexpr const char* kLevelFilters = "Levels{.json,.lvlb,.bin},JSON{.json},Bina
 constexpr const char* kDataFilters = "JSON{.json},Binary{.lvlb,.bin},All files{.*}";
 constexpr const char* kImageFilters = "Images{.png,.jpg,.jpeg,.bmp,.tga,.gif,.psd,.hdr,.pic,.pnm},All files{.*}";
 constexpr const char* kPngFilters = "PNG{.png}";
+constexpr const char* kAudioFilters = "Audio{.ogg,.wav,.flac,.mp3},All files{.*}";
 constexpr const char* kStyleFilters = "Style profiles{.json},All files{.*}";
 
 ImGuiFileDialog& dialog() { return *ImGuiFileDialog::Instance(); }
@@ -195,6 +196,8 @@ Setup setup(const App& app, FileAction action)
     return Setup{.title = "Choose atlas image", .filters = kImageFilters, .folder = project::Folder::kAtlases};
   case FileAction::kSeedImage:
     return Setup{.title = "Choose seed image", .filters = kImageFilters, .folder = project::Folder::kImages};
+  case FileAction::kRegionTrack:
+    return Setup{.title = "Choose ambient track", .filters = kAudioFilters, .folder = project::Folder::kAudio};
   case FileAction::kLoadWfc:
     return Setup{.title = "Import WFC rules", .filters = kDataFilters, .folder = project::Folder::kRules};
   case FileAction::kSaveWfc:

@@ -11,6 +11,32 @@ namespace lvl
 /**
  * @brief Editor version, written into every file so loaders can migrate old ones
  *
+ * 0.5 is the version regions came in: a level carries rectangular regions, each with a biome name,
+ * reverb/delay parameters and any number of ambient tracks, which is what the game reads to decide
+ * what a place is and what it sounds like. In binary they are appended after the layer headers
+ * rather than beside the other objects, because the block is positional and putting them where they
+ * belong by kind would move every byte after them -- so a 0.4 file simply has none.
+ *
+ * 0.9 lets a tile name the ground part cut out of it: the pale skirt a tree stands on, drawn in
+ * the same sixteen pixels as the leaves above it, split into a tile of its own that a game draws
+ * beneath its objects at the same cell. The split appends rows to the atlas, which preserves every
+ * existing tile index, so no level naming those tiles has to be rewritten. It is appended to the
+ * tile block in binary, so a 0.8 file's tiles all read as having nothing split out of them.
+ *
+ * 0.8 lets a tile say it is drawn BENEATH the game's objects whatever its layer says, for the
+ * parts of an object that lie flat on the ground -- the skirt around a tree's base, a doorstep --
+ * which a character should walk over rather than be hidden by. It is appended to the tile block in
+ * binary, so a 0.7 file's tiles all read as false, which is what they were.
+ *
+ * 0.7 gives a tile a y_sort_offset: how far below its own bottom edge the thing it draws meets
+ * the ground, so the rows of one multi-cell object share a baseline and sort as one thing. It is
+ * appended to the tile block in binary, so a 0.6 file's tiles all read as 0 -- their own bottom
+ * edge, which is what they were sorted by.
+ *
+ * 0.6 gives a layer a z_sorted flag: whether a game drawing this level should draw that layer
+ * among its objects by depth rather than flat underneath them. It is appended to the layer header
+ * in binary, so a 0.5 file's layers are all flat, which is what they were.
+ *
  * 0.4 files a tile group under a folder, so a tileset's groups can be picked through as a tree. The
  * folder is appended to each group in binary, so a 0.3 file's groups are all at the top level.
  *
@@ -25,7 +51,7 @@ namespace lvl
  * happening quietly. Every 0.1 file still loads: it carries them, as they all did.
  */
 inline constexpr int kVersionMajor = 0;
-inline constexpr int kVersionMinor = 4;
+inline constexpr int kVersionMinor = 9;
 inline constexpr int kVersionPatch = 0;
 
 /// Packed version number: <code>major * 10000 + minor * 100 + patch</code>

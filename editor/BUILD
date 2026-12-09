@@ -77,6 +77,7 @@ cc_library(
         "src/platform.cpp",
         "src/recent.cpp",
         "src/selection.cpp",
+        "src/split.cpp",
         "src/viewport.cpp",
         "src/web.cpp",
     ],

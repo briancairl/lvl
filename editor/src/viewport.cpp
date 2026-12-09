@@ -24,6 +24,13 @@
 
 namespace lvl::editor
 {
+
+/// What View::split_parts paints the ground halves: a colour nothing in these tilesets is
+namespace
+{
+constexpr ImU32 kSplitPartTint = IM_COL32(255, 110, 210, 255);
+}  // namespace
+
 namespace
 {
 
@@ -63,8 +70,13 @@ struct Stroke
   bool dragging_rect = false;
   /// Select tool: dragging an object
   bool moving = false;
+  /// Select tool: dragging the selected area object's bottom-right corner
+  bool resizing = false;
   ImVec2 grab_offset = {0, 0};
 };
+
+/// How near the bottom-right corner of an area object counts as grabbing its resize handle, in px
+constexpr float kHandlePixels = 10.0F;
 
 Stroke stroke;
 
@@ -447,11 +459,23 @@ void draw_layers(App& app, const Canvas& cv)
             continue;
           }
           const TileSet& ts = pr.tilesets[t.tileset];
-          const TileRect r = tile_rect(ts.slice, tex.width, tex.height, drawn);
-          const ImVec2 uv0{static_cast<float>(r.x) / tex.width, static_cast<float>(r.y) / tex.height};
-          const ImVec2 uv1{
-            static_cast<float>(r.x + r.width) / tex.width, static_cast<float>(r.y + r.height) / tex.height};
-          cv.draw->AddImage(texture_id(tex), p0, p1, uv0, uv1, col);
+          const auto blit = [&](const TileIndex which, const ImU32 tint_col) {
+            const TileRect r = tile_rect(ts.slice, tex.width, tex.height, which);
+            const ImVec2 uv0{static_cast<float>(r.x) / tex.width, static_cast<float>(r.y) / tex.height};
+            const ImVec2 uv1{
+              static_cast<float>(r.x + r.width) / tex.width, static_cast<float>(r.y + r.height) / tex.height};
+            cv.draw->AddImage(texture_id(tex), p0, p1, uv0, uv1, tint_col);
+          };
+          // The ground part split out of this tile (TileInfo::beneath_tile) goes down first, so the
+          // editor shows the tile whole -- a game draws the two at different depths, but here they
+          // are simply the same sixteen pixels and the standing half belongs on top
+          if (
+            drawn < ts.tiles.size() and ts.tiles[drawn].beneath_tile != kNoTileIndex and
+            app.view.split_parts != SplitParts::kHidden)
+          {
+            blit(ts.tiles[drawn].beneath_tile, (app.view.split_parts == SplitParts::kColoured) ? kSplitPartTint : col);
+          }
+          blit(drawn, col);
         }
       }
       continue;
@@ -551,6 +575,26 @@ void draw_objects(App& app, const Canvas& cv)
       cv.draw->AddCircle(p, node_radius + 6.0F, IM_COL32(255, 255, 255, 160), 0, 1.0F);
     }
   }
+  // Regions first, so the portals and markers standing inside one draw over it. They overlap on
+  // purpose, so each is an outline and a wash rather than a fill that would hide the others.
+  for (auto [e, pos, ext, label, region] : reg.view<Position, Extent, Label, Region>().each())
+  {
+    const ImVec2 p0 = cv.to_screen(v, pos.x, pos.y);
+    const ImVec2 p1 = cv.to_screen(v, pos.x + ext.width, pos.y + ext.height);
+    const bool selected = e == app.entity;
+    cv.draw->AddRectFilled(p0, p1, IM_COL32(150, 255, 170, selected ? 28 : 14));
+    cv.draw->AddRect(p0, p1, selected ? IM_COL32(255, 255, 255, 255) : IM_COL32(120, 230, 150, 200), 0, 0, 2.0F);
+    cv.draw->AddText(
+      ImVec2{p0.x + 4, p0.y + 2},
+      IM_COL32(190, 255, 205, 255),
+      region.biome.empty() ? label.name.c_str() : format<160>("%s [%s]", label.name.c_str(), region.biome.c_str()));
+    if (selected)
+    {
+      // The handle the select tool resizes by, drawn only for the selected one so the canvas is not
+      // littered with them
+      cv.draw->AddRectFilled(ImVec2{p1.x - kHandlePixels, p1.y - kHandlePixels}, p1, IM_COL32(255, 255, 255, 220));
+    }
+  }
   for (auto [e, pos, ext, label, portal] : reg.view<Position, Extent, Label, Portal>().each())
   {
     const ImVec2 p0 = cv.to_screen(v, pos.x, pos.y);
@@ -568,6 +612,10 @@ void draw_objects(App& app, const Canvas& cv)
     const ImVec2 c{(p0.x + p1.x) * 0.5F, (p0.y + p1.y) * 0.5F};
     const Cell d = step(Cell{0, 0}, portal.exit);
     cv.draw->AddLine(c, ImVec2{c.x + d.x * 12.0F, c.y + d.y * 12.0F}, text, 2.0F);
+    if (e == app.entity)
+    {
+      cv.draw->AddRectFilled(ImVec2{p1.x - kHandlePixels, p1.y - kHandlePixels}, p1, IM_COL32(255, 255, 255, 220));
+    }
   }
   for (auto [e, pos, label, marker] : reg.view<Position, Label, Marker>().each())
   {
@@ -580,6 +628,17 @@ void draw_objects(App& app, const Canvas& cv)
     }
     cv.draw->AddText(ImVec2{p.x + 8, p.y - 14}, IM_COL32(255, 200, 235, 255), label.name.c_str());
   }
+}
+
+/// Whether <code>cells</code> is on the bottom-right resize handle of area object <code>e</code>
+bool near_resize_handle(const Registry& reg, Entity e, ImVec2 cells, float scale)
+{
+  const auto& pos = reg.get<Position>(e);
+  const auto& ext = reg.get<Extent>(e);
+  const float reach = kHandlePixels / scale;
+  const float x1 = pos.x + ext.width;
+  const float y1 = pos.y + ext.height;
+  return cells.x >= x1 - reach and cells.x <= x1 + reach and cells.y >= y1 - reach and cells.y <= y1 + reach;
 }
 
 /// The node nearest a point (within a few screen pixels), or null
@@ -690,7 +749,24 @@ void handle_tools(App& app, const Canvas& cv, bool hovered)
   case Tool::kSelect: {
     if (tool == Tool::kSelect and pressed)
     {
-      const Entity hit = pick(lv.registry, Position{mouse_cells.x, mouse_cells.y}, 8.0F / cv.scale);
+      // The selected area object's own bottom-right handle comes first, because it sits inside the
+      // object and would otherwise only ever start a move
+      if (
+        lv.registry.valid(app.entity) and lv.registry.all_of<Position, Extent>(app.entity) and
+        near_resize_handle(lv.registry, app.entity, mouse_cells, cv.scale))
+      {
+        const auto& ext = lv.registry.get<Extent>(app.entity);
+        stroke.resizing = true;
+        stroke.grab_offset = ImVec2{ext.width - mouse_cells.x, ext.height - mouse_cells.y};
+        break;
+      }
+      Entity hit = pick(lv.registry, Position{mouse_cells.x, mouse_cells.y}, 8.0F / cv.scale);
+      if (hit == kNullEntity)
+      {
+        // A region is only reached once nothing else is: a catch-all covering the whole map would
+        // otherwise make every portal and marker in it unselectable
+        hit = pick_region(lv.registry, Position{mouse_cells.x, mouse_cells.y});
+      }
       app.entity = hit;
       if (hit != kNullEntity and lv.registry.all_of<Position>(hit))
       {
@@ -699,6 +775,33 @@ void handle_tools(App& app, const Canvas& cv, bool hovered)
         stroke.grab_offset = ImVec2{p.x - mouse_cells.x, p.y - mouse_cells.y};
         break;
       }
+    }
+    if (stroke.resizing)
+    {
+      if (down and lv.registry.valid(app.entity) and lv.registry.all_of<Extent>(app.entity))
+      {
+        auto& ext = lv.registry.get<Extent>(app.entity);
+        const float snap = io.KeyShift ? 0.0F : 0.5F;
+        float w = mouse_cells.x + stroke.grab_offset.x;
+        float h = mouse_cells.y + stroke.grab_offset.y;
+        if (snap > 0.0F)
+        {
+          w = std::round(w / snap) * snap;
+          h = std::round(h / snap) * snap;
+        }
+        w = std::max(w, 0.5F);
+        h = std::max(h, 0.5F);
+        if (w != ext.width or h != ext.height)
+        {
+          ext = Extent{w, h};
+          app.modified = true;
+        }
+      }
+      if (released)
+      {
+        stroke.resizing = false;
+      }
+      break;
     }
     if (stroke.moving)
     {

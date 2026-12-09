@@ -105,11 +105,11 @@ allocations, GL/GLFW, `std::thread` bookkeeping, and `std::filesystem` in the fi
 | package | contents |
 |---|---|
 | `//core` | `logging` (`LVL_LOG_*`, `LVL_ASSERT*`, thread-safe line buffering, log history for the UI), `types` (`FixedString`, `overloaded`), `memory`, `file` (atomic `file::Writer`), `json`, `binary`, `jobs` (`parallel_for`, `Background<Job>`, `Progress`, seeded `random`), `image` |
-| `//level` | `model`: `Level`, `Grid<T>`, `Layer` (`LayerKind` → plane type), tileset slicing and metadata (`TileInfo`, properties, `SeasonalVariant`, `TileGroup` multi-tile stamps), `WfcRules` (side adjacency, plus corner adjacency when `diagonals` is set), `AutoTileRules` (terrains keyed on a neighbor pattern), `StepRules` (terrains keyed on the difference in height level), EnTT objects (portals, markers, path nodes/edges). A `Level` is now its settings, layers, path graphs and objects: the tilesets its cells name, the catalogs they index, the seasons it follows and all three kinds of tile rules belong to its `//project`. `for_each_id_cell`/`count_id_cells` and the four `clear_tileset_refs` overloads (one per `Level`/`WfcRules`/`AutoTileRules`/`StepRules`) are the primitives the project drives them through, and `derive_collision`/`derive_materials`/`derive_semantics` take the `TileSets` they read. `io`: level/tileset/rules/path files in JSON and binary |
+| `//level` | `model`: `Level`, `Grid<T>`, `Layer` (`LayerKind` → plane type, plus `z_sorted`), tileset slicing and metadata (`TileInfo`, properties, `SeasonalVariant`, `TileGroup` multi-tile stamps), `WfcRules` (side adjacency, plus corner adjacency when `diagonals` is set), `AutoTileRules` (terrains keyed on a neighbor pattern), `StepRules` (terrains keyed on the difference in height level), EnTT objects (portals, regions and their ambient tracks, markers, path nodes/edges). A `Level` is now its settings, layers, path graphs and objects: the tilesets its cells name, the catalogs they index, the seasons it follows and all three kinds of tile rules belong to its `//project`. `for_each_id_cell`/`count_id_cells` and the four `clear_tileset_refs` overloads (one per `Level`/`WfcRules`/`AutoTileRules`/`StepRules`) are the primitives the project drives them through, and `derive_collision`/`derive_materials`/`derive_semantics` take the `TileSets` they read. `io`: level/tileset/rules/path files in JSON and binary |
 | `//project` | `paths`: the folder tree a project owns (`Folder`, `subfolder`/`resolve`/`relativize`, `ensure_tree`, `plan_copy`/`apply_copy` for copying an asset in). `model`: `Project` (the tilesets its levels draw from, the `RuleSet`s they auto-tile with (`find_rules`/`add_rules`/`intern_rules`/`rules_of`/`remove_rules`), the seasons they follow and the semantic/material catalogs their cells index, the tileset/rule-set files it owns, the `ScatterProfile`s its levels are populated from (`find_scatter`/`add_scatter`/`remove_scatter`/`add_scatter_object`/`remove_scatter_object`/`validate_scatter`), and a `LevelEntry` index of its member levels), `portal_link`. `io`: the `project.json` manifest |
 | `//procgen` | `noise` (heightmaps), `watershed` (erosion, flow routing, rivers/lakes/tunnels; a river's bed widens with the flow it gathers past the threshold and tapers into the terrain over its banks), `wfc` (solver), `autotile` (`paint_terrain`: a terrain and its border; `autotile`: the WFC-scored fallback), `fill` (`fill_masked`: a whole-map fill masked by the other layers), `scatter` (`scatter_groups`: tile groups placed over an area, whole and clear of each other), `steps` (`terrace`: a heightmap cut into whole levels; `tidy_levels`: squaring them into shapes the tiles can draw; `tile_steps`: the cliffs between them), `shape` (`apply_pyramid`: a mound stamped over a rectangle; `smooth_scalar`/`blurred_at`: a heightmap box-blurred) |
 | `//render` | `preview` (`colorize`: a layer as one RGBA pixel per cell, used by the editor's overlays, the layer export and the mini-preview; a tile's pixel is its atlas tile's alpha-weighted mean color with its mean *coverage* as the alpha, so a part-transparent tile lets the layers under it through there as it does when drawn from the atlas), `compose` (full map PNG, mini-preview, `export_layer_png`) |
-| `//editor` | `undo`, `jobs` (background jobs, incl. `RescanProjectJob` and `CompactCatalogsJob`), `style` (ImGui style profiles <-> JSON), `editor` (UI: `app.cpp` menus/jobs/dialogs/demo level, `viewport.cpp` canvas and tools, `panels.cpp`, `generate.cpp` the Generate panel's tabs (heightmap, water-shedding, WFC, fill, scatter, height steps), `panels.cpp` (including the Project panel: members, tilesets, rule sets), `adjacency.cpp` the Tile adjacency rules window, `neighbors.cpp` the pop-out drag-and-drop neighbor editor, `platform.cpp` window/GL/ImGui, `file_dialog.cpp` file dialogs, `recent.cpp` the recent levels, `deletion.cpp` delete buttons, `web.cpp` browser file upload/download), `config` (`config_path`/`write_config`: per-user settings files), `lvl` binary, `web` (wasm) |
+| `//editor` | `undo`, `jobs` (background jobs, incl. `RescanProjectJob` and `CompactCatalogsJob`), `style` (ImGui style profiles <-> JSON), `editor` (UI: `app.cpp` menus/jobs/dialogs/demo level, `viewport.cpp` canvas and tools, `panels.cpp`, `generate.cpp` the Generate panel's tabs (heightmap, water-shedding, WFC, fill, scatter, height steps), `panels.cpp` (including the Project panel: members, tilesets, rule sets), `adjacency.cpp` the Tile adjacency rules window, `neighbors.cpp` the pop-out drag-and-drop neighbor editor, `platform.cpp` window/GL/ImGui, `file_dialog.cpp` file dialogs, `recent.cpp` the recent levels, `deletion.cpp` delete buttons, `split.cpp` the Split tiles window, `web.cpp` browser file upload/download), `config` (`config_path`/`write_config`: per-user settings files), `lvl` binary, `web` (wasm) |
 | `//tools` | `lvl_convert` |
 | `//platform/web` | HTML shell, browser smoke test |
 | `//third_party` | BUILD files and patches for `http_archive` dependencies |
@@ -194,7 +194,8 @@ saves, a suggested name and overwrite confirmation. The places pane has three gr
 **Each action says which of the project's folders its files belong in** (`Setup::folder`), so the
 table in `file_dialog.cpp` is where "where does this kind of file live?" is answered: a level opens
 in `levels/`, an atlas in `assets/atlases/`, a seed image in `assets/images/`, a tileset in
-`tilesets/`, rules in `rules/`, a scatter profile in `scatter/`, path graphs in `paths/`, every PNG
+`tilesets/`, rules in `rules/`, a scatter profile in `scatter/`, path graphs in `paths/`, a region's ambient track in
+`assets/audio/`, every PNG
 export in `artifacts/`. The
 folder is created on demand, so one the user deleted does not make the dialog open nowhere. Saving a
 level offers `levels/` even when the open level's file is somewhere else, because a save into the
@@ -226,6 +227,7 @@ shoreline/                 the project root; its name is the project's default n
   assets/
     atlases/               tileset atlas images, copied in on import
     images/                heightmap seed images and layer image imports
+    audio/                 ambient tracks a region names, copied in on import
   artifacts/               PNG exports: the full map, the mini-preview, layer images
 ```
 
@@ -1066,6 +1068,177 @@ tiles drawn in the positions the rule would put them in (the edited one outlined
 the pair is allowed. The "Preview pairs" checkbox in either window turns it off (`App::wfc_preview`),
 and the neighbor editor falls back to its plain text tooltip.
 
+### Regions
+
+**A region is a rectangle of the level with a climate identity and an acoustic character**
+(`level::Region`), and it is what the game reads to decide what a *place* is: which biome it
+follows, what reverb and delay it gives the ambience, and which tracks play in it. The composition
+is `Position + Extent + Label + Region`, the same one a portal has, so a region is selected, dragged
+and resized in the viewport exactly as a portal is -- which is why it is an entity rather than an
+entry in a vector: it has an area the user manipulates.
+
+**It is deliberately not the semantic layer.** Regions overlap on purpose -- a catch-all covering
+the whole map, with a temple box and a tundra box inside it -- and the game *mixes* the overlapping
+ones, weighting each by how near the player is to it. Per-cell semantics are exclusive, so they
+cannot say that at all; and painting regions per cell would also mean a new per-cell plane and every
+shared track duplicated per region. A rectangle maps onto what the game already holds.
+
+**An ambient track is its own entity** (`level::RegionTrack`) referencing its region, the way
+`PathEdge` references its endpoints and `PathNode` its graph, because a region has any number of
+them and they are added and deleted one at a time. `destroy_region` takes a region's tracks with it,
+as `destroy_path_node` takes its edges.
+
+**An empty `season` means every season**, which is the point rather than a shortcut. The game's
+per-season track table needs a track listed in every slot it should play in, and it sums volumes per
+*track*, so one present in several slots holds a constant volume across a season transition instead
+of fading. One row saying "every season" is therefore how always-on ambience is said once, and said
+correctly; the game-side loader expands it into the slots it covers.
+
+**`pick` never answers with a region, and `pick_region` is how one is taken.** A catch-all region is
+usually the largest area on the map, so letting it compete with the portals and markers standing in
+it would make them unselectable. The select tool reaches for a region only once nothing else was
+hit, and `pick_region` returns the *smallest* containing one, so a box nested in the catch-all can
+still be taken. The selected area object also draws a bottom-right handle the tool resizes by --
+portals included, which had no viewport resize before.
+
+In JSON a region's tracks are **nested under it** rather than listed flat with indices into the
+regions, so a renumbering on save cannot hand the wrong region's ambience over; they are renumbered
+per region on save exactly as path nodes are per graph, and the round-trip test deletes a region
+between two others to check it. In binary they are **appended after the layer headers**, not beside
+the other objects, because that block is positional and putting them where they belong by kind would
+move every byte after them -- so a 0.4 file simply has none (`binary::has_version(s, 500)`).
+
+A region's tracks name files in **`assets/audio`** (`project::Folder::kAudio`), and choosing one
+goes through the same `request_import` / `plan_copy` / `apply_copy` path an atlas does, so a project
+stays movable as one folder.
+
+**`lvl::procgen::Region` is a different thing** -- the rectangle a generator works over -- and the
+two only meet in a file that imports both namespaces, where the procgen one is qualified.
+
+### Layers the game draws among its objects
+
+**`Layer::z_sorted` says a tile layer is drawn by depth among the game's objects rather than flat
+beneath them all.** Layer order is draw order, which settles every tile layer against every other
+one but says nothing about where the things standing on the map go: a ground or road layer is
+beneath them all, while a layer of tree canopies, roofs or doorways has to occlude whatever is
+behind it and be occluded by whatever is in front. That is a per-cell question answered by depth,
+and no amount of layer ordering expresses it.
+
+**It changes nothing in lvl**, which draws no objects to sort against. It is authored here anyway
+because which layer a canopy lives on is a fact about the level rather than a setting of whichever
+game reads it -- the same reason a region's biome is a level's business and not the game's. The
+editor shows it as a "Z-sorted" checkbox on a tile layer, with the explanation in its tooltip,
+since there is nothing to see in the viewport.
+
+It is the one field appended to the **layer header** in binary, which is positional, so it is
+guarded by `binary::has_version(s, 600)` and a 0.5 file's layers all read as flat -- which is what
+they were. In JSON it is an ordinary optional key.
+
+**`TileInfo::y_sort_offset` is what a sorted layer is sorted BY**, and the flag is not much use
+without it. A drawn thing is sorted by where it touches the ground -- a character by its feet, a
+tree by the base of its trunk -- and for a tile that is usually not its own bottom edge. A tree
+three cells tall is three tiles, so sorting each by its own edge gives one object three depths a
+tile apart: a character standing behind it comes out in front of the rows above their feet and
+behind the rows below, and their head pops out through the canopy. The offset is how far **below
+its own bottom edge** a tile's object meets the ground, so the rows of one object share a
+baseline and sort as one thing: 32, 16 and 0 down that tree. Godot's per-tile "Y Sort Origin" is
+the same idea measured from the other edge.
+
+0 means the tile's own bottom edge, which is what a single-cell tile wants and what every tile of
+an older file reads as. The offset lives on the **tile**, so a tile used by two objects at
+different heights takes the last baseline applied -- the cost of not recording it per placement,
+and the same trade other editors make.
+
+**`apply_group_baselines` is what makes it bearable to author.** A tile group's footprint already
+says which row each of its tiles is on, which is the one thing about a baseline that is tedious
+by hand, so taking a group from the palette fills them in (holes excepted -- a hole is not one of
+the group's tiles). It is a separate call rather than part of `set_group`, so the model function
+still only does what it says. The Tile metadata panel has the field for anything hand-placed.
+
+**`TileInfo::beneath` is the exception to the layer's flag**, for the parts of an object that lie
+flat on the ground. A z-sorted layer is sorted as a whole, which is the right unit for the tiles
+that stand up off the ground -- a trunk, a wall, a canopy -- and the wrong one for the skirt of
+grass around a tree's base, a doorstep, the shadow under a rock. Those are drawn at the object's
+own baseline, so a character standing on them sorts behind them and is hidden by ground they are
+standing on. A tile that says `beneath` is drawn in the pass under the objects instead, where its
+layer's order against the other layers still settles it -- so this is an override of the layer's
+flag rather than a second depth.
+
+Splitting those tiles onto an unsorted layer would work and is a poor way to author it: it is the
+same object, taken from the palette as one group, and it would have to be stamped twice onto two
+layers kept in step by hand. So the exception is per tile, which is also how it reaches a game:
+it is read from the tile's metadata exactly as the baseline is. The Tile metadata panel has the
+checkbox, and the **batch edit** carries it, since what gets marked is usually a whole row of
+tiles at once.
+
+### Splitting the ground out of a tile
+
+`beneath` covers a tile that is flat ground entire, and in a real tileset almost none are. Measured
+over the tree groups of the project these sprites come from, the ground ink -- the pale skirt, the
+shadow ellipse -- is 10-20% of each tree's **bottom row** and ~0% of every other row, and it is
+mixed into the same tiles as the canopy and the trunk: not one tile of any of those groups is
+purely ground. Marked `beneath` the leaves go under the character too; left alone the skirt is
+painted over the feet of a character standing on it. One tile cannot say "these sixteen pixels at
+two depths", and no flag can make it, because the division is in the art.
+
+So the art is cut. **`TileInfo::beneath_tile`** names the tile holding the ground that was taken
+out of this one, and a game draws that at the same cell in the pass beneath its objects while this
+tile sorts among them.
+
+**The ground tiles are appended to the same atlas, as whole rows below the last one.** A tile's
+index is its place in the slicing grid, so appending moves no existing tile and **no level has to
+be rewritten** -- the cells keep the indices they have and gain a second half. A second tileset
+would have been the other option (lvl has always drawn from many atlases at once, one per tileset,
+and gft gives each one its own texture), and it is the wrong one here: a tile's ground part has to
+travel with the tile, and a tileset file is a thing you hand to another project.
+
+**The editor's split tool** (`editor/src/split.cpp`, View > Split tiles, or "Split tiles..." in the
+Tilesets panel, which takes the palette selection as it opens) is where the cut is made. The user
+takes tiles from the palette, paints over the ground in them, and `SplitTilesJob` writes a new
+atlas with those pixels **moved** -- copied into fresh tiles and cleared where they were, so
+nothing is drawn twice -- then `finish_job` re-slices the tileset for the taller atlas (first,
+since re-slicing clears a `beneath_tile` past the end) and points each tile at its ground.
+
+Painting a mask by hand over a hundred tiles would be its own kind of unbearable, so the tool leads
+with **"pick similar colours"**: one click takes the pixels within a tolerance of the one clicked,
+which is what the ground in these sheets answers to -- it is a palette of its own, pale and washed
+out against the saturated greens above it. The brush is for the handful of pixels where leaf meets
+grass, and right-dragging (or right-clicking a pick) takes mask away, since a cut is got to by
+overshooting and coming back.
+
+**A pick is "touching only" by default**, a flood from the pixel clicked rather than every pixel of
+that colour: matching everywhere also takes the leaf highlights that happen to share a colour with
+the grass (the top of a large tree's canopy is a third pale by the same measure that finds its
+skirt). The flood runs in **atlas space, not within the one tile**, because a thing drawn across
+several tiles is contiguous across them -- a tree's skirt runs through all three tiles of its
+bottom row -- and stopping at a tile edge would be an accident of the slicing rather than anything
+about the art; only pixels of the working set are eligible, so it cannot escape into tiles the user
+did not pick. It is four-connected, since eight leaks through the single-pixel gaps this art is
+full of.
+
+**Taking the palette selection creates nothing**; only the split does. So the window says, before
+the button is pressed, which indices the ground tiles will get and how much taller the atlas will
+be -- "7 of 9 painted -> tiles 13206..13212, in 1 new row (1502x2272 -> 1502x2288)" -- because
+where the new tiles go is the first thing anyone asks of it. "Erase the mask" and "Drop the tiles"
+are separate buttons for the same reason: wanting the mask back is the common one and must not cost
+the working set.
+
+The original atlas is kept: the split writes `<stem>-split.png` beside it and repoints the tileset,
+and a later split overwrites that rather than making `-split-split.png`. The mask lives in an arena
+of its own (`Memory::split`), because it is the user's work and has to survive between frames, and
+the working set is capped at `kMaxSplitTiles`.
+
+**The editor draws the two halves together** -- the ground part first, under the tile, in the
+viewport, in `render::compose` and in `render::colorize`'s mean colour -- so the map looks exactly
+as it did before the cut. Only a game that sorts against objects has any reason to separate them.
+
+Which leaves a correct split looking like nothing happened, and a tool you cannot tell has worked
+is a bad tool. So **View > Ground parts** (`View::split_parts`, a `SplitParts`) is how one is
+seen, in the map rather than in the atlas. **Drawn** is the default and the truth. **Coloured**
+tints those halves where they lie, which says the cut took and where it landed. **Hidden** leaves
+them out, which says whether it took the right pixels: what is left is the half that will sort
+among the game's objects, so a skirt still clinging to the canopy shows up at once.
+
 ### Deriving a layer from the tiles
 
 Three passes recompute a per-cell layer from what the tile layers' metadata says, so the data the
@@ -1142,7 +1315,8 @@ pressed. Two habits keep it out, and both are load-bearing rather than cosmetic:
 
 ### Deleting
 
-Rows of layers, semantic types, materials, seasons, path graphs, portals/markers, tile groups,
+Rows of layers, semantic types, materials, seasons, path graphs, portals/markers, regions and their
+ambient tracks, tile groups,
 scatter profiles and their objects, and tile properties start with a delete button (`delete_button`). `request_delete` records a `PendingDelete`, and
 `process_deletes` (once per frame, after every panel has drawn and never while a job runs) shows a
 confirmation dialog listing what else changes, then applies it; Shift+click skips the dialog.
@@ -1233,7 +1407,17 @@ one check to mark required:
 - `//core`: logging (incl. no interleaving across threads, death tests on `cond:`), memory, JSON/binary
   serialization and file errors (including a file written before a field existed still reading, via
   the header version in the serializer's context), JSON zero-heap check, jobs/random, images.
-- `//level`: model operations (resize, derivation -- including collision replaced or only added to
+- `//level`: a tile's `y_sort_offset` and its `beneath` flag travelling through both formats, and
+  `apply_group_baselines` giving each row of a group's footprint the baseline of its bottom row
+  (holes skipped, another group's tiles untouched), and a batch edit marking a row of tiles
+  `beneath` while leaving the tiles it does not name alone and an edit that does not carry the
+  field leaving it as it was;
+  a tile naming the ground cut out of it travelling through both formats (and a tile with nothing
+  split out of it coming back with none), a re-slice dropping a ground tile the atlas no longer
+  has while keeping one it does, and a batch edit pointing a row of tiles at their ground;
+  a layer's `z_sorted` flag travelling through both formats (one layer authored
+  z-sorted and the ground under it not, so both states round-trip); model operations (resize,
+  derivation -- including collision replaced or only added to
   (a cell blocked by hand surviving the additive pass and its wall outliving the tile, both going
   when the pass replaces, a hidden layer counting for neither, and a re-run reporting no change) and
   semantics squashed from chosen tile
@@ -1247,7 +1431,9 @@ one check to mark required:
   (replaced by name, removed with the table compacted, holes and cells outside the footprint, a
   group refused for having no name, no footprint or nothing but holes, a cell past the last tile
   taken as a hole, a re-slice keeping the shape, and groups that do not pack the table all dropped),
-  terrains from a
+  a region covering the map never picked ahead of the objects standing in it while the smallest
+  containing one is (`pick_region`), a region destroyed taking its ambient tracks and leaving
+  another region's alone, terrains from a
   nine-slice or an inner-corner block, the whole thirteen-tile set plus spare middles in one
   selection, the sides-first fallback, what each neighborhood distinguishes); full JSON and binary round trips with 4 workers and with 1 (tile groups, their holes and the folders they are filed under among what they carry, and a standalone tileset file taking its groups to another project), JSON→binary→JSON
   stability, a project-scope save leaving the shared sections out and round-tripping against a
@@ -1265,6 +1451,9 @@ one check to mark required:
   and file are bigger than one worker's share, saves split across waves and saves streamed layer by
   layer (both byte-identical to an unsplit one), a load with worker arenas far too small to stage a
   layer, headers at their widest.
+  Regions round-trip in both formats with their biome, acoustics and ambient tracks (one naming a
+  season, one naming none, and a region with no tracks at all), and a region deleted between two
+  others still leaves each remaining region exactly its own tracks.
 - `//project`: path composition (the folder names, joins that refuse to truncate, resolve/relativize
   round trips, a path outside the root staying absolute, and a part's file name made from any name
   the user might give it), `ensure_tree` being idempotent, copying
@@ -1339,7 +1528,7 @@ one check to mark required:
   level, generators (incl. water-shedding leaving river beds more than one cell across, WFC with
   corner rules, the adjacency rules window and the neighbor
   editor), undo/redo, save/load
-  in both formats, all exports, a style profile save/load, deletes, a batch tile edit, adjacency rules and
+  in both formats, all exports, a style profile save/load, deletes, a batch tile edit (which also marks the tiles drawn beneath the objects), adjacency rules and
   batch constraints from a palette selection, the file dialog, reopening the newest recent level, a
   multi-tile paint stamp, the palette overlays drawn over a tile that has a semantic type, a material
   and collision and over one that has none of them, a tile group made out of the palette selection, chosen, stamped holes and
@@ -1371,7 +1560,17 @@ one check to mark required:
   rewriting the other member, a rescan leaving every member with a size, Ctrl+S writing the manifest
   and the level, the manifest recording a member as soon as the level is saved into the tree rather
   than only at a later Ctrl+S, "Save and switch" saving and then actually switching, and the whole
-  project read back with both levels, its tilesets and itself in the recent list); a layer written to the project's artifacts folder as a PNG; an atlas chosen from
+  project read back with both levels, its tilesets and itself in the recent list); "pick similar" over two tiles of a gradient atlas (a tight tolerance keeping the flood inside the
+tile it was seeded in, a loose one carrying it across the tile edge, every pixel it marks really
+being of the colour clicked -- which is what a mis-mapped mask byte would fail -- right-clicking
+taking it all back, and matching everywhere taking at least as much as the flood);
+the ground parts drawn coloured and then hidden for a frame each;
+the split tool run over two palette tiles with only one of them painted (the atlas and the
+tileset both growing, the painted tile pointing at a newly appended ground tile and the unpainted
+one at nothing, the atlas reloading without error, the tileset naming the split image beside the
+original, and the opaque pixels of the two halves adding up to what the tile had -- so the split
+moves pixels rather than copying or dropping them);
+a layer written to the project's artifacts folder as a PNG; an atlas chosen from
   outside the project asking first, with the plan naming where it would land, and once copied in
   being stored relative to the root and asking nothing; saving a level and exporting a tileset each
   offering the project folder that kind of file belongs in; a member level opened by its own file
@@ -1382,6 +1581,10 @@ one check to mark required:
   the Layers panel's heightmap tools over the selected height layer (a stepped pyramid stamped over
   the whole map and undone, one confined to the select tool's region, a spike smoothed out, and a
   pass over flat ground reporting nothing moved);
+  a region made over the whole map with two ambient tracks, one of them for every season (checking
+  that it is not what a click in the middle of the map selects while `pick_region` does find it),
+  then deleted through the panel's own confirmed `PendingDelete`, which takes its tracks with it and
+  drops the selection;
   and the unsaved-changes prompt (cancelled, then "Save and quit" ends the session). It requires no
   errors logged; the final frame and exports are kept as test outputs.
 - `//tools:convert_test`.

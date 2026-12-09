@@ -174,7 +174,8 @@ LayerHeader header_of(const Layer& layer)
     .preview = layer.preview,
     .range_min = layer.range_min,
     .range_max = layer.range_max,
-    .contour_interval = layer.contour_interval};
+    .contour_interval = layer.contour_interval,
+    .z_sorted = layer.z_sorted};
 }
 
 void apply_header(Layer& layer, const LayerHeader& h)
@@ -187,6 +188,7 @@ void apply_header(Layer& layer, const LayerHeader& h)
   layer.range_min = h.range_min;
   layer.range_max = h.range_max;
   layer.contour_interval = h.contour_interval;
+  layer.z_sorted = h.z_sorted;
 }
 
 std::size_t cell_size(LayerKind kind)
@@ -220,6 +222,7 @@ void collect(const Registry& registry, ObjectRecords& out, bool paths_only)
   // stable across save/load
   memory::Arena& arena = *out.nodes.get_allocator().arena();
   auto order = memory::make_vector<Entity>(arena);
+  auto region_index = memory::make_vector<Entity>(arena);
   if (const auto* entities = registry.storage<Entity>(); entities != nullptr)
   {
     for (auto [e] : entities->each())
@@ -242,6 +245,15 @@ void collect(const Registry& registry, ObjectRecords& out, bool paths_only)
         // What goes in the file: a name now, in a field wide enough for the paths older ones hold
         .target_level_field = Path{portal.target_level.view()}});
     }
+    else if (!paths_only and registry.all_of<Region>(e))
+    {
+      out.regions.push_back(RegionRecord{
+        .name = registry.get<Label>(e).name,
+        .position = registry.get<Position>(e),
+        .extent = registry.get<Extent>(e),
+        .region = registry.get<Region>(e)});
+      region_index.push_back(e);
+    }
     else if (!paths_only and registry.all_of<Marker>(e))
     {
       out.markers.push_back(MarkerRecord{
@@ -254,6 +266,35 @@ void collect(const Registry& registry, ObjectRecords& out, bool paths_only)
       const auto& node = registry.get<PathNode>(e);
       out.nodes.push_back(NodeRecord{.graph = node.graph, .position = registry.get<Position>(e), .wait = node.wait});
       node_index.push_back(e);
+    }
+  }
+  if (!paths_only)
+  {
+    // A track is written under its region, so it carries the region's position in the records
+    const auto region_of = [&region_index](Entity e) {
+      return static_cast<std::uint32_t>(std::find(region_index.begin(), region_index.end(), e) - region_index.begin());
+    };
+    for (const Entity e : order)
+    {
+      if (!registry.all_of<RegionTrack>(e))
+      {
+        continue;
+      }
+      const RegionTrack& track = registry.get<RegionTrack>(e);
+      const std::uint32_t region = region_of(track.region);
+      if (region >= region_index.size())
+      {
+        // A track whose region has gone is not writable; destroy_region takes its tracks with it,
+        // so this means the registry was edited some other way
+        LVL_LOG_WARN() << "dropping ambient track '" << track.track.c_str() << "', whose region is gone";
+        continue;
+      }
+      out.tracks.push_back(TrackRecord{
+        .region = region,
+        .track = track.track,
+        .season = track.season,
+        .day_night = track.day_night,
+        .level = track.level});
     }
   }
   const auto index_of = [&node_index](Entity e) {
@@ -310,6 +351,23 @@ restore(const ObjectRecords& records, Registry& registry, std::size_t graph_coun
   for (const auto& p : records.portals)
   {
     create_portal(registry, p.name.view(), p.position, p.extent, p.portal);
+  }
+  auto regions = memory::make_vector<Entity>(*records.nodes.get_allocator().arena());
+  regions.reserve(records.regions.size());
+  for (const auto& r : records.regions)
+  {
+    regions.push_back(create_region(registry, r.name.view(), r.position, r.extent, r.region));
+  }
+  for (const auto& t : records.tracks)
+  {
+    if (t.region >= regions.size())
+    {
+      return Status::error("ambient track refers to region %u, but there are %zu regions", t.region, regions.size());
+    }
+    create_region_track(
+      registry,
+      regions[t.region],
+      RegionTrack{.track = t.track, .season = t.season, .day_night = t.day_night, .level = t.level});
   }
   for (const auto& m : records.markers)
   {

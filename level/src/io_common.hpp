@@ -12,6 +12,7 @@
 #include <cstdint>
 
 // LVL
+#include "lvl/core/binary.hpp"
 #include "lvl/core/json.hpp"
 #include "lvl/core/memory.hpp"
 #include "lvl/level/io.hpp"
@@ -73,6 +74,7 @@ struct LayerHeader
   float range_min = 0.0F;
   float range_max = 1.0F;
   float contour_interval = 0.1F;
+  bool z_sorted = false;
 };
 
 LayerHeader header_of(const Layer& layer);
@@ -92,6 +94,10 @@ template <typename S> void serialize(S& s, LayerHeader& h)
   s.value4b(h.range_min);
   s.value4b(h.range_max);
   s.value4b(h.contour_interval);
+  if (binary::has_version(s, 600))
+  {
+    s.value1b(h.z_sorted);
+  }
 }
 
 /// Size in bytes of one cell of a layer of <code>kind</code>
@@ -126,6 +132,24 @@ struct MarkerRecord
   Position position;
 };
 
+struct RegionRecord
+{
+  Name name;
+  Position position;
+  Extent extent;
+  Region region;
+};
+
+struct TrackRecord
+{
+  /// Index into the region records
+  std::uint32_t region = 0;
+  Path track;
+  Name season;
+  DayNight day_night = DayNight::kDay;
+  float level = 1.0F;
+};
+
 struct NodeRecord
 {
   GraphId graph = 0;
@@ -147,12 +171,17 @@ struct ObjectRecords
   explicit ObjectRecords(memory::Arena& arena) :
       portals{memory::ArenaAllocator<PortalRecord>{arena}},
       markers{memory::ArenaAllocator<MarkerRecord>{arena}},
+      regions{memory::ArenaAllocator<RegionRecord>{arena}},
+      tracks{memory::ArenaAllocator<TrackRecord>{arena}},
       nodes{memory::ArenaAllocator<NodeRecord>{arena}},
       edges{memory::ArenaAllocator<EdgeRecord>{arena}}
   {}
 
   memory::Vector<PortalRecord> portals;
   memory::Vector<MarkerRecord> markers;
+  memory::Vector<RegionRecord> regions;
+  /// Renumbered per region on save, exactly as path nodes are renumbered per graph
+  memory::Vector<TrackRecord> tracks;
   memory::Vector<NodeRecord> nodes;
   memory::Vector<EdgeRecord> edges;
 };
@@ -190,6 +219,29 @@ template <typename S> void serialize(S& s, MarkerRecord& r)
   s.object(r.name);
   s.object(r.type);
   s.object(r.position);
+}
+
+template <typename S> void serialize(S& s, RegionRecord& r)
+{
+  s.object(r.name);
+  s.object(r.position);
+  s.object(r.extent);
+  s.object(r.region.biome);
+  s.value4b(r.region.delay.wet);
+  s.value4b(r.region.delay.time_s);
+  s.value4b(r.region.delay.feedback);
+  s.value4b(r.region.reverb.wet);
+  s.value4b(r.region.reverb.room_size);
+  s.value4b(r.region.reverb.damping);
+}
+
+template <typename S> void serialize(S& s, TrackRecord& r)
+{
+  s.value4b(r.region);
+  s.object(r.track);
+  s.object(r.season);
+  s.value1b(r.day_night);
+  s.value4b(r.level);
 }
 
 template <typename S> void serialize(S& s, NodeRecord& r)

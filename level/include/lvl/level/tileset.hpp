@@ -53,6 +53,9 @@ struct TileRect
   int height = 0;
 };
 
+/// No tile: a group cell that stamps nothing, or a tile with no ground part split out of it
+inline constexpr TileIndex kNoTileIndex = std::numeric_limits<TileIndex>::max();
+
 /// Metadata of one tile
 struct TileInfo
 {
@@ -66,6 +69,69 @@ struct TileInfo
   /// How often a scattered fill picks this tile, relative to the others it is scattered with
   /// (see procgen::fill_masked); 0 keeps it out of a scatter without hiding it
   float scatter_weight = 1.0F;
+  /**
+   * @brief Pixels BELOW this tile's own bottom edge at which the thing it belongs to meets the
+   *        ground -- what a game sorts it by on a z-sorted layer
+   *
+   * A drawn thing is sorted by where it touches the ground: a character by its feet, a tree by
+   * the base of its trunk. For a sprite that is one object, that is its own bottom edge, and 0 is
+   * right. For a tile it usually is not: a tree three cells tall is three tiles, and sorting each
+   * by its own bottom edge gives the object three different depths sixteen pixels apart, so a
+   * character standing behind it is drawn in front of the rows above their feet and behind the
+   * rows below -- their head pops out through the canopy.
+   *
+   * So the rows of one object share a baseline by each saying how far below itself that baseline
+   * lies: 32, 16 and 0 for the three rows of that tree. (Godot's per-tile "Y Sort Origin" is the
+   * same idea measured from the other edge.) <code>apply_group_baselines</code> fills these in
+   * from a tile group's footprint, which is where the row of each tile is already known.
+   *
+   * 0 -- the default, and what every tile of a file written before this existed reads as -- means
+   * the tile's own bottom edge, which is what a single-cell tile wants and what the whole tileset
+   * did before.
+   */
+  std::int16_t y_sort_offset = 0;
+  /**
+   * @brief Drawn beneath the game's objects even where its layer is z-sorted
+   *
+   * A z-sorted layer is sorted as a whole, and that is the right unit for the tiles that stand up
+   * off the ground -- a trunk, a wall, a canopy. It is the wrong unit for the parts of those same
+   * objects that lie ON the ground: the skirt of grass around a tree's base, a doorstep, the shadow
+   * under a rock. Those are drawn at the object's own baseline, so a character standing on them
+   * sorts behind them and is hidden by ground they are standing on.
+   *
+   * Splitting them onto an unsorted layer would work and is a poor way to author it: it is the same
+   * object, taken from the palette as one group, and it would have to be stamped twice onto two
+   * layers kept in step by hand. So the exception is per tile instead, and the tiles that are flat
+   * ground say so.
+   *
+   * This is an override of the layer's flag, not a second depth: such a tile is drawn in the pass
+   * beneath the objects, where the layer's own order against the other layers still settles it.
+   */
+  bool beneath = false;
+  /**
+   * @brief The ground part of this tile, cut out into a tile of its own and drawn beneath the
+   *        game's objects at the same cell
+   *
+   * <code>beneath</code> covers a tile that is flat ground entire. It cannot cover the commoner
+   * case, which is a tile that is flat ground AND something standing up off it in the same
+   * sixteen pixels: in the tilesets these sprites come from, a tree's bottom row is leaves and
+   * trunk drawn over the pale skirt of grass the tree stands on, and the two are one image. Marked
+   * <code>beneath</code>, the leaves go under the character too; left alone, the skirt is painted
+   * over the feet of a character standing on it.
+   *
+   * So the ground pixels are cut out of the atlas into a tile of their own (the editor's split
+   * tool does this), and the tile they came from names it here. A game draws that tile at the same
+   * cell in the pass beneath its objects and this tile in the sorted pass, which is the one thing
+   * a single tile cannot otherwise say: the same sixteen pixels at two depths.
+   *
+   * The ground tile is one of THIS tileset's, so a tileset handed to another project takes the
+   * halves of its tiles with it -- which is also why the split appends rows to the atlas rather
+   * than writing a second one: appending preserves every existing index, so no level that already
+   * names these tiles has to be rewritten.
+   *
+   * <code>kNoTileIndex</code>, the default, means nothing was split out of this tile.
+   */
+  TileIndex beneath_tile = kNoTileIndex;
 };
 
 /// A free-form key/value property of a tile ("damage" = "5", "animated" = "water", ...)
@@ -91,9 +157,6 @@ struct SeasonalVariant
 using GroupId = std::uint16_t;
 
 inline constexpr GroupId kNoGroup = std::numeric_limits<GroupId>::max();
-
-/// A group cell that holds no tile: stamping it leaves whatever is under it alone
-inline constexpr TileIndex kNoTileIndex = std::numeric_limits<TileIndex>::max();
 
 /// Widest/tallest a group may be, in cells
 inline constexpr int kMaxGroupExtent = 64;
@@ -144,6 +207,10 @@ struct TileEdit
   bool hidden = false;
   bool set_scatter_weight = false;
   float scatter_weight = 1.0F;
+  bool set_beneath = false;
+  bool beneath = false;
+  bool set_beneath_tile = false;
+  TileIndex beneath_tile = kNoTileIndex;
   /// Sets property <code>property_key</code> to <code>property_value</code>
   bool set_property = false;
   /// Removes property <code>property_key</code>
@@ -241,6 +308,20 @@ GroupId set_group(TileSet& tileset, std::string_view name, Extents size, const T
 
 /// Removes group <code>index</code>, compacting the cell table the later groups span into
 void remove_group(TileSet& tileset, GroupId index);
+
+/**
+ * @brief Gives every tile of group <code>index</code> the baseline of the group's bottom row
+ *
+ * A group's footprint already says which row each of its tiles sits on, which is exactly what
+ * <code>TileInfo::y_sort_offset</code> needs and the one thing tedious to work out by hand. The
+ * offsets are written onto the TILES, so a tile used by two groups at different heights takes
+ * the last one applied -- the cost of the offset living on the tile rather than on a placement,
+ * and the same trade other editors make.
+ *
+ * Holes are skipped. Call it after <code>set_group</code>; it is deliberately separate, so taking
+ * a group from the palette is still just the tiles it names.
+ */
+void apply_group_baselines(TileSet& tileset, GroupId index);
 
 /**
  * @brief Makes <code>tileset</code>'s groups consistent with its cell table and its tile count

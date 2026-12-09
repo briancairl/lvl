@@ -72,6 +72,11 @@ void reslice(TileSet& tileset)
   {
     cell = (cell >= count) ? kNoTileIndex : cell;
   }
+  // The same for a tile's split-out ground part, which is an index into this same tileset
+  for (TileInfo& info : tileset.tiles)
+  {
+    info.beneath_tile = (info.beneath_tile >= count) ? kNoTileIndex : info.beneath_tile;
+  }
 }
 
 GroupId find_group(const TileSet& tileset, std::string_view name)
@@ -197,6 +202,39 @@ void remove_group(TileSet& tileset, GroupId index)
   }
 }
 
+void apply_group_baselines(TileSet& tileset, const GroupId index)
+{
+  if (index >= tileset.groups.size())
+  {
+    return;
+  }
+  const TileGroup& group = tileset.groups[index];
+  const auto rows = static_cast<std::size_t>(group.size.height);
+  const auto columns = static_cast<std::size_t>(group.size.width);
+  const auto tile_height = tileset.slice.tile_height;
+  for (std::size_t row = 0; row < rows; ++row)
+  {
+    // How far below THIS row the group's bottom row ends, which is where the thing it draws
+    // meets the ground
+    const auto below = static_cast<std::int16_t>((rows - 1 - row) * static_cast<std::size_t>(tile_height));
+    for (std::size_t column = 0; column < columns; ++column)
+    {
+      const std::size_t cell = group.first + row * columns + column;
+      if (cell >= tileset.group_cells.size())
+      {
+        continue;
+      }
+      const TileIndex tile = tileset.group_cells[cell];
+      // A hole is not one of the group's tiles, so it gets no say
+      if (tile == kNoTileIndex or tile >= tileset.tiles.size())
+      {
+        continue;
+      }
+      tileset.tiles[tile].y_sort_offset = below;
+    }
+  }
+}
+
 namespace
 {
 
@@ -300,6 +338,8 @@ std::size_t apply_edit(TileSet& tileset, const TileEdit& edit, const TileIndex* 
     info.collision = edit.set_collision ? edit.collision : info.collision;
     info.hidden = edit.set_hidden ? edit.hidden : info.hidden;
     info.scatter_weight = edit.set_scatter_weight ? edit.scatter_weight : info.scatter_weight;
+    info.beneath = edit.set_beneath ? edit.beneath : info.beneath;
+    info.beneath_tile = edit.set_beneath_tile ? edit.beneath_tile : info.beneath_tile;
     if (edit.set_property and !edit.property_key.empty())
     {
       set_property(tileset, tile, edit.property_key.view(), edit.property_value.view());

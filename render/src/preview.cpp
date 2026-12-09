@@ -110,12 +110,21 @@ void colorize(
       Rgba c{0, 0, 0, 0};
       if (!t.empty() and t.tileset < project.tilesets.size())
       {
-        const TileIndex drawn = seasonal_tile(project.tilesets[t.tileset], t.tile, season);
+        const level::TileSet& ts = project.tilesets[t.tileset];
+        const TileIndex drawn = seasonal_tile(ts, t.tile, season);
         if (
           atlases != nullptr and atlases->tile_colors != nullptr and t.tileset < atlases->count and
           drawn < atlases->tile_colors[t.tileset].size())
         {
           c = atlases->tile_colors[t.tileset][drawn];
+          // A tile with its ground part split out of it (TileInfo::beneath_tile) is transparent
+          // where that part was, so its own mean colour is only half the cell: the cell reads as
+          // the two composited, which is what is drawn there
+          const TileIndex under = (drawn < ts.tiles.size()) ? ts.tiles[drawn].beneath_tile : level::kNoTileIndex;
+          if (under != level::kNoTileIndex and under < atlases->tile_colors[t.tileset].size())
+          {
+            c = image::blend(atlases->tile_colors[t.tileset][under], c);
+          }
         }
         else
         {

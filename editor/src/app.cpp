@@ -52,6 +52,7 @@ void reserve_memory(App& app)
   memory::push(m.root, m.undo, total / 100 * 8, "undo");
   memory::push(m.root, m.frame, total / 100 * 3, "frame");
   memory::push(m.root, m.json, total / 100 * 2, "json");
+  memory::push(m.root, m.split, total / 100 * 1, "split");
   memory::push(m.root, m.jobs, "jobs");
   LVL_LOG_INFO() << "Reserved " << memory::Bytes{total} << " for the editor";
 }
@@ -519,6 +520,45 @@ void finish_job(App& app)
         app.project_modified = true;
         LVL_LOG_INFO_FMT("Compacted the catalogs; %zu other level(s) rewritten", job.rewritten);
       },
+      [&app](jobs::Background<SplitTilesJob>& bg) {
+        auto& job = bg.job();
+        if (!job.result.ok)
+        {
+          report(app, job.result);
+          return;
+        }
+        if (app.split.tileset >= app.project->tilesets.size())
+        {
+          report(app, Status::error("the tileset was removed while its tiles were being split"));
+          return;
+        }
+        level::TileSet& ts = app.project->tilesets[app.split.tileset];
+        // The atlas grew, so the tileset is re-sliced for it FIRST: re-slicing clears a
+        // beneath_tile that is past the end, and until the new rows are sliced every index the
+        // job just handed back is
+        ts.image_width = job.image_width;
+        ts.image_height = job.image_height;
+        level::reslice(ts);
+        // Stored relative to the project root, like every other asset path a project file holds
+        if (!project::relativize(app.project->root.view(), job.path.view(), ts.image).ok)
+        {
+          ts.image.assign(job.path.view());
+        }
+        for (std::size_t i = 0; i < app.split.count; ++i)
+        {
+          const level::TileIndex tile = app.split.tiles[i];
+          if (job.created[i] != level::kNoTileIndex and tile < ts.tiles.size())
+          {
+            ts.tiles[tile].beneath_tile = job.created[i];
+          }
+        }
+        app.project_modified = true;
+        clear_split(app);
+        // The art on disk is not the art in memory until this runs; it is deferred to the tail
+        // because starting a job needs the slot this one still holds
+        app.reload_atlases_after_job = true;
+        LVL_LOG_INFO_FMT("Split the ground out of %zu tile(s) into %s", job.split_count, job.path.c_str());
+      },
     },
     app.job);
   app.job.emplace<std::monostate>();
@@ -534,6 +574,11 @@ void finish_job(App& app)
     {
       file_action(app, FileAction::kSaveProjectAs, app.project_path.c_str());
     }
+  }
+  if (app.reload_atlases_after_job)
+  {
+    app.reload_atlases_after_job = false;
+    reload_atlases(app);
   }
   if (app.switch_after_save and app.switch_to != project::kNoLevel)
   {
@@ -767,6 +812,17 @@ void apply_import(App& app, FileAction action, std::string_view stored)
   case FileAction::kSeedImage:
     app.generators.seed_image.assign(stored);
     break;
+  case FileAction::kRegionTrack:
+    // The row that asked for a track is remembered, because the dialog and the prompt both outlive
+    // the frame that drew it
+    if (
+      app.level->registry.valid(app.track_target) and app.level->registry.all_of<level::RegionTrack>(app.track_target))
+    {
+      app.level->registry.get<level::RegionTrack>(app.track_target).track.assign(stored);
+      app.modified = true;
+    }
+    app.track_target = level::kNullEntity;
+    break;
   default:
     break;
   }
@@ -787,8 +843,9 @@ void request_import(App& app, FileAction action, const char* path)
     apply_import(app, action, std::string_view{path});
     return;
   }
-  const project::Folder folder =
-    (action == FileAction::kAtlasImage) ? project::Folder::kAtlases : project::Folder::kImages;
+  const project::Folder folder = (action == FileAction::kAtlasImage) ? project::Folder::kAtlases
+    : (action == FileAction::kRegionTrack)                           ? project::Folder::kAudio
+                                                                     : project::Folder::kImages;
   project::CopyPlan plan;
   if (const Status s = project::plan_copy(pr.root.view(), folder, std::string_view{path}, app.memory.frame, plan);
       !s.ok)
@@ -1591,6 +1648,29 @@ void main_menu(App& app)
       ImGui::MenuItem("Grid", nullptr, &app.view.grid);
       ImGui::MenuItem("Objects", nullptr, &app.view.objects);
       ImGui::MenuItem("Season tint", nullptr, &app.view.tint);
+      if (ImGui::BeginMenu("Ground parts"))
+      {
+        // The ground split out of a tile is drawn under it, so a correct split looks like nothing
+        // happened. These are the two ways of seeing one: where it landed, and what is left
+        // without it
+        if (ImGui::MenuItem("Drawn", nullptr, app.view.split_parts == SplitParts::kDrawn))
+        {
+          app.view.split_parts = SplitParts::kDrawn;
+        }
+        ImGui::SetItemTooltip("Under the tiles they came from, as a game draws them beneath its objects.");
+        if (ImGui::MenuItem("Coloured", nullptr, app.view.split_parts == SplitParts::kColoured))
+        {
+          app.view.split_parts = SplitParts::kColoured;
+        }
+        ImGui::SetItemTooltip("Coloured where they lie, so a split can be seen to have happened.");
+        if (ImGui::MenuItem("Hidden", nullptr, app.view.split_parts == SplitParts::kHidden))
+        {
+          app.view.split_parts = SplitParts::kHidden;
+        }
+        ImGui::SetItemTooltip("Not drawn at all, leaving the half that stands up off the ground --\n"
+                              "which is what a character standing there will be sorted against.");
+        ImGui::EndMenu();
+      }
       if (ImGui::MenuItem("Fit map", "F"))
       {
         app.view.fit = true;
@@ -1599,6 +1679,7 @@ void main_menu(App& app)
       ImGui::MenuItem("Layers", nullptr, &app.panels.layers);
       ImGui::MenuItem("Tilesets", nullptr, &app.panels.tilesets);
       ImGui::MenuItem("Tile groups", nullptr, &app.panels.tile_groups);
+      ImGui::MenuItem("Split tiles", nullptr, &app.split.open);
       ImGui::MenuItem("Tile metadata", nullptr, &app.panels.tile_meta);
       ImGui::MenuItem("Catalogs & seasons", nullptr, &app.panels.catalogs);
       ImGui::MenuItem("Project", nullptr, &app.panels.project);
@@ -1650,6 +1731,32 @@ void main_menu(App& app)
   resize_popup(app, open_resize);
   collision_popup(app, open_collision);
   semantics_popup(app, open_semantics);
+}
+
+/// Opaque pixels of one tile of the chosen tileset's decoded atlas (the scripted session's check
+/// that a split moves pixels rather than copying or dropping them)
+std::size_t smoke_opaque_pixels(const App& app, level::TileIndex tile)
+{
+  const project::Project& pr = *app.project;
+  if (app.tileset >= pr.tilesets.size())
+  {
+    return 0;
+  }
+  const image::Image& atlas = app.assets.images[app.tileset];
+  if (atlas.empty())
+  {
+    return 0;
+  }
+  const level::TileRect r = level::tile_rect(pr.tilesets[app.tileset].slice, atlas.width, atlas.height, tile);
+  std::size_t count = 0;
+  for (int y = r.y; y < r.y + r.height and y < atlas.height; ++y)
+  {
+    for (int x = r.x; x < r.x + r.width and x < atlas.width; ++x)
+    {
+      count += (atlas.at(x, y).a > 0) ? 1 : 0;
+    }
+  }
+  return count;
 }
 
 /// One scripted action per idle frame (see App::smoke); closes the editor when done
@@ -1856,6 +1963,8 @@ void smoke(App& app)
     app.batch = level::TileEdit{
       .set_collision = true,
       .collision = level::collision::kSolid,
+      .set_beneath = true,
+      .beneath = true,
       .set_property = true,
       .property_key = "batch",
       .property_value = "yes"};
@@ -1866,7 +1975,9 @@ void smoke(App& app)
     }
     for (const level::TileIndex t : tiles)
     {
-      if (ts.tiles[t].collision != level::collision::kSolid or level::find_property(ts, t, "batch") == nullptr)
+      if (
+        ts.tiles[t].collision != level::collision::kSolid or !ts.tiles[t].beneath or
+        level::find_property(ts, t, "batch") == nullptr)
       {
         report(app, Status::error("the batch edit did not apply"));
       }
@@ -3490,7 +3601,271 @@ void smoke(App& app)
       report(app, Status::error("save and switch left the document unsaved"));
     }
     break;
-  case 58:
+  case 58: {
+    // A region, its ambient tracks, and the delete that takes them with it: the one path a user
+    // takes, which a round-trip test over the registry alone would not reach
+    level::Registry& reg = app.level->registry;
+    const level::Entity region = level::create_region(
+      reg,
+      "smoke_region",
+      level::Position{0.0F, 0.0F},
+      level::Extent{
+        static_cast<float>(app.level->settings.extents.width), static_cast<float>(app.level->settings.extents.height)},
+      level::Region{.biome = "tundra", .reverb = {.wet = 0.3F, .room_size = 0.5F, .damping = 0.4F}});
+    level::create_region_track(
+      reg, region, level::RegionTrack{.track = "assets/audio/wind.ogg", .season = "winter", .level = 0.6F});
+    // An empty season is "every season", which is how always-on ambience is said once
+    level::create_region_track(
+      reg,
+      region,
+      level::RegionTrack{.track = "assets/audio/night.ogg", .day_night = level::DayNight::kNight, .level = 0.4F});
+    if (level::find_region(reg, "smoke_region") != region)
+    {
+      report(app, Status::error("the region just made is not findable by name"));
+    }
+    // A region covering the whole map must not become what every click selects
+    const level::Position middle{
+      static_cast<float>(app.level->settings.extents.width) * 0.5F,
+      static_cast<float>(app.level->settings.extents.height) * 0.5F};
+    if (level::pick(reg, middle, 0.5F) == region)
+    {
+      report(app, Status::error("a region was picked ahead of the objects standing in it"));
+    }
+    if (level::pick_region(reg, middle) != region)
+    {
+      report(app, Status::error("the region covering the map was not picked by pick_region"));
+    }
+    app.entity = region;
+    app.smoke_check.tracks = reg.view<level::RegionTrack>().size();
+    if (app.smoke_check.tracks != 2UL)
+    {
+      report(app, Status::error("the region did not take both of its ambient tracks"));
+    }
+    break;
+  }
+  case 59: {
+    // Delete it the way the panel's row does: a confirmed PendingDelete through process_deletes
+    level::Registry& reg = app.level->registry;
+    const level::Entity region = level::find_region(reg, "smoke_region");
+    if (region == level::kNullEntity)
+    {
+      report(app, Status::error("the region is gone before it was deleted"));
+      break;
+    }
+    app.pending_delete =
+      PendingDelete{.kind = DeleteKind::kObject, .entity = region, .what = "region 'smoke_region'", .confirmed = true};
+    process_deletes(app);
+    if (level::find_region(reg, "smoke_region") != level::kNullEntity)
+    {
+      report(app, Status::error("the region survived its delete"));
+    }
+    if (!reg.view<level::RegionTrack>().empty())
+    {
+      report(app, Status::error("deleting the region left its ambient tracks behind"));
+    }
+    if (app.entity != level::kNullEntity)
+    {
+      report(app, Status::error("the deleted region is still selected"));
+    }
+    break;
+  }
+  case 60: {
+    // The split tool, through the same calls the window makes: take the palette selection, paint
+    // the bottom half of each tile as ground, split. The point of running it here rather than only
+    // testing the job is that nothing else checks the atlas actually grows and the tiles come back
+    // pointing at their ground -- which happens across a job, its finish_job and an atlas reload
+    project::Project& pr = *app.project;
+    if (app.tileset >= pr.tilesets.size() or app.assets.images[app.tileset].empty())
+    {
+      report(app, Status::error("no loaded atlas to split"));
+      break;
+    }
+    app.split.open = true;
+    app.selection.retarget(app.tileset);
+    app.selection.clear();
+    app.selection.set(0, true);
+    app.selection.set(1, true);
+    if (const Status s = take_split_selection(app); !s.ok)
+    {
+      report(app, s);
+      break;
+    }
+    if (app.split.count != 2)
+    {
+      report(app, Status::error("the split tool did not take both selected tiles"));
+      break;
+    }
+    // "Pick similar", which is how the mask is really made. Checked here because the one thing
+    // that can quietly be wrong about it is the atlas-space coordinate mapping, and a wrong
+    // mapping marks pixels that have nothing to do with the colour clicked
+    {
+      const image::Image& atlas = app.assets.images[app.tileset];
+      const level::TileSet& set = pr.tilesets[app.tileset];
+      const level::TileRect r0 = level::tile_rect(set.slice, atlas.width, atlas.height, 0);
+      const image::Rgba seed = atlas.at(r0.x + 8, r0.y + 8);
+      const auto marked = [&](std::size_t slot) {
+        const auto per = static_cast<std::size_t>(app.split.tile_width) * app.split.tile_height;
+        const std::uint8_t* m = app.split.mask + slot * per;
+        return static_cast<std::size_t>(std::count_if(m, m + per, [](std::uint8_t v) { return v != 0; }));
+      };
+      // Tight: the flood cannot leave the shade it started in, which on this gradient keeps it
+      // inside the tile it was seeded in
+      app.split.contiguous = true;
+      app.split.tolerance = 0.02F;
+      clear_split_mask(app);
+      pick_similar(app, 0, 8, 8, true);
+      if (marked(0) == 0)
+      {
+        report(app, Status::error("a contiguous pick did not even take the pixel clicked"));
+      }
+      if (marked(1) != 0)
+      {
+        report(app, Status::error("a tight contiguous pick leaked into the neighbouring tile"));
+      }
+      // Loose: the shades either side of the tile edge are within tolerance, so the flood crosses
+      // it -- which is the point, since a thing drawn over several tiles carries on through them
+      app.split.tolerance = 0.3F;
+      clear_split_mask(app);
+      pick_similar(app, 0, 8, 8, true);
+      const std::size_t crossed = marked(1);
+      if (crossed == 0)
+      {
+        report(app, Status::error("a contiguous pick did not flow across the tile edge"));
+      }
+      // Whatever it took, it took pixels of the colour asked for: a mis-mapped mask byte would
+      // mark a pixel somewhere else entirely
+      for (std::size_t slot = 0; slot < 2; ++slot)
+      {
+        const level::TileRect r = level::tile_rect(set.slice, atlas.width, atlas.height, app.split.tiles[slot]);
+        const auto per = static_cast<std::size_t>(app.split.tile_width) * app.split.tile_height;
+        for (int y = 0; y < app.split.tile_height; ++y)
+        {
+          for (int x = 0; x < app.split.tile_width; ++x)
+          {
+            if (app.split.mask[slot * per + static_cast<std::size_t>(y) * app.split.tile_width + x] == 0)
+            {
+              continue;
+            }
+            const image::Rgba p = atlas.at(r.x + x, r.y + y);
+            const int d = std::max(
+              {std::abs(p.r - seed.r), std::abs(p.g - seed.g), std::abs(p.b - seed.b), std::abs(p.a - seed.a)});
+            if (static_cast<float>(d) / 255.0F > app.split.tolerance + 0.001F)
+            {
+              report(app, Status::error("a contiguous pick marked a pixel of another colour"));
+              y = app.split.tile_height;
+              break;
+            }
+          }
+        }
+      }
+      // Right-clicking takes it back, which is the erase the brush is not
+      pick_similar(app, 0, 8, 8, false);
+      if (marked(0) != 0 or marked(1) != 0)
+      {
+        report(app, Status::error("picking with the right button did not take the mask back"));
+      }
+      // And matching everywhere takes at least as much as the splash the click landed in
+      app.split.contiguous = false;
+      clear_split_mask(app);
+      pick_similar(app, 0, 8, 8, true);
+      if (marked(1) < crossed)
+      {
+        report(app, Status::error("matching the colour everywhere took less than the contiguous pick"));
+      }
+      clear_split_mask(app);
+    }
+    app.smoke_tiles_before = pr.tilesets[app.tileset].tiles.size();
+    app.smoke_atlas_height = pr.tilesets[app.tileset].image_height;
+    app.smoke_split_opaque = smoke_opaque_pixels(app, 1);
+    // A radius of 0 paints the one pixel under the cursor, so the mask is exactly the bottom half
+    // and the pixel counts afterwards can be compared against it
+    app.split.brush = 0;
+    // Only the second tile is painted, so the first one is the control: a tile the mask leaves
+    // alone must come back with nothing split out of it rather than an empty tile of its own
+    for (int y = app.split.tile_height / 2; y < app.split.tile_height; ++y)
+    {
+      for (int x = 0; x < app.split.tile_width; ++x)
+      {
+        paint_split_mask(app, 1, x, y, true);
+      }
+    }
+    split_tiles(app);
+    break;
+  }
+  case 61: {
+    // The job, its finish_job and the atlas reload have all run by now: the driver skips a frame
+    // while any job is in flight
+    project::Project& pr = *app.project;
+    if (app.tileset >= pr.tilesets.size())
+    {
+      report(app, Status::error("the tileset went away during the split"));
+      break;
+    }
+    const level::TileSet& ts = pr.tilesets[app.tileset];
+    if (ts.image_height <= app.smoke_atlas_height or ts.tiles.size() <= app.smoke_tiles_before)
+    {
+      report(app, Status::error("the split did not append any tiles to the atlas"));
+      break;
+    }
+    const level::TileIndex ground = ts.tiles[1].beneath_tile;
+    if (ground == level::kNoTileIndex or ground < app.smoke_tiles_before)
+    {
+      report(app, Status::error("the painted tile does not name a newly appended ground tile"));
+    }
+    if (ts.tiles[0].beneath_tile != level::kNoTileIndex)
+    {
+      report(app, Status::error("a tile the mask left alone was split anyway"));
+    }
+    if (!app.assets.status[app.tileset].ok)
+    {
+      report(app, app.assets.status[app.tileset]);
+    }
+    // The atlas the tileset now names is the split one, beside the original rather than over it
+    if (const std::string_view v = ts.image.view(); v.size() < 10 or v.substr(v.size() - 10) != "-split.png")
+    {
+      report(app, Status::error(format<200>("the tileset still names '%s'", ts.image.c_str())));
+    }
+    if (app.split.count != 0)
+    {
+      report(app, Status::error("the split tool kept its working set after splitting"));
+    }
+    if (!app.project_modified)
+    {
+      report(app, Status::error("splitting tiles did not mark the project modified"));
+    }
+    // View > Ground parts colours the halves that were cut out, which is the only way to see from
+    // the map that a split happened at all -- the editor otherwise draws the two together
+    app.view.split_parts = SplitParts::kColoured;
+    // The pixels were MOVED, not copied: what the tile had is what the two halves have between
+    // them, so nothing is drawn twice (once flat and once among the objects) and nothing is lost
+    {
+      const std::size_t kept = smoke_opaque_pixels(app, 1);
+      const std::size_t moved = smoke_opaque_pixels(app, ground);
+      if (kept + moved != app.smoke_split_opaque)
+      {
+        report(
+          app,
+          Status::error(format<200>(
+            "the split tile had %zu opaque pixels and its halves have %zu + %zu",
+            app.smoke_split_opaque,
+            kept,
+            moved)));
+      }
+      if (kept == 0 or moved == 0)
+      {
+        report(app, Status::error("the split left one half of the tile empty"));
+      }
+    }
+    break;
+  }
+  case 62:
+    // A frame was drawn with the ground parts coloured; now a frame with them hidden, which is
+    // the other way of looking at a split
+    app.view.split_parts = SplitParts::kHidden;
+    break;
+  case 63:
+    // Both ways exercised; back to drawing the map as it is
+    app.view.split_parts = SplitParts::kDrawn;
     // Quitting with unsaved changes asks first; Cancel keeps the editor open
     app.modified = true;
     request_exit(app);
@@ -3499,7 +3874,7 @@ void smoke(App& app)
       report(app, Status::error("quitting with unsaved changes did not ask first"));
     }
     break;
-  case 59:
+  case 64:
     // The prompt was drawn; choose Cancel
     if (!ImGui::IsPopupOpen("Unsaved changes") or app.exit)
     {
@@ -3772,6 +4147,7 @@ void frame(App& app)
   {
     adjacency_window(app);
   }
+  split_window(app);
   if (kWfcUi and app.panels.neighbors)
   {
     neighbors_window(app);
@@ -4172,6 +4548,7 @@ void file_action(App& app, FileAction action, const char* path)
     break;
   case FileAction::kAtlasImage:
   case FileAction::kSeedImage:
+  case FileAction::kRegionTrack:
     // Everything a project needs should live inside its folder, so a file from outside asks first
     // (see import_prompt). One already inside, or with no project to be inside of, is taken as is.
     request_import(app, action, path);

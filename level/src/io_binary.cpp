@@ -45,6 +45,18 @@ template <typename S> void serialize(S& s, TileInfo& v)
   s.value1b(v.collision);
   s.value1b(v.hidden);
   s.value4b(v.scatter_weight);
+  if (binary::has_version(s, 700))
+  {
+    s.value2b(v.y_sort_offset);
+  }
+  if (binary::has_version(s, 800))
+  {
+    s.value1b(v.beneath);
+  }
+  if (binary::has_version(s, 900))
+  {
+    s.value2b(v.beneath_tile);
+  }
 }
 
 template <typename S> void serialize(S& s, StepTerrain& v)
@@ -274,6 +286,13 @@ template <typename S> void serialize(S& s, Meta& m)
   s.container(m.records->nodes, kMaxList);
   s.container(m.records->edges, kMaxList);
   s.container(*m.layers, 1024);
+  // Appended after the layers, not beside the other objects, because binary is positional: putting
+  // regions where they belong by kind would move every byte of the layer headers in an older file
+  if (binary::has_version(s, 500))
+  {
+    s.container(m.records->regions, kMaxList);
+    s.container(m.records->tracks, kMaxList);
+  }
 }
 
 std::uint64_t fnv1a(const void* data, std::size_t size)

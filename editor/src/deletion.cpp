@@ -37,6 +37,7 @@ void drop_stale_selection(App& app)
   app.entity = reg.valid(app.entity) ? app.entity : kNullEntity;
   app.route_from = reg.valid(app.route_from) ? app.route_from : kNullEntity;
   app.edge_start = reg.valid(app.edge_start) ? app.edge_start : kNullEntity;
+  app.track_target = reg.valid(app.track_target) ? app.track_target : kNullEntity;
 }
 
 void apply(App& app, const PendingDelete& d)
@@ -136,6 +137,12 @@ void apply(App& app, const PendingDelete& d)
     if (lv.registry.all_of<PathNode>(d.entity))
     {
       destroy_path_node(lv.registry, d.entity);
+    }
+    else if (lv.registry.all_of<Region>(d.entity))
+    {
+      // A track means nothing without its region, so the region takes its tracks with it -- the
+      // same reason a path node takes its edges. A track deleted on its own is the plain case below.
+      destroy_region(lv.registry, d.entity);
     }
     else
     {

@@ -98,6 +98,7 @@ TEST(Paths, FolderPaths)
   EXPECT_EQ(project::folder_path(project::Folder::kPaths), "paths");
   EXPECT_EQ(project::folder_path(project::Folder::kAtlases), "assets/atlases");
   EXPECT_EQ(project::folder_path(project::Folder::kImages), "assets/images");
+  EXPECT_EQ(project::folder_path(project::Folder::kAudio), "assets/audio");
   EXPECT_EQ(project::folder_path(project::Folder::kArtifacts), "artifacts");
 }
 
