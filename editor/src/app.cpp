@@ -4042,9 +4042,16 @@ void smoke(App& app)
     }
     // Selecting a marker instead walks it along, which is what following the selection buys
     app.entity = app.smoke_marker;
-    for (const level::Entity region : reg.view<level::Region>())
+    while (true)
     {
-      level::destroy_region(reg, region);
+      const auto view = reg.view<level::Region>();
+      if (view.begin() == view.end())
+      {
+        break;
+      }
+      // Taken one at a time and the view rebuilt: destroy_region removes the region AND its
+      // tracks, so iterating the view while destroying through it walks freed storage
+      level::destroy_region(reg, *view.begin());
     }
     reg.destroy(app.smoke_marker);
     app.properties_window = false;
