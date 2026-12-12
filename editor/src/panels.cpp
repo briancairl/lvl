@@ -2282,6 +2282,67 @@ namespace
 {
 
 /// A region's own fields: biome, acoustics and ambient tracks (the Selected section and the window)
+/**
+ * @brief The marker's type, picked from the project's list or typed and added to it
+ *
+ * The type is what a game reads a marker FOR -- it says what belongs here, and gft resolves an
+ * object's "spawn" against it -- so a typo is a marker that silently places nothing. The combo is
+ * what makes that hard: the project's types are offered, the one in hand is offered even where
+ * the project has not got it, and typing a new one adds it rather than being refused. A list that
+ * refused would stop you placing a marker for something the game gained since.
+ */
+bool marker_type_field(App& app, Marker& marker)
+{
+  project::Project& pr = *app.project;
+  bool changed = false;
+  if (ImGui::BeginCombo("Type", marker.type.empty() ? "(none)" : marker.type.c_str()))
+  {
+    if (ImGui::Selectable("(none)", marker.type.empty()))
+    {
+      marker.type.clear();
+      changed = true;
+    }
+    for (std::size_t i = 0; i < pr.marker_types.size(); ++i)
+    {
+      if (ImGui::Selectable(
+            format<96>("%s##markertype%zu", pr.marker_types[i].c_str(), i), marker.type == pr.marker_types[i]))
+      {
+        marker.type = pr.marker_types[i];
+        changed = true;
+      }
+    }
+    // One the project has not listed -- a file brought it in, or it was typed before the list
+    // existed -- is still shown as the current value rather than reading as "(none)"
+    if (!marker.type.empty() and project::find_marker_type(pr, marker.type.view()) == pr.marker_types.size())
+    {
+      ImGui::Separator();
+      ImGui::TextDisabled("%s (not in the project)", marker.type.c_str());
+      ImGui::SameLine();
+      if (ImGui::SmallButton("Add##markertype"))
+      {
+        project::add_marker_type(pr, marker.type.view());
+        app.project_modified = true;
+      }
+    }
+    ImGui::EndCombo();
+  }
+  ImGui::SetItemTooltip("What a game should put here: gft resolves an object's \"spawn\" against it.\n"
+                        "Picked from the project's list; type a new one beside it to add one.");
+
+  // Typing one is how the list grows, since which types mean anything is the game's business
+  ImGui::SetNextItemWidth(140.0F);
+  if (input_text("New type", app.new_marker_type) and !app.new_marker_type.empty())
+  {
+    marker.type = app.new_marker_type;
+    project::add_marker_type(pr, app.new_marker_type.view());
+    app.new_marker_type.clear();
+    app.project_modified = true;
+    changed = true;
+  }
+  ImGui::SetItemTooltip("Enter a type to give this marker and add it to the project's list.");
+  return changed;
+}
+
 bool region_fields(App& app, Entity e, Region& region)
 {
   bool changed = false;
@@ -2649,7 +2710,7 @@ void objects_panel(App& app)
     }
     if (auto* marker = reg.try_get<Marker>(e); marker != nullptr)
     {
-      changed |= input_text("Type", marker->type);
+      changed |= marker_type_field(app, *marker);
     }
     if (auto* region = reg.try_get<Region>(e); region != nullptr)
     {

@@ -204,6 +204,20 @@ void refresh_level_entry(App& app, std::string_view file, bool* index_changed = 
   {
     report(app, s);
   }
+  // Every type the level's markers carry is one the project uses, whether or not the list already
+  // said so. Harvesting on load is what fills the list in for a project built before it existed,
+  // or by hand, or by another tool -- the list is a record of what is used, so it must not depend
+  // on the types having been added through the editor's own combo.
+  for (auto [e, marker] : app.level->registry.view<const level::Marker>().each())
+  {
+    if (
+      !marker.type.empty() and
+      project::find_marker_type(*app.project, marker.type.view()) == app.project->marker_types.size())
+    {
+      project::add_marker_type(*app.project, marker.type.view());
+      app.project_modified = true;
+    }
+  }
 }
 
 /**
@@ -4028,6 +4042,41 @@ void smoke(App& app)
     reg.destroy(app.smoke_marker);
     app.region_window = level::kNullEntity;
     app.entity = level::kNullEntity;
+    break;
+  }
+  case 70: {
+    // A marker's TYPE is what a game places something at, so the project keeps a list of the ones
+    // it uses -- and the list has to be filled in from the levels themselves, not only from the
+    // editor's own combo, or a project built by hand or by another tool would show none
+    project::Project& pr = *app.project;
+    level::Registry& reg = app.level->registry;
+    const std::size_t before = pr.marker_types.size();
+    const level::Entity marker = level::create_marker(reg, "smoke_spawn", "chest", level::Position{2.5F, 2.5F});
+    app.project_modified = false;
+    refresh_level_entry(app, app.path.view());
+    if (project::find_marker_type(pr, "chest") == pr.marker_types.size())
+    {
+      report(app, Status::error("saving the level did not record its marker's type in the project"));
+    }
+    if (pr.marker_types.size() != before + 1 or !app.project_modified)
+    {
+      report(app, Status::error("recording a new marker type did not mark the project modified"));
+    }
+    // Idempotent: a project opened twice must not grow a second copy of every type
+    app.project_modified = false;
+    refresh_level_entry(app, app.path.view());
+    if (pr.marker_types.size() != before + 1 or app.project_modified)
+    {
+      report(app, Status::error("the marker's type was recorded twice"));
+    }
+    // Removing it from the list leaves the marker carrying it: the list says which types the
+    // project uses and is not what gives a marker its meaning
+    project::remove_marker_type(pr, project::find_marker_type(pr, "chest"));
+    if (reg.get<level::Marker>(marker).type != std::string_view{"chest"})
+    {
+      report(app, Status::error("removing a marker type changed the marker carrying it"));
+    }
+    reg.destroy(marker);
     break;
   }
   default:

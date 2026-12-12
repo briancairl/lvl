@@ -253,6 +253,24 @@ struct Project
   level::TileSets tilesets;
   /// The tile rules its levels auto-tile with; at least one, each named by its <code>wfc.name</code>
   memory::Vector<RuleSet> rules;
+  /**
+   * @brief The marker types its levels may place, in the order they were added
+   *
+   * A marker is a named place with a TYPE, and the type is the half of it a game reads: it says
+   * what belongs there ("player", "chest") rather than where there is. Which types mean anything
+   * is the game's business and not lvl's -- gft resolves an object's "spawn" against them -- so
+   * this is a plain list of names the project has decided it uses, not a vocabulary lvl knows.
+   *
+   * It exists because the alternative is a free text box per marker, where a typo is a marker
+   * that silently spawns nothing: the list is what makes a type pickable, and shows at a glance
+   * which ones a project has. A type is never REQUIRED to be in it -- a marker may carry one the
+   * project has not listed, and the editor offers to add it -- since a list that refused would
+   * stop you placing a marker for something the game gained since.
+   *
+   * This is the list that sprite-bearing entities authored here will be chosen from, which is why
+   * it belongs to the project beside the seasons and the catalogs rather than to a level.
+   */
+  memory::Vector<Name> marker_types;
 
   /**
    * @brief Where each tileset's and rule set's own file lives, relative to the root
@@ -538,6 +556,16 @@ void finish_compaction(Project& project, const CatalogPlan& plan);
  * season of that name brings its variants back.
  */
 void remove_season(Project& project, level::SeasonId id);
+
+/// Index of the marker type named <code>name</code>, or <code>marker_types.size()</code>
+[[nodiscard]] std::size_t find_marker_type(const Project& project, std::string_view name);
+
+/// Adds a marker type if the project has not got it; returns its index either way
+std::size_t add_marker_type(Project& project, std::string_view name);
+
+/// Removes a marker type. Markers already carrying it keep it: the list says which types the
+/// project uses, and is not what gives a marker its meaning
+void remove_marker_type(Project& project, std::size_t index);
 
 /// Adds a season named <code>name</code>; returns its index (at most 255 seasons)
 level::SeasonId add_season(Project& project, std::string_view name);

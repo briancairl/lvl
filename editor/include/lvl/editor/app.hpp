@@ -733,6 +733,8 @@ struct App
   level::TileEdit batch;
   /// What the split tool is working on -- see SplitTiles
   SplitTiles split;
+  /// The marker type being typed into the Objects panel, to add to the project's list
+  Name new_marker_type;
   /// A finished job asked for the atlases to be decoded again; done at the tail of finish_job,
   /// since starting a job needs the slot the finished one still holds
   bool reload_atlases_after_job = false;
