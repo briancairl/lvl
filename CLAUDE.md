@@ -1328,6 +1328,14 @@ pressed. Two habits keep it out, and both are load-bearing rather than cosmetic:
   marker rows (which push an entity id, a small number too), and the catalogs panel's two catalogs,
   which is what its `PushID(title)` has always been for.
 
+**Each of the Objects panel's four lists is a bordered area of its own that scrolls**
+(`begin_object_list`). They grow independently -- a level may have two portals and two hundred
+path nodes, or a region per biome and no markers at all -- and laid out one after another they
+push each other off the bottom, so the one you are working in is the one you cannot see. A fixed
+height each means a list is always where it was. They are resizable (`ImGuiChildFlags_ResizeY`),
+because the right height is a fact about the level rather than about the editor, and ImGui keeps
+what each is dragged to in the `.ini`, so it is set once rather than every session.
+
 ### Marker types, and what a game places at them
 
 A **marker** is a named place with a `type`, and the type is the half of it a game reads: the name

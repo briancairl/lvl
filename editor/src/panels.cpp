@@ -2453,6 +2453,29 @@ void region_properties_window(App& app)
   }
 }
 
+/**
+ * @brief Opens one of the Objects panel's lists as a bordered area of its own that scrolls
+ *
+ * The four lists grow independently -- a level may have two portals and two hundred path nodes,
+ * or a region per biome and no markers at all -- and laid out one after another they push each
+ * other off the bottom of the panel, so the one you are working in is the one you cannot see.
+ * A fixed height each means a list is always where it was, and scrolls within itself.
+ *
+ * Deliberately resizable (<code>ImGuiChildFlags_ResizeY</code>), because the right height is a
+ * fact about the level and not about the editor: the same window serves a map with one marker and
+ * one with fifty. ImGui keeps the height it is dragged to in the .ini, per list, so it is set
+ * once rather than every session.
+ *
+ * Always paired with <code>ImGui::EndChild()</code>, whatever it returns.
+ */
+void begin_object_list(const char* id, const int rows)
+{
+  ImGui::BeginChild(
+    id,
+    ImVec2{0.0F, static_cast<float>(rows) * ImGui::GetTextLineHeightWithSpacing()},
+    ImGuiChildFlags_Borders | ImGuiChildFlags_ResizeY);
+}
+
 void objects_panel(App& app)
 {
   if (!ImGui::Begin("Objects & paths", &app.panels.objects))
@@ -2484,6 +2507,11 @@ void objects_panel(App& app)
     if (ImGui::SmallButton("Export..."))
     {
       open_file_dialog(app, FileAction::kSavePaths);
+    }
+    begin_object_list("##graph_list", 5);
+    if (lv.graphs.empty())
+    {
+      ImGui::TextDisabled("None yet: \"Add graph\" makes one");
     }
     for (std::size_t g = 0; g < lv.graphs.size(); ++g)
     {
@@ -2519,6 +2547,7 @@ void objects_panel(App& app)
       ImGui::PopID();
       ImGui::PopID();
     }
+    ImGui::EndChild();
     if (app.graph < lv.graphs.size())
     {
       PathGraph& graph = lv.graphs[app.graph];
@@ -2565,6 +2594,11 @@ void objects_panel(App& app)
     }
     ImGui::SetItemTooltip("The Region tool (W): drag a rectangle over the map");
     ImGui::TextDisabled("Overlapping is normal; the game mixes them by proximity. Right-click one for more.");
+    begin_object_list("##region_list", 5);
+    if (reg.view<Region>().empty())
+    {
+      ImGui::TextDisabled("None yet: \"Add region\" or the Region tool (W)");
+    }
     for (auto [e, label, region] : reg.view<Label, Region>().each())
     {
       std::size_t tracks = 0;
@@ -2604,10 +2638,12 @@ void objects_panel(App& app)
       }
       object_context_menu(app, e, "region", label.name.c_str());
     }
+    ImGui::EndChild();
   }
 
   if (ImGui::CollapsingHeader("Portals", ImGuiTreeNodeFlags_DefaultOpen))
   {
+    begin_object_list("##portal_list", 5);
     if (reg.view<Portal>().empty())
     {
       ImGui::TextDisabled("None yet: the Portal tool (P) places one");
@@ -2655,10 +2691,12 @@ void objects_panel(App& app)
       }
       object_context_menu(app, e, "portal", label.name.c_str());
     }
+    ImGui::EndChild();
   }
 
   if (ImGui::CollapsingHeader("Markers", ImGuiTreeNodeFlags_DefaultOpen))
   {
+    begin_object_list("##marker_list", 5);
     if (reg.view<Marker>().empty())
     {
       ImGui::TextDisabled("None yet: the Marker tool (M) places one");
@@ -2684,6 +2722,7 @@ void objects_panel(App& app)
       }
       object_context_menu(app, e, "marker", label.name.c_str());
     }
+    ImGui::EndChild();
   }
 
   if (reg.valid(app.entity))
