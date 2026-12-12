@@ -87,6 +87,8 @@ enum class Tool : std::uint8_t
   kMarker,
   kPathNode,
   kPathEdge,
+  /// Drag a rectangle to make a region, or to redraw the one App::region_redraw names
+  kRegion,
 };
 
 /// How a scalar (height/water) brush changes cells
@@ -266,6 +268,13 @@ struct View
   SplitParts split_parts = SplitParts::kDrawn;
   /// Request to fit the map in the viewport on the next frame
   bool fit = true;
+  /// Request to put (center_x, center_y), in cells, at the middle of the viewport on the next frame
+  bool center = false;
+  float center_x = 0.0F;
+  float center_y = 0.0F;
+  /// The canvas's size in screen pixels as of the last frame it was drawn
+  float canvas_w = 0.0F;
+  float canvas_h = 0.0F;
 };
 
 /// Widest/tallest a tile the split tool will work on, in pixels
@@ -528,6 +537,23 @@ struct PendingDelete
   bool confirmed = false;
 };
 
+/**
+ * @brief A row of the Layers panel picked up by a long press, to be dropped elsewhere in the list
+ *
+ * The press has to be held (kLayerLongPressSeconds) before the row comes loose, so a click still
+ * only selects and a quick flick across the list never reorders it by accident -- reordering
+ * clears the undo history, so it must be meant.
+ */
+struct LayerDrag
+{
+  /// The layer being carried; meaningful only while `active`
+  std::size_t from = 0;
+  bool active = false;
+};
+
+/// How long a Layers panel row is held before it can be dragged
+inline constexpr float kLayerLongPressSeconds = 0.4F;
+
 /// Which panels are open
 struct Panels
 {
@@ -696,6 +722,8 @@ struct App
   Paint paint;
   AutoTile auto_tile;
   std::size_t layer = 1;
+  /// A Layers panel row being dragged to a new place in the stack
+  LayerDrag layer_drag;
   std::size_t tileset = 0;
   /// Tile selected in the tileset panel (for metadata editing)
   level::TileIndex tile = 0;
@@ -728,6 +756,10 @@ struct App
    * Remembered rather than passed along, because both outlive the frame whose row was clicked.
    */
   level::Entity track_target = level::kNullEntity;
+  /// The region the Region tool's next rectangle redraws; kNullEntity makes a new region instead
+  level::Entity region_redraw = level::kNullEntity;
+  /// The region the Region properties window shows; kNullEntity keeps the window closed
+  level::Entity region_window = level::kNullEntity;
   level::GraphId graph = 0;
   /// First node of an edge being drawn
   level::Entity edge_start = level::kNullEntity;
@@ -828,6 +860,8 @@ struct App
   /// Scripted smoke test: drives generators, undo, save/load and exports through the UI code paths
   bool smoke = false;
   int smoke_step = 0;
+  /// The scripted session's marker, carried from the step that makes it to the one that checks it
+  level::Entity smoke_marker = level::kNullEntity;
   /// What the scripted session noted before the split, to check the atlas and the tileset grew
   std::size_t smoke_tiles_before = 0;
   int smoke_atlas_height = 0;

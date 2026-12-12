@@ -231,15 +231,109 @@ void height_tools_section(App& app, std::size_t layer)
   }
 }
 
+void reorder_layer(App& app, std::size_t from, std::size_t to)
+{
+  Level& lv = *app.level;
+  if (from >= lv.layers.size() or to >= lv.layers.size() or from == to)
+  {
+    return;
+  }
+  move_layer(lv, from, to);
+  app.layer = to;
+  app.undo.clear();
+  invalidate_view(app);
+  app.modified = true;
+}
+
+std::size_t layer_drop_target(const float* row_bottom, std::size_t rows, float y)
+{
+  LVL_ASSERT_GT(rows, 0U);
+  std::size_t d = 0;
+  while (d + 1 < rows and y >= row_bottom[d])
+  {
+    ++d;
+  }
+  return rows - 1 - d;
+}
+
+namespace
+{
+
+/**
+ * @brief Carries a picked-up Layers panel row: where it would land, and dropping it there
+ *
+ * `row_top`/`row_bottom` are the rows' edges in the order drawn (top layer first). Releasing the
+ * button drops the row; Escape, or a release this frame never saw (the panel was skipped while a
+ * job ran), puts it back, since the mouse position then says nothing about where it was meant to go.
+ */
+void layer_drag_update(App& app, const float* row_top, const float* row_bottom, std::size_t rows)
+{
+  LayerDrag& drag = app.layer_drag;
+  if (!drag.active)
+  {
+    return;
+  }
+  const Level& lv = *app.level;
+  if (rows == 0 or rows != lv.layers.size() or drag.from >= rows or ImGui::IsKeyPressed(ImGuiKey_Escape))
+  {
+    drag.active = false;
+    return;
+  }
+  const float y = ImGui::GetMousePos().y;
+  const std::size_t to = layer_drop_target(row_bottom, rows, y);
+  if (!ImGui::IsMouseDown(ImGuiMouseButton_Left))
+  {
+    drag.active = false;
+    if (ImGui::IsMouseReleased(ImGuiMouseButton_Left))
+    {
+      reorder_layer(app, drag.from, to);
+    }
+    return;
+  }
+
+  // Where it would land: a line on the side of the target row the carried one ends up, which is
+  // above it when moving up the stack (to a higher index) and below it when moving down
+  ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeNS);
+  if (to != drag.from)
+  {
+    const std::size_t d = rows - 1 - to;
+    const float line_y = to > drag.from ? row_top[d] : row_bottom[d];
+    const float x0 = ImGui::GetWindowPos().x + ImGui::GetWindowContentRegionMin().x;
+    const float x1 = ImGui::GetWindowPos().x + ImGui::GetWindowContentRegionMax().x;
+    ImGui::GetWindowDrawList()->AddLine(
+      ImVec2{x0, line_y}, ImVec2{x1, line_y}, ImGui::GetColorU32(ImGuiCol_DragDropTarget), 2.0F);
+  }
+  ImGui::SetTooltip("%s", lv.layers[drag.from].name.c_str());
+
+  // A list longer than the panel scrolls when the row is carried to its edge
+  const float top = ImGui::GetWindowPos().y;
+  const float bottom = top + ImGui::GetWindowHeight();
+  const float margin = ImGui::GetTextLineHeightWithSpacing();
+  const float step = margin * 0.5F;
+  if (y < top + margin * 2.0F)
+  {
+    ImGui::SetScrollY(std::max(0.0F, ImGui::GetScrollY() - step));
+  }
+  else if (y > bottom - margin)
+  {
+    ImGui::SetScrollY(std::min(ImGui::GetScrollMaxY(), ImGui::GetScrollY() + step));
+  }
+}
+
+}  // namespace
+
 void layers_panel(App& app)
 {
   if (!ImGui::Begin("Layers", &app.panels.layers))
   {
+    // A row cannot be carried through a panel that is not drawn
+    app.layer_drag.active = false;
     ImGui::End();
     return;
   }
   if (skip_while_busy(app))
   {
+    app.layer_drag.active = false;
     return;
   }
   Level& lv = *app.level;
@@ -274,27 +368,28 @@ void layers_panel(App& app)
     app.modified = true;
   }
   ImGui::SameLine();
-  if (ImGui::ArrowButton("##up", ImGuiDir_Up) and app.layer + 1 < lv.layers.size())
+  if (ImGui::ArrowButton("##up", ImGuiDir_Up))
   {
-    move_layer(lv, app.layer, app.layer + 1);
-    ++app.layer;
-    app.undo.clear();
-    invalidate_view(app);
-    app.modified = true;
+    reorder_layer(app, app.layer, app.layer + 1);
   }
   ImGui::SameLine();
-  if (ImGui::ArrowButton("##down", ImGuiDir_Down) and app.layer > 0 and app.layer < lv.layers.size())
+  if (ImGui::ArrowButton("##down", ImGuiDir_Down) and app.layer > 0)
   {
-    move_layer(lv, app.layer, app.layer - 1);
-    --app.layer;
-    app.undo.clear();
-    invalidate_view(app);
-    app.modified = true;
+    reorder_layer(app, app.layer, app.layer - 1);
   }
   ImGui::EndDisabled();
+  ImGui::SameLine();
+  ImGui::TextDisabled("(?)");
+  ImGui::SetItemTooltip("Hold a layer's name to pick it up, then drag it up or down the list.\n"
+                        "Escape puts it back where it was.");
   ImGui::Separator();
 
-  // Top layer first
+  // Top layer first. Each row's bottom edge is kept, in the order drawn, to say where a dragged
+  // row would land
+  LayerDrag& drag = app.layer_drag;
+  std::array<float, kMaxLayers> row_bottom = {};
+  std::array<float, kMaxLayers> row_top = {};
+  std::size_t rows = 0;
   for (std::size_t n = lv.layers.size(); n-- > 0;)
   {
     Layer& layer = lv.layers[n];
@@ -324,12 +419,29 @@ void layers_panel(App& app)
       ImGui::SetTooltip("Locked");
     }
     ImGui::SameLine();
-    if (ImGui::Selectable(format<128>("%s  [%s]", layer.name.c_str(), enum_name(layer.kind).data()), app.layer == n))
+    const bool carried = drag.active and drag.from == n;
+    if (ImGui::Selectable(
+          format<128>("%s  [%s]", layer.name.c_str(), enum_name(layer.kind).data()), app.layer == n or carried))
     {
       app.layer = n;
     }
+    // A press held long enough on the name picks the row up; a click only selects it
+    if (
+      !drag.active and ImGui::IsItemActive() and
+      ImGui::GetIO().MouseDownDuration[ImGuiMouseButton_Left] >= kLayerLongPressSeconds)
+    {
+      drag = LayerDrag{.from = n, .active = true};
+      app.layer = n;
+    }
+    if (rows < row_bottom.size())
+    {
+      row_top[rows] = ImGui::GetItemRectMin().y;
+      row_bottom[rows] = ImGui::GetItemRectMax().y;
+      ++rows;
+    }
     ImGui::PopID();
   }
+  layer_drag_update(app, row_top.data(), row_bottom.data(), rows);
 
   if (app.layer < lv.layers.size())
   {
@@ -2151,6 +2263,135 @@ bool region_tracks(App& app, Entity region)
   return changed;
 }
 
+void center_view_on(App& app, Entity e)
+{
+  const Registry& reg = app.level->registry;
+  if (!reg.valid(e) or !reg.all_of<Position>(e))
+  {
+    return;
+  }
+  const Position p = reg.get<Position>(e);
+  const Extent* ext = reg.try_get<Extent>(e);
+  app.view.center = true;
+  app.view.center_x = p.x + (ext != nullptr ? ext->width * 0.5F : 0.0F);
+  app.view.center_y = p.y + (ext != nullptr ? ext->height * 0.5F : 0.0F);
+  app.entity = e;
+}
+
+namespace
+{
+
+/// A region's own fields: biome, acoustics and ambient tracks (the Selected section and the window)
+bool region_fields(App& app, Entity e, Region& region)
+{
+  bool changed = false;
+  // A name, not a combo: it names a biome the game defines, which this editor does not know
+  changed |= input_text("Biome", region.biome);
+  ImGui::SeparatorText("Acoustics");
+  changed |= ImGui::SliderFloat("Delay wet", &region.delay.wet, 0.0F, 1.0F, "%.2f");
+  changed |= ImGui::SliderFloat("Delay time (s)", &region.delay.time_s, 0.0F, 2.0F, "%.3f");
+  changed |= ImGui::SliderFloat("Delay feedback", &region.delay.feedback, 0.0F, 0.95F, "%.2f");
+  changed |= ImGui::SliderFloat("Reverb wet", &region.reverb.wet, 0.0F, 1.0F, "%.2f");
+  changed |= ImGui::SliderFloat("Room size", &region.reverb.room_size, 0.0F, 1.0F, "%.2f");
+  changed |= ImGui::SliderFloat("Damping", &region.reverb.damping, 0.0F, 1.0F, "%.2f");
+  ImGui::SeparatorText("Ambient tracks");
+  changed |= region_tracks(app, e);
+  return changed;
+}
+
+/**
+ * @brief The right-click menu of an object's row in the Objects panel
+ *
+ * Opened at the mouse on the row drawn just before. Every object can be centered on and deleted;
+ * a region also opens its properties window and has its rectangle redrawn with the Region tool.
+ */
+void object_context_menu(App& app, Entity e, const char* kind, const char* name)
+{
+  if (!ImGui::BeginPopupContextItem())
+  {
+    return;
+  }
+  const Registry& reg = app.level->registry;
+  ImGui::TextDisabled("%s '%s'", kind, name);
+  ImGui::Separator();
+  if (ImGui::MenuItem("Center the view on it"))
+  {
+    center_view_on(app, e);
+  }
+  if (reg.all_of<Region>(e))
+  {
+    if (ImGui::MenuItem("Properties and ambient tracks..."))
+    {
+      app.entity = e;
+      app.region_window = e;
+    }
+    if (ImGui::MenuItem("Draw its rectangle"))
+    {
+      app.entity = e;
+      app.region_redraw = e;
+      app.tool = Tool::kRegion;
+    }
+    ImGui::SetItemTooltip(
+      "Switches to the Region tool: the next rectangle dragged over the map becomes this region's.");
+  }
+  ImGui::Separator();
+  if (ImGui::MenuItem("Delete..."))
+  {
+    request_delete(
+      app, PendingDelete{.kind = DeleteKind::kObject, .entity = e, .what = format<128>("%s '%s'", kind, name)});
+  }
+  ImGui::EndPopup();
+}
+
+}  // namespace
+
+void region_properties_window(App& app)
+{
+  Registry& reg = app.level->registry;
+  const Entity e = app.region_window;
+  if (e == kNullEntity)
+  {
+    return;
+  }
+  if (!reg.valid(e) or !reg.all_of<Region, Label, Position, Extent>(e))
+  {
+    app.region_window = kNullEntity;
+    return;
+  }
+  bool open = true;
+  ImGui::SetNextWindowSize(ImVec2{420, 480}, ImGuiCond_FirstUseEver);
+  // One window whichever region it shows; the title names it, the ### keeps the window the same
+  const bool drawn =
+    ImGui::Begin(format<128>("Region '%s'###Region properties", reg.get<Label>(e).name.c_str()), &open);
+  if (drawn and !skip_while_busy(app))
+  {
+    bool changed = input_text("Name", reg.get<Label>(e).name);
+    changed |= ImGui::DragFloat2("Position", &reg.get<Position>(e).x, 0.05F);
+    changed |= ImGui::DragFloat2("Size", &reg.get<Extent>(e).width, 0.05F, 0.1F, 1000.0F);
+    if (ImGui::SmallButton("Draw its rectangle"))
+    {
+      app.region_redraw = e;
+      app.tool = Tool::kRegion;
+    }
+    ImGui::SameLine();
+    if (ImGui::SmallButton("Center the view on it"))
+    {
+      center_view_on(app, e);
+    }
+    changed |= region_fields(app, e, reg.get<Region>(e));
+    app.modified |= changed;
+    ImGui::End();
+  }
+  else if (!drawn)
+  {
+    ImGui::End();
+  }
+  if (!open)
+  {
+    app.region_window = kNullEntity;
+  }
+}
+
 void objects_panel(App& app)
 {
   if (!ImGui::Begin("Objects & paths", &app.panels.objects))
@@ -2254,8 +2495,15 @@ void objects_panel(App& app)
         Region{});
       changed = true;
     }
+    ImGui::SetItemTooltip("A region covering the whole map: the catch-all a level needs first");
     ImGui::SameLine();
-    ImGui::TextDisabled("overlapping is normal; the game mixes them by proximity");
+    if (ImGui::SmallButton("Draw a region"))
+    {
+      app.region_redraw = kNullEntity;
+      app.tool = Tool::kRegion;
+    }
+    ImGui::SetItemTooltip("The Region tool (W): drag a rectangle over the map");
+    ImGui::TextDisabled("Overlapping is normal; the game mixes them by proximity. Right-click one for more.");
     for (auto [e, label, region] : reg.view<Label, Region>().each())
     {
       std::size_t tracks = 0;
@@ -2279,22 +2527,34 @@ void objects_panel(App& app)
       ImGui::PopID();
       if (ImGui::Selectable(
             format<128>(
-              "region: %s (%s, %zu tracks)##%u",
+              "%s (%s, %zu tracks)##region%u",
               label.name.c_str(),
               region.biome.empty() ? "no biome" : region.biome.c_str(),
               tracks,
               static_cast<unsigned>(e)),
-            app.entity == e))
+            app.entity == e,
+            ImGuiSelectableFlags_AllowDoubleClick))
       {
         app.entity = e;
+        if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
+        {
+          app.region_window = e;
+        }
       }
+      object_context_menu(app, e, "region", label.name.c_str());
     }
   }
 
-  if (ImGui::CollapsingHeader("Portals & markers", ImGuiTreeNodeFlags_DefaultOpen))
+  if (ImGui::CollapsingHeader("Portals", ImGuiTreeNodeFlags_DefaultOpen))
   {
+    if (reg.view<Portal>().empty())
+    {
+      ImGui::TextDisabled("None yet: the Portal tool (P) places one");
+    }
     for (auto [e, label, portal] : reg.view<Label, Portal>().each())
     {
+      // The list's name as well as the row's, per the id rule
+      ImGui::PushID("portals");
       ImGui::PushID(static_cast<int>(entt::to_integral(e)));
       if (delete_button("Delete portal"))
       {
@@ -2303,6 +2563,7 @@ void objects_panel(App& app)
           PendingDelete{
             .kind = DeleteKind::kObject, .entity = e, .what = format<128>("portal '%s'", label.name.c_str())});
       }
+      ImGui::PopID();
       ImGui::PopID();
       // A link the project cannot follow is drawn red, with what is missing in the tooltip, so a
       // typo is not indistinguishable from a working link
@@ -2314,7 +2575,7 @@ void objects_panel(App& app)
       }
       if (ImGui::Selectable(
             format<128>(
-              "portal: %s -> %s:%s##%u",
+              "%s -> %s:%s##portal%u",
               label.name.c_str(),
               portal.target_level.empty() ? "(this level)" : portal.target_level.c_str(),
               portal.target_portal.c_str(),
@@ -2331,9 +2592,19 @@ void objects_panel(App& app)
           ImGui::SetTooltip("%s", link_message(link, portal));
         }
       }
+      object_context_menu(app, e, "portal", label.name.c_str());
+    }
+  }
+
+  if (ImGui::CollapsingHeader("Markers", ImGuiTreeNodeFlags_DefaultOpen))
+  {
+    if (reg.view<Marker>().empty())
+    {
+      ImGui::TextDisabled("None yet: the Marker tool (M) places one");
     }
     for (auto [e, label, marker] : reg.view<Label, Marker>().each())
     {
+      ImGui::PushID("markers");
       ImGui::PushID(static_cast<int>(entt::to_integral(e)));
       if (delete_button("Delete marker"))
       {
@@ -2343,12 +2614,14 @@ void objects_panel(App& app)
             .kind = DeleteKind::kObject, .entity = e, .what = format<128>("marker '%s'", label.name.c_str())});
       }
       ImGui::PopID();
+      ImGui::PopID();
       if (ImGui::Selectable(
-            format<128>("marker: %s (%s)##%u", label.name.c_str(), marker.type.c_str(), static_cast<unsigned>(e)),
+            format<128>("%s (%s)##marker%u", label.name.c_str(), marker.type.c_str(), static_cast<unsigned>(e)),
             app.entity == e))
       {
         app.entity = e;
       }
+      object_context_menu(app, e, "marker", label.name.c_str());
     }
   }
 
@@ -2380,17 +2653,7 @@ void objects_panel(App& app)
     }
     if (auto* region = reg.try_get<Region>(e); region != nullptr)
     {
-      // A name, not a combo: it names a biome the game defines, which this editor does not know
-      changed |= input_text("Biome", region->biome);
-      ImGui::SeparatorText("Acoustics");
-      changed |= ImGui::SliderFloat("Delay wet", &region->delay.wet, 0.0F, 1.0F, "%.2f");
-      changed |= ImGui::SliderFloat("Delay time (s)", &region->delay.time_s, 0.0F, 2.0F, "%.3f");
-      changed |= ImGui::SliderFloat("Delay feedback", &region->delay.feedback, 0.0F, 0.95F, "%.2f");
-      changed |= ImGui::SliderFloat("Reverb wet", &region->reverb.wet, 0.0F, 1.0F, "%.2f");
-      changed |= ImGui::SliderFloat("Room size", &region->reverb.room_size, 0.0F, 1.0F, "%.2f");
-      changed |= ImGui::SliderFloat("Damping", &region->reverb.damping, 0.0F, 1.0F, "%.2f");
-      ImGui::SeparatorText("Ambient tracks");
-      changed |= region_tracks(app, e);
+      changed |= region_fields(app, e, *region);
     }
     if (auto* node = reg.try_get<PathNode>(e); node != nullptr)
     {

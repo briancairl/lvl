@@ -15,6 +15,7 @@
 
 // Dear ImGui
 #include <imgui.h>
+#include <imgui_internal.h>
 
 // LVL
 #include "internal.hpp"
@@ -873,6 +874,41 @@ void handle_tools(App& app, const Canvas& cv, bool hovered)
     }
     break;
   }
+  case Tool::kRegion:
+    if (ImGui::IsKeyPressed(ImGuiKey_Escape))
+    {
+      app.region_redraw = kNullEntity;
+    }
+    if (pressed)
+    {
+      stroke.dragging_rect = true;
+      stroke.anchor = cell;
+    }
+    if (stroke.dragging_rect)
+    {
+      const ImVec2 a = cv.to_screen(
+        app.view,
+        static_cast<float>(std::min(stroke.anchor.x, cell.x)),
+        static_cast<float>(std::min(stroke.anchor.y, cell.y)));
+      const ImVec2 b = cv.to_screen(
+        app.view,
+        static_cast<float>(std::max(stroke.anchor.x, cell.x) + 1),
+        static_cast<float>(std::max(stroke.anchor.y, cell.y) + 1));
+      cv.draw->AddRectFilled(a, b, IM_COL32(120, 200, 255, 40));
+      cv.draw->AddRect(a, b, IM_COL32(120, 200, 255, 255), 0, 0, 2.0F);
+      ImGui::SetTooltip("%d x %d", std::abs(cell.x - stroke.anchor.x) + 1, std::abs(cell.y - stroke.anchor.y) + 1);
+      if (released)
+      {
+        stroke.dragging_rect = false;
+        const bool redraw = lv.registry.valid(app.region_redraw);
+        if (commit_region_rect(app, stroke.anchor, cell) != kNullEntity and redraw)
+        {
+          // A redraw is a one-off: back to the tool that moves and resizes what is there
+          app.tool = Tool::kSelect;
+        }
+      }
+    }
+    break;
   case Tool::kPick:
     if (pressed and layer_ok)
     {
@@ -939,7 +975,8 @@ void handle_tools(App& app, const Canvas& cv, bool hovered)
       app.entity = node;
       app.modified = true;
     }
-    if (hovered and ImGui::IsMouseClicked(ImGuiMouseButton_Right))
+    // Alt+right-click is the viewport's "select the layer under the cursor", whatever the tool
+    if (hovered and ImGui::IsMouseClicked(ImGuiMouseButton_Right) and !io.KeyAlt)
     {
       if (const Entity hit = node_at(app, cv, mouse_cells); hit != kNullEntity)
       {
@@ -1057,6 +1094,10 @@ void toolbar(App& app)
     {Tool::kSelect, "Select", "Select/move objects; drag a region for WFC (V)"},
     {Tool::kPortal, "Portal", "Place portal (P)"},
     {Tool::kMarker, "Marker", "Place marker (M)"},
+    {Tool::kRegion,
+     "Region",
+     "Draw a region (W): drag a rectangle over the map. A region's right-click menu in the Objects "
+     "panel redraws one"},
     {Tool::kPathNode,
      "Node",
      "Path nodes (N): click to add (chains from selected; Alt starts a new chain), right-click deletes"},
@@ -1088,6 +1129,13 @@ void toolbar(App& app)
   ImGui::SetNextItemWidth(80.0F);
   ImGui::SliderInt("Radius", &app.brush.radius, 0, 32);
   const Level& lv = *app.level;
+  if (
+    app.tool == Tool::kRegion and lv.registry.valid(app.region_redraw) and lv.registry.all_of<Label>(app.region_redraw))
+  {
+    ImGui::SameLine();
+    ImGui::Text("redrawing region '%s'", lv.registry.get<Label>(app.region_redraw).name.c_str());
+    ImGui::SetItemTooltip("The next rectangle dragged replaces this region's. Escape draws a new region instead.");
+  }
   // What a stamp writes is not visible on the canvas until it is painted, so the toolbar says when
   // it is a named group rather than the tile in the palette
   if (const TileGroup* group = chosen_group(app); group != nullptr and app.tool == Tool::kPaint)
@@ -1200,6 +1248,132 @@ void toolbar(App& app)
   }
 }
 
+/// Below this mean coverage (of 255) a tile counts as leaving its cell bare
+constexpr int kBareCoverage = 8;
+
+/// Whether a tile drawn at a cell leaves it all but bare, its ground part included
+bool all_but_transparent(const App& app, TileRef t)
+{
+  if (t.tileset >= kMaxTileSets)
+  {
+    return false;
+  }
+  const TileSet& ts = app.project->tilesets[t.tileset];
+  const TileIndex drawn = seasonal_tile(ts, t.tile, view_season(app));
+  // No colors yet (the atlas has not loaded) says nothing about coverage, so the tile counts
+  const auto& colors = app.assets.tile_colors[t.tileset];
+  const auto coverage = [&colors](TileIndex i) -> int { return i < colors.size() ? colors[i].a : 255; };
+  int a = coverage(drawn);
+  if (
+    drawn < ts.tiles.size() and ts.tiles[drawn].beneath_tile != kNoTileIndex and
+    app.view.split_parts != SplitParts::kHidden)
+  {
+    a = std::max(a, coverage(ts.tiles[drawn].beneath_tile));
+  }
+  return a < kBareCoverage;
+}
+
+}  // namespace
+
+std::size_t top_tile_layer(const App& app, Cell c)
+{
+  const Level& lv = *app.level;
+  const project::Project& pr = *app.project;
+  for (std::size_t n = lv.layers.size(); n-- > 0;)
+  {
+    const Layer& layer = lv.layers[n];
+    if (layer.kind != LayerKind::kTiles or !layer.visible or layer.opacity <= 0.0F or !extents(layer).contains(c))
+    {
+      continue;
+    }
+    const TileRef t = plane<TileGrid>(layer).at(c);
+    if (t.empty() or t.tileset >= pr.tilesets.size() or all_but_transparent(app, t))
+    {
+      continue;
+    }
+    return n;
+  }
+  return lv.layers.size();
+}
+
+Entity commit_region_rect(App& app, Cell a, Cell b)
+{
+  Level& lv = *app.level;
+  Registry& reg = lv.registry;
+  const Extents e = lv.settings.extents;
+  const int x0 = std::clamp(std::min(a.x, b.x), 0, e.width);
+  const int y0 = std::clamp(std::min(a.y, b.y), 0, e.height);
+  const int x1 = std::clamp(std::max(a.x, b.x) + 1, 0, e.width);
+  const int y1 = std::clamp(std::max(a.y, b.y) + 1, 0, e.height);
+  if (x1 <= x0 or y1 <= y0)
+  {
+    return kNullEntity;
+  }
+  const Position position{static_cast<float>(x0), static_cast<float>(y0)};
+  const Extent extent{static_cast<float>(x1 - x0), static_cast<float>(y1 - y0)};
+  Entity region = app.region_redraw;
+  app.region_redraw = kNullEntity;
+  if (reg.valid(region) and reg.all_of<Region, Position, Extent>(region))
+  {
+    reg.get<Position>(region) = position;
+    reg.get<Extent>(region) = extent;
+  }
+  else
+  {
+    const auto count = reg.view<Region>().size();
+    region = create_region(reg, format<64>("region_%zu", count + 1), position, extent, Region{});
+  }
+  app.entity = region;
+  app.modified = true;
+  app.panels.objects = true;
+  return region;
+}
+
+namespace
+{
+
+/**
+ * @brief Alt held over the map: names the tile layer drawn on top at the cursor, outlines the cell,
+ * and selects that layer on a right-click
+ *
+ * Alt is claimed while it is held here, since a lone Alt press and release is otherwise ImGui's
+ * "move keyboard focus to the menu bar", which would steal focus every time a layer was peeked at.
+ */
+void layer_peek(App& app, const Canvas& cv, Cell cell)
+{
+  const Level& lv = *app.level;
+  if (!lv.settings.extents.contains(cell))
+  {
+    return;
+  }
+  ImGui::SetKeyOwner(ImGuiMod_Alt, ImGui::GetID("##layer_peek"));
+  const ImVec2 p0 = cv.to_screen(app.view, static_cast<float>(cell.x), static_cast<float>(cell.y));
+  cv.draw->AddRect(p0, ImVec2{p0.x + cv.scale, p0.y + cv.scale}, IM_COL32(255, 255, 255, 220), 0, 0, 2.0F);
+  const std::size_t n = top_tile_layer(app, cell);
+  if (n >= lv.layers.size())
+  {
+    ImGui::SetTooltip("No tile drawn here");
+    return;
+  }
+  const Layer& layer = lv.layers[n];
+  const TileRef t = plane<TileGrid>(layer).at(cell);
+  const TileSet& ts = app.project->tilesets[t.tileset];
+  const char* tile_name = t.tile < ts.tiles.size() ? ts.tiles[t.tile].name.c_str() : "";
+  const bool selected = (n == app.layer);
+  ImGui::SetTooltip(
+    "Layer '%s'%s\ntile %u:%u %s%s",
+    layer.name.c_str(),
+    selected ? " (selected)" : "",
+    t.tileset,
+    t.tile,
+    tile_name,
+    selected ? "" : "\nAlt+right-click to select it");
+  if (ImGui::IsMouseClicked(ImGuiMouseButton_Right))
+  {
+    app.layer = n;
+  }
+}
+
 }  // namespace
 
 TerrainId auto_tile_terrain(const App& app) { return terrain_of(rule_set(app).auto_tiles, app.paint.tile); }
@@ -1284,6 +1458,14 @@ void viewport_window(App& app)
     // The dock layout settles over the first frames: keep fitting until then
     v.fit = (app.frame_count < 3);
   }
+  if (v.center)
+  {
+    v.x = v.center_x - cv.size.x / v.cell_pixels * 0.5F;
+    v.y = v.center_y - cv.size.y / v.cell_pixels * 0.5F;
+    v.center = false;
+  }
+  v.canvas_w = cv.size.x;
+  v.canvas_h = cv.size.y;
   cv.scale = v.cell_pixels;
   ImGui::InvisibleButton(
     "canvas",
@@ -1362,6 +1544,12 @@ void viewport_window(App& app)
   if (std::holds_alternative<std::monostate>(app.job))
   {
     handle_tools(app, cv, hovered);
+    // Alt alone, so Ctrl/Shift combinations keep meaning what they did
+    if (hovered and io.KeyAlt and !io.KeyCtrl and !io.KeyShift)
+    {
+      const ImVec2 at = cv.to_cells(v, io.MousePos);
+      layer_peek(app, cv, Cell{static_cast<int>(std::floor(at.x)), static_cast<int>(std::floor(at.y))});
+    }
   }
   cv.draw->PopClipRect();
 

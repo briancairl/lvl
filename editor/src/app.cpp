@@ -1108,6 +1108,7 @@ void shortcuts(App& app)
     {ImGuiKey_M, Tool::kMarker},
     {ImGuiKey_N, Tool::kPathNode},
     {ImGuiKey_K, Tool::kPathEdge},
+    {ImGuiKey_W, Tool::kRegion},
   };
   // Unmodified keys: shift+G is the Tilesets panel's "new group", not the Fill tool
   if (!io.KeyShift)
@@ -3882,6 +3883,153 @@ void smoke(App& app)
     }
     app.confirm_exit = false;
     break;
+  case 65: {
+    // Dragging a Layers panel row: where a drop lands, and the move it makes. Three rows drawn top
+    // layer first, each 10 high: above the list is the top layer, below it is layer 0
+    const std::array<float, 3> bottoms = {10.0F, 20.0F, 30.0F};
+    if (
+      layer_drop_target(bottoms.data(), 3, -5.0F) != 2 or layer_drop_target(bottoms.data(), 3, 15.0F) != 1 or
+      layer_drop_target(bottoms.data(), 3, 99.0F) != 0)
+    {
+      report(app, Status::error("a dragged layer row does not land on the row under the mouse"));
+      break;
+    }
+    level::Level& lv = *app.level;
+    if (lv.layers.size() < 2)
+    {
+      report(app, Status::error("the demo level has too few layers to reorder"));
+      break;
+    }
+    const std::size_t top = lv.layers.size() - 1;
+    const Name bottom_name = lv.layers[0].name;
+    reorder_layer(app, 0, top);
+    if (lv.layers[top].name != bottom_name or app.layer != top)
+    {
+      report(app, Status::error("dropping layer 0 on the top row did not move it there and keep it selected"));
+      break;
+    }
+    reorder_layer(app, top, 0);
+    // Picked up with no button held: the next frame's panel must put it back rather than drop it
+    app.layer_drag = LayerDrag{.from = 0, .active = true};
+    app.panels.layers = true;
+    break;
+  }
+  case 66:
+    if (app.layer_drag.active)
+    {
+      report(app, Status::error("a layer row picked up without the button held was not put back"));
+    }
+    break;
+  case 67: {
+    // Alt over the map names the topmost tile layer drawn at the cursor. Find a cell whose top tile
+    // is on some layer below the highest tile layer, copy that tile up onto the highest one, and the
+    // answer must follow it up -- then hiding the highest must look through it again
+    level::Level& lv = *app.level;
+    std::size_t highest = lv.layers.size();
+    for (std::size_t n = lv.layers.size(); n-- > 0;)
+    {
+      if (lv.layers[n].kind == level::LayerKind::kTiles)
+      {
+        highest = n;
+        break;
+      }
+    }
+    if (highest == lv.layers.size())
+    {
+      report(app, Status::error("the demo level has no tile layer to look for the top tile on"));
+      break;
+    }
+    auto& top = level::plane<level::TileGrid>(lv.layers[highest]);
+    bool checked = false;
+    for (int y = 0; y < top.extents.height and !checked; ++y)
+    {
+      for (int x = 0; x < top.extents.width and !checked; ++x)
+      {
+        const level::Cell c{x, y};
+        const std::size_t below = top_tile_layer(app, c);
+        if (below >= highest or !top.at(c).empty())
+        {
+          continue;
+        }
+        checked = true;
+        top.at(c) = level::plane<level::TileGrid>(lv.layers[below]).at(c);
+        const std::size_t raised = top_tile_layer(app, c);
+        lv.layers[highest].visible = false;
+        const std::size_t hidden = top_tile_layer(app, c);
+        lv.layers[highest].visible = true;
+        top.at(c) = level::TileRef{};
+        if (raised != highest)
+        {
+          report(app, Status::error("the top tile layer at a cell is not the highest one drawn there"));
+        }
+        else if (hidden != below)
+        {
+          report(app, Status::error("a hidden tile layer was not looked through for the top tile"));
+        }
+      }
+    }
+    if (!checked)
+    {
+      report(app, Status::error("no cell of the demo level has a tile under an empty top layer"));
+    }
+    break;
+  }
+  case 68: {
+    // The Objects panel's right-click menus: centering on a marker, and the Region tool drawing a
+    // region and then redrawing it, which is what "Draw its rectangle" arms
+    level::Registry& reg = app.level->registry;
+    app.smoke_marker = level::create_marker(reg, "smoke_center", "spawn", level::Position{3.5F, 2.5F});
+    center_view_on(app, app.smoke_marker);
+    const std::size_t regions = reg.view<level::Region>().size();
+    // Corners given the wrong way round on purpose: the drag can go either way
+    const level::Entity region = commit_region_rect(app, level::Cell{5, 2}, level::Cell{2, 4});
+    if (
+      region == level::kNullEntity or reg.view<level::Region>().size() != regions + 1 or
+      reg.get<level::Position>(region).x != 2.0F or reg.get<level::Position>(region).y != 2.0F or
+      reg.get<level::Extent>(region).width != 4.0F or reg.get<level::Extent>(region).height != 3.0F)
+    {
+      report(app, Status::error("the Region tool did not make a region covering the rectangle dragged"));
+      break;
+    }
+    app.region_redraw = region;
+    if (
+      commit_region_rect(app, level::Cell{1, 1}, level::Cell{1, 1}) != region or
+      reg.view<level::Region>().size() != regions + 1 or reg.get<level::Extent>(region).width != 1.0F or
+      app.region_redraw != level::kNullEntity)
+    {
+      report(app, Status::error("redrawing a region's rectangle did not replace that region's"));
+      break;
+    }
+    app.region_window = region;
+    break;
+  }
+  case 69: {
+    level::Registry& reg = app.level->registry;
+    const View& v = app.view;
+    const float mid_x = v.x + v.canvas_w / v.cell_pixels * 0.5F;
+    const float mid_y = v.y + v.canvas_h / v.cell_pixels * 0.5F;
+    if (v.canvas_w <= 0.0F or std::abs(mid_x - 3.5F) > 0.01F or std::abs(mid_y - 2.5F) > 0.01F)
+    {
+      report(app, Status::error("centering on a marker did not put it in the middle of the viewport"));
+    }
+    const level::Entity region = app.region_window;
+    const ImGuiWindow* window = region == level::kNullEntity
+      ? nullptr
+      : ImGui::FindWindowByName(
+          format<128>("Region '%s'###Region properties", reg.get<level::Label>(region).name.c_str()));
+    if (window == nullptr or !(window->WasActive or window->Active))
+    {
+      report(app, Status::error("the Region properties window was not drawn"));
+    }
+    if (region != level::kNullEntity)
+    {
+      level::destroy_region(reg, region);
+    }
+    reg.destroy(app.smoke_marker);
+    app.region_window = level::kNullEntity;
+    app.entity = level::kNullEntity;
+    break;
+  }
   default:
     // Finish through "Save and quit": the editor exits once the save succeeds
     LVL_LOG_INFO() << "Smoke test complete";
@@ -4156,6 +4304,7 @@ void frame(App& app)
   {
     objects_panel(app);
   }
+  region_properties_window(app);
   if (app.panels.minimap)
   {
     minimap_panel(app);

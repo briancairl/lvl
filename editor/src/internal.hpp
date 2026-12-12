@@ -176,7 +176,24 @@ void file_action(App& app, FileAction action, const char* path);
 
 // Panels and windows (one ImGui window each)
 void viewport_window(App& app);
+/**
+ * @brief The topmost tile layer that shows something at a cell, or the layer count if none does
+ *
+ * Hidden layers, layers at zero opacity and tiles all but transparent there (by the mean coverage of
+ * the tile as drawn in the season, its ground part included) are looked through, so the answer is
+ * the layer whose tile is what the cell looks like.
+ */
+std::size_t top_tile_layer(const App& app, level::Cell c);
 void layers_panel(App& app);
+/// Moves layer `from` to index `to` (the arrow buttons and a dropped row), keeping it selected
+void reorder_layer(App& app, std::size_t from, std::size_t to);
+/**
+ * @brief The layer index a row dropped at `y` lands on
+ *
+ * `row_bottom` holds the bottom edge of each of `rows` rows in the order they are drawn, which is
+ * top layer first; above the first row is the top layer and below the last is layer 0.
+ */
+std::size_t layer_drop_target(const float* row_bottom, std::size_t rows, float y);
 void tilesets_panel(App& app);
 /// The chosen tileset's tile groups: a window of its own, since the tree and the preview grow
 void tile_groups_panel(App& app);
@@ -184,6 +201,18 @@ void tile_meta_panel(App& app);
 void catalogs_panel(App& app);
 void project_panel(App& app);
 void objects_panel(App& app);
+/// The Region properties window for App::region_window (closed while that is not a region)
+void region_properties_window(App& app);
+/// Selects an object and asks the viewport to center on it (on an area object, its middle)
+void center_view_on(App& app, level::Entity e);
+/**
+ * @brief What the Region tool does with a rectangle dragged from cell `a` to cell `b`
+ *
+ * Both corners are included and the rectangle is clipped to the map. It redraws App::region_redraw
+ * when that is a region (and then clears it), and otherwise makes a new region. Returns the region,
+ * now selected, or kNullEntity when the rectangle lies wholly off the map.
+ */
+level::Entity commit_region_rect(App& app, level::Cell a, level::Cell b);
 void generate_panel(App& app);
 void minimap_panel(App& app);
 void log_panel(App& app);
