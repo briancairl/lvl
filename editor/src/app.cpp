@@ -1706,6 +1706,9 @@ void main_menu(App& app)
         ImGui::MenuItem("Tile neighbors", nullptr, &app.panels.neighbors);
       }
       ImGui::MenuItem("Objects & paths", nullptr, &app.panels.objects);
+      // The properties of the selected object are a window rather than a block under the Objects
+      // panel's lists, so there has to be a way to it that is not a double-click on a row
+      ImGui::MenuItem("Object properties", nullptr, &app.properties_window);
       ImGui::MenuItem("Mini-preview", nullptr, &app.panels.minimap);
       ImGui::MenuItem("Log", nullptr, &app.panels.log);
       ImGui::MenuItem("Style editor", nullptr, &app.panels.style);
@@ -4014,7 +4017,7 @@ void smoke(App& app)
       report(app, Status::error("redrawing a region's rectangle did not replace that region's"));
       break;
     }
-    app.region_window = region;
+    app.properties_window = true;
     break;
   }
   case 69: {
@@ -4026,21 +4029,25 @@ void smoke(App& app)
     {
       report(app, Status::error("centering on a marker did not put it in the middle of the viewport"));
     }
-    const level::Entity region = app.region_window;
-    const ImGuiWindow* window = region == level::kNullEntity
-      ? nullptr
-      : ImGui::FindWindowByName(
-          format<128>("Region '%s'###Region properties", reg.get<level::Label>(region).name.c_str()));
+    // One window serves every kind, and it follows the selection, so its title names whatever is
+    // picked rather than the object it was opened on
+    const ImGuiWindow* window = ImGui::FindWindowByName("###Object properties");
     if (window == nullptr or !(window->WasActive or window->Active))
     {
-      report(app, Status::error("the Region properties window was not drawn"));
+      report(app, Status::error("the object properties window was not drawn"));
     }
-    if (region != level::kNullEntity)
+    else if (std::string_view{window->Name}.find("Region '") == std::string_view::npos)
+    {
+      report(app, Status::error(format<200>("the properties window is titled '%s'", window->Name)));
+    }
+    // Selecting a marker instead walks it along, which is what following the selection buys
+    app.entity = app.smoke_marker;
+    for (const level::Entity region : reg.view<level::Region>())
     {
       level::destroy_region(reg, region);
     }
     reg.destroy(app.smoke_marker);
-    app.region_window = level::kNullEntity;
+    app.properties_window = false;
     app.entity = level::kNullEntity;
     break;
   }
@@ -4353,7 +4360,7 @@ void frame(App& app)
   {
     objects_panel(app);
   }
-  region_properties_window(app);
+  object_properties_window(app);
   if (app.panels.minimap)
   {
     minimap_panel(app);

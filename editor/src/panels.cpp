@@ -2379,13 +2379,13 @@ void object_context_menu(App& app, Entity e, const char* kind, const char* name)
   {
     center_view_on(app, e);
   }
+  if (ImGui::MenuItem("Properties..."))
+  {
+    app.entity = e;
+    app.properties_window = true;
+  }
   if (reg.all_of<Region>(e))
   {
-    if (ImGui::MenuItem("Properties and ambient tracks..."))
-    {
-      app.entity = e;
-      app.region_window = e;
-    }
     if (ImGui::MenuItem("Draw its rectangle"))
     {
       app.entity = e;
@@ -2406,50 +2406,146 @@ void object_context_menu(App& app, Entity e, const char* kind, const char* name)
 
 }  // namespace
 
-void region_properties_window(App& app)
+/**
+ * @brief The properties of whatever is selected, in a window of its own
+ *
+ * One window for a marker, a portal, a region and a path node, rather than a block under the
+ * Objects panel's lists. Those lists are what you pick through, and a block beneath them moves
+ * down the panel as they grow and is off the bottom by the time the list is long -- the fields
+ * you want are furthest from the row you clicked.
+ *
+ * It follows the SELECTION rather than holding an object of its own, so clicking down a list
+ * walks the properties along with it, and so a path node -- which has no row in that panel at
+ * all, only a presence on the canvas -- is reachable the same way as everything else.
+ */
+void object_properties_window(App& app)
 {
+  if (!app.properties_window)
+  {
+    return;
+  }
   Registry& reg = app.level->registry;
-  const Entity e = app.region_window;
-  if (e == kNullEntity)
-  {
-    return;
-  }
-  if (!reg.valid(e) or !reg.all_of<Region, Label, Position, Extent>(e))
-  {
-    app.region_window = kNullEntity;
-    return;
-  }
+  Level& lv = *app.level;
+  const Entity e = app.entity;
   bool open = true;
   ImGui::SetNextWindowSize(ImVec2{420, 480}, ImGuiCond_FirstUseEver);
-  // One window whichever region it shows; the title names it, the ### keeps the window the same
-  const bool drawn =
-    ImGui::Begin(format<128>("Region '%s'###Region properties", reg.get<Label>(e).name.c_str()), &open);
+  // The title names what is shown; the ### keeps it one window whatever that is, so it stays
+  // where it was docked and sized as the selection moves
+  const char* kind = "Nothing selected";
+  if (reg.valid(e))
+  {
+    kind = reg.all_of<Region>(e) ? "Region"
+      : reg.all_of<Portal>(e)    ? "Portal"
+      : reg.all_of<Marker>(e)    ? "Marker"
+      : reg.all_of<PathNode>(e)  ? "Path node"
+                                 : "Object";
+  }
+  const auto* label = reg.valid(e) ? reg.try_get<Label>(e) : nullptr;
+  const bool drawn = ImGui::Begin(
+    label == nullptr ? format<160>("%s###Object properties", kind)
+                     : format<160>("%s '%s'###Object properties", kind, label->name.c_str()),
+    &open);
   if (drawn and !skip_while_busy(app))
   {
-    bool changed = input_text("Name", reg.get<Label>(e).name);
-    changed |= ImGui::DragFloat2("Position", &reg.get<Position>(e).x, 0.05F);
-    changed |= ImGui::DragFloat2("Size", &reg.get<Extent>(e).width, 0.05F, 0.1F, 1000.0F);
-    if (ImGui::SmallButton("Draw its rectangle"))
+    if (!reg.valid(e))
     {
-      app.region_redraw = e;
-      app.tool = Tool::kRegion;
+      ImGui::TextDisabled("Select a marker, portal, region or path node.");
     }
-    ImGui::SameLine();
-    if (ImGui::SmallButton("Center the view on it"))
+    else
     {
-      center_view_on(app, e);
+      bool changed = false;
+      if (auto* name = reg.try_get<Label>(e); name != nullptr)
+      {
+        changed |= input_text("Name", name->name);
+      }
+      if (auto* p = reg.try_get<Position>(e); p != nullptr)
+      {
+        changed |= ImGui::DragFloat2("Position", &p->x, 0.05F);
+      }
+      if (auto* ext = reg.try_get<Extent>(e); ext != nullptr)
+      {
+        changed |= ImGui::DragFloat2("Size", &ext->width, 0.05F, 0.1F, 1000.0F);
+      }
+      if (ImGui::SmallButton("Center the view on it"))
+      {
+        center_view_on(app, e);
+      }
+      if (reg.all_of<Region>(e))
+      {
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Draw its rectangle"))
+        {
+          app.region_redraw = e;
+          app.tool = Tool::kRegion;
+        }
+      }
+      if (auto* portal = reg.try_get<Portal>(e); portal != nullptr)
+      {
+        changed |= portal_target(app, *portal);
+        changed |= enum_combo("Exit facing", portal->exit);
+        changed |= ImGui::Checkbox("Requires interaction", &portal->interact);
+      }
+      if (auto* marker = reg.try_get<Marker>(e); marker != nullptr)
+      {
+        changed |= marker_type_field(app, *marker);
+      }
+      if (auto* region = reg.try_get<Region>(e); region != nullptr)
+      {
+        changed |= region_fields(app, e, *region);
+      }
+      if (auto* node = reg.try_get<PathNode>(e); node != nullptr)
+      {
+        ImGui::Text("Graph: %s", node->graph < lv.graphs.size() ? lv.graphs[node->graph].name.c_str() : "?");
+        changed |= ImGui::DragFloat("Wait (s)", &node->wait, 0.1F, 0.0F, 3600.0F);
+        if (ImGui::SmallButton("Route from here"))
+        {
+          app.route_from = e;
+        }
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Clear route"))
+        {
+          app.route_from = kNullEntity;
+        }
+        // Edges touching this node
+        for (auto [edge_e, edge] : reg.view<PathEdge>().each())
+        {
+          if (edge.from != e and edge.to != e)
+          {
+            continue;
+          }
+          ImGui::PushID(static_cast<int>(edge_e));
+          ImGui::SetNextItemWidth(80.0F);
+          changed |= ImGui::DragFloat("cost", &edge.cost, 0.05F, 0.01F, 100.0F);
+          ImGui::SameLine();
+          changed |= ImGui::Checkbox("two-way", &edge.bidirectional);
+          ImGui::PopID();
+        }
+      }
+      ImGui::Separator();
+      if (ImGui::Button("Delete"))
+      {
+        if (reg.all_of<PathNode>(e))
+        {
+          destroy_path_node(reg, e);
+        }
+        else if (reg.all_of<Region>(e))
+        {
+          destroy_region(reg, e);
+        }
+        else
+        {
+          reg.destroy(e);
+        }
+        app.entity = kNullEntity;
+        changed = true;
+      }
+      app.modified |= changed;
     }
-    changed |= region_fields(app, e, reg.get<Region>(e));
-    app.modified |= changed;
-    ImGui::End();
   }
-  else if (!drawn)
-  {
-    ImGui::End();
-  }
+  ImGui::End();
   if (!open)
   {
-    app.region_window = kNullEntity;
+    app.properties_window = false;
   }
 }
 
@@ -2633,7 +2729,7 @@ void objects_panel(App& app)
         app.entity = e;
         if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
         {
-          app.region_window = e;
+          app.properties_window = true;
         }
       }
       object_context_menu(app, e, "region", label.name.c_str());
@@ -2677,9 +2773,14 @@ void objects_panel(App& app)
               portal.target_level.empty() ? "(this level)" : portal.target_level.c_str(),
               portal.target_portal.c_str(),
               static_cast<unsigned>(e)),
-            app.entity == e))
+            app.entity == e,
+            ImGuiSelectableFlags_AllowDoubleClick))
       {
         app.entity = e;
+        if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
+        {
+          app.properties_window = true;
+        }
       }
       if (dangling)
       {
@@ -2716,91 +2817,25 @@ void objects_panel(App& app)
       ImGui::PopID();
       if (ImGui::Selectable(
             format<128>("%s (%s)##marker%u", label.name.c_str(), marker.type.c_str(), static_cast<unsigned>(e)),
-            app.entity == e))
+            app.entity == e,
+            ImGuiSelectableFlags_AllowDoubleClick))
       {
         app.entity = e;
+        if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
+        {
+          app.properties_window = true;
+        }
       }
       object_context_menu(app, e, "marker", label.name.c_str());
     }
     ImGui::EndChild();
   }
 
-  if (reg.valid(app.entity))
-  {
-    ImGui::SeparatorText("Selected");
-    const Entity e = app.entity;
-    if (auto* label = reg.try_get<Label>(e); label != nullptr)
-    {
-      changed |= input_text("Name", label->name);
-    }
-    if (auto* p = reg.try_get<Position>(e); p != nullptr)
-    {
-      changed |= ImGui::DragFloat2("Position", &p->x, 0.05F);
-    }
-    if (auto* ext = reg.try_get<Extent>(e); ext != nullptr)
-    {
-      changed |= ImGui::DragFloat2("Size", &ext->width, 0.05F, 0.1F, 1000.0F);
-    }
-    if (auto* portal = reg.try_get<Portal>(e); portal != nullptr)
-    {
-      changed |= portal_target(app, *portal);
-      changed |= enum_combo("Exit facing", portal->exit);
-      changed |= ImGui::Checkbox("Requires interaction", &portal->interact);
-    }
-    if (auto* marker = reg.try_get<Marker>(e); marker != nullptr)
-    {
-      changed |= marker_type_field(app, *marker);
-    }
-    if (auto* region = reg.try_get<Region>(e); region != nullptr)
-    {
-      changed |= region_fields(app, e, *region);
-    }
-    if (auto* node = reg.try_get<PathNode>(e); node != nullptr)
-    {
-      ImGui::Text("Graph: %s", node->graph < lv.graphs.size() ? lv.graphs[node->graph].name.c_str() : "?");
-      changed |= ImGui::DragFloat("Wait (s)", &node->wait, 0.1F, 0.0F, 3600.0F);
-      if (ImGui::SmallButton("Route from here"))
-      {
-        app.route_from = e;
-      }
-      ImGui::SameLine();
-      if (ImGui::SmallButton("Clear route"))
-      {
-        app.route_from = kNullEntity;
-      }
-      // Edges touching this node
-      for (auto [edge_e, edge] : reg.view<PathEdge>().each())
-      {
-        if (edge.from != e and edge.to != e)
-        {
-          continue;
-        }
-        ImGui::PushID(static_cast<int>(edge_e));
-        ImGui::SetNextItemWidth(80.0F);
-        changed |= ImGui::DragFloat("cost", &edge.cost, 0.05F, 0.01F, 100.0F);
-        ImGui::SameLine();
-        changed |= ImGui::Checkbox("two-way", &edge.bidirectional);
-        ImGui::PopID();
-      }
-    }
-    if (ImGui::Button("Delete"))
-    {
-      if (reg.all_of<PathNode>(e))
-      {
-        destroy_path_node(reg, e);
-      }
-      else if (reg.all_of<Region>(e))
-      {
-        destroy_region(reg, e);
-      }
-      else
-      {
-        reg.destroy(e);
-      }
-      app.entity = kNullEntity;
-      changed = true;
-    }
-  }
+  // The selected object's fields are a window of its own (object_properties_window): a block
+  // under these lists moves down the panel as they grow, so by the time a list is long the
+  // fields are off the bottom, furthest from the row just clicked. Double-click a row, or take
+  // "Properties..." from its context menu.
+  ImGui::TextDisabled("Double-click a row for its properties.");
   app.modified |= changed;
   ImGui::End();
 }

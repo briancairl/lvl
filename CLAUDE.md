@@ -1328,6 +1328,18 @@ pressed. Two habits keep it out, and both are load-bearing rather than cosmetic:
   marker rows (which push an entity id, a small number too), and the catalogs panel's two catalogs,
   which is what its `PushID(title)` has always been for.
 
+**The selected object's fields are a window of their own** (`object_properties_window`, View >
+Object properties), not a block under the Objects panel's lists. A block beneath them moves down
+the panel as they grow, so by the time a list is long the fields are off the bottom -- furthest
+from the row just clicked. Double-click a row to open it, or take "Properties..." from a row's
+context menu.
+
+It **follows the selection** rather than holding an object of its own, which is what makes it one
+window for a marker, a portal, a region and a path node: clicking down a list walks the
+properties along with it, and a path node -- which has no row in the panel at all, only a
+presence on the canvas -- is reachable the same way as everything else. The title names what is
+shown and the `###` keeps it one window, so it stays where it was docked as the selection moves.
+
 **Each of the Objects panel's four lists is a bordered area of its own that scrolls**
 (`begin_object_list`). They grow independently -- a level may have two portals and two hundred
 path nodes, or a region per biome and no markers at all -- and laid out one after another they
@@ -1673,7 +1685,8 @@ a layer written to the project's artifacts folder as a PNG; an atlas chosen from
   the highest tile layer and looking through it once it is hidden, centering the view on a marker
   putting it in the middle of the canvas, the Region tool making a region covering a rectangle
   dragged either way round and then redrawing that region rather than making another, and the
-  Region properties window drawn; then "Save and quit" ends the session. It requires no
+  object properties window drawn and titled for the region it is showing; then "Save and quit"
+  ends the session. It requires no
   errors logged; the final frame and exports are kept as test outputs.
 - `//tools:convert_test`.
 
