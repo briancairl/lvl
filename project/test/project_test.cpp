@@ -652,6 +652,37 @@ TEST(Index, SeasonsAreAddedFoundAndRemoved)
   EXPECT_DEATH(project::remove_season(p, 0), "at least one season");
 }
 
+TEST(Index, MarkerTypesAreAddedFoundAndRemoved)
+{
+  Fixture f;
+  project::Project p{f.project_arena};
+  project::create_default(p, "shoreline", "/p");
+  // A project starts with none: which types mean anything is the game's business, so lvl has no
+  // vocabulary of its own to start it off with
+  EXPECT_TRUE(p.marker_types.empty());
+
+  EXPECT_EQ(project::add_marker_type(p, "player"), 0U);
+  EXPECT_EQ(project::add_marker_type(p, "chest"), 1U);
+  // Idempotent, because adding is what reading a level's markers does
+  EXPECT_EQ(project::add_marker_type(p, "player"), 0U);
+  EXPECT_EQ(p.marker_types.size(), 2U);
+  EXPECT_EQ(project::find_marker_type(p, "chest"), 1U);
+  EXPECT_EQ(project::find_marker_type(p, "nothing"), p.marker_types.size());
+  // An empty name is not a type
+  EXPECT_EQ(project::add_marker_type(p, ""), p.marker_types.size());
+  EXPECT_EQ(p.marker_types.size(), 2U);
+
+  project::remove_marker_type(p, 0);
+  ASSERT_EQ(p.marker_types.size(), 1U);
+  EXPECT_EQ(p.marker_types[0], std::string_view{"chest"});
+  // Unlike the seasons, the list may be emptied: it records which types the project uses, and a
+  // project may use none
+  project::remove_marker_type(p, 0);
+  EXPECT_TRUE(p.marker_types.empty());
+  // And an index past the end is ignored rather than asserting, as a stale row click would give
+  project::remove_marker_type(p, 4);
+}
+
 TEST(Index, InternsCatalogEntriesByName)
 {
   Fixture f;
@@ -699,6 +730,8 @@ void populate(project::Project& p, memory::Arena& scratch, const std::string& ro
   p.seasons.clear();
   p.seasons.push_back(level::Season{.name = "summer", .duration_days = 120, .temperature = 24.0F});
   p.seasons.push_back(level::Season{.name = "winter", .duration_days = 60, .temperature = -4.0F});
+  project::add_marker_type(p, "player");
+  project::add_marker_type(p, "chest");
   // A real tileset and a real rule set: the manifest names their files, and saving the project
   // writes each one through the standalone format it already had
   const level::TileSetId ts = project::add_tileset(p, "forest");
@@ -925,6 +958,9 @@ TEST(Manifest, RoundTrips)
   EXPECT_EQ(read.levels[0].extents.height, 128);
   ASSERT_EQ(read.levels[0].portal_count, 2U);
   EXPECT_EQ(project::portals_of(read, read.levels[0])[1], std::string_view{"cave_mouth"});
+  ASSERT_EQ(read.marker_types.size(), 2U);
+  EXPECT_EQ(read.marker_types[0], std::string_view{"player"});
+  EXPECT_EQ(read.marker_types[1], std::string_view{"chest"});
   ASSERT_EQ(read.levels[0].marker_count, 1U);
   EXPECT_EQ(project::markers_of(read, read.levels[0])[0], std::string_view{"spawn"});
   ASSERT_EQ(read.levels[1].portal_count, 1U);

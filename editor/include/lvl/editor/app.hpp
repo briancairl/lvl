@@ -733,6 +733,8 @@ struct App
   level::TileEdit batch;
   /// What the split tool is working on -- see SplitTiles
   SplitTiles split;
+  /// The marker type being typed into the Objects panel, to add to the project's list
+  Name new_marker_type;
   /// A finished job asked for the atlases to be decoded again; done at the tail of finish_job,
   /// since starting a job needs the slot the finished one still holds
   bool reload_atlases_after_job = false;
@@ -758,8 +760,15 @@ struct App
   level::Entity track_target = level::kNullEntity;
   /// The region the Region tool's next rectangle redraws; kNullEntity makes a new region instead
   level::Entity region_redraw = level::kNullEntity;
-  /// The region the Region properties window shows; kNullEntity keeps the window closed
-  level::Entity region_window = level::kNullEntity;
+  /**
+   * @brief Whether the object properties window is up
+   *
+   * It shows whatever is selected (<code>entity</code>) rather than an object of its own, so one
+   * window serves a marker, a portal, a region and a path node, and clicking down the Objects
+   * panel's lists walks the properties along with it. A path node has no row in that panel at
+   * all, so following the selection is also what keeps it reachable from the viewport.
+   */
+  bool properties_window = false;
   level::GraphId graph = 0;
   /// First node of an edge being drawn
   level::Entity edge_start = level::kNullEntity;

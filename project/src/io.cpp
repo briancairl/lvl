@@ -9,7 +9,7 @@
  * {
  *   "format": "lvl-project", "version": 100,
  *   "name": "shoreline",
- *   "semantics": [...], "materials": [...], "seasons": [...],
+ *   "semantics": [...], "materials": [...], "seasons": [...], "marker_types": [...],
  *   "tilesets": ["tilesets/forest.tileset.json"],
  *   "rules": ["rules/forest.rules.json"],
  *   "scatter": [
@@ -431,6 +431,17 @@ Status save_project(const char* path, Project& project, level::IoContext& ctx)
         save_catalog(j, "semantics", project.semantics);
         save_catalog(j, "materials", project.materials);
         save_list(j, "seasons", project.seasons);
+        // Written only when the project has decided it uses some, so a manifest from before this
+        // existed reads back unchanged and one that never names a marker type gains no key
+        if (!project.marker_types.empty())
+        {
+          Json types = Json::array();
+          for (const Name& type : project.marker_types)
+          {
+            types.push_back(Json(type.view()));
+          }
+          j["marker_types"] = std::move(types);
+        }
         save_files(j, "tilesets", project.tileset_files);
         save_files(j, "rules", project.rule_files);
         save_files(j, "scatter", project.scatter_files);
@@ -480,6 +491,20 @@ Status load_project(const char* path, Project& project, level::IoContext& ctx)
         if (project.seasons.empty())
         {
           project.seasons.push_back(level::Season{.name = "default"});
+        }
+      }
+      if (const auto types = j.find("marker_types"); r.ok() and types != j.end() and r.array(*types, "marker_types"))
+      {
+        // A list of names the project uses, so a file replaces it outright
+        project.marker_types.clear();
+        for (const auto& element : *types)
+        {
+          Name type;
+          if (!r.convert(element, type, "marker_types"))
+          {
+            break;
+          }
+          add_marker_type(project, type.view());
         }
       }
       if (r.ok())

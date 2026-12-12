@@ -39,6 +39,7 @@ Project::Project(memory::Arena& arena) :
     seasons{memory::ArenaAllocator<level::Season>{arena}},
     tilesets{memory::ArenaAllocator<level::TileSet>{arena}},
     rules{memory::ArenaAllocator<RuleSet>{arena}},
+    marker_types{memory::ArenaAllocator<Name>{arena}},
     tileset_files{memory::ArenaAllocator<Path>{arena}},
     rule_files{memory::ArenaAllocator<Path>{arena}},
     scatter_files{memory::ArenaAllocator<Path>{arena}},
@@ -444,6 +445,43 @@ level::SeasonId add_season(Project& project, std::string_view name)
   LVL_ASSERT_LT(project.seasons.size(), 255UL) << "a project holds at most 255 seasons";
   project.seasons.push_back(level::Season{.name = Name{name}});
   return static_cast<level::SeasonId>(project.seasons.size() - 1);
+}
+
+std::size_t find_marker_type(const Project& project, const std::string_view name)
+{
+  for (std::size_t i = 0; i < project.marker_types.size(); ++i)
+  {
+    if (project.marker_types[i] == name)
+    {
+      return i;
+    }
+  }
+  return project.marker_types.size();
+}
+
+std::size_t add_marker_type(Project& project, const std::string_view name)
+{
+  if (name.empty())
+  {
+    return project.marker_types.size();
+  }
+  // Idempotent, because adding is what reading a level's markers does: a project opened twice
+  // must not grow a second copy of every type its markers carry
+  const std::size_t found = find_marker_type(project, name);
+  if (found != project.marker_types.size())
+  {
+    return found;
+  }
+  project.marker_types.push_back(Name{name});
+  return project.marker_types.size() - 1;
+}
+
+void remove_marker_type(Project& project, const std::size_t index)
+{
+  if (index < project.marker_types.size())
+  {
+    project.marker_types.erase(project.marker_types.begin() + static_cast<std::ptrdiff_t>(index));
+  }
 }
 
 std::size_t find_rules(const Project& project, std::string_view name)

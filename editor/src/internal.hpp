@@ -201,8 +201,8 @@ void tile_meta_panel(App& app);
 void catalogs_panel(App& app);
 void project_panel(App& app);
 void objects_panel(App& app);
-/// The Region properties window for App::region_window (closed while that is not a region)
-void region_properties_window(App& app);
+/// The properties of whatever is selected, in a window of its own (App::properties_window)
+void object_properties_window(App& app);
 /// Selects an object and asks the viewport to center on it (on an area object, its middle)
 void center_view_on(App& app, level::Entity e);
 /**
