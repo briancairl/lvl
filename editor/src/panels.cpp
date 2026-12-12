@@ -14,6 +14,7 @@
 
 // Dear ImGui
 #include <imgui.h>
+#include <imgui_internal.h>
 
 // LVL
 #include "internal.hpp"
@@ -1456,6 +1457,13 @@ void tilesets_panel(App& app)
           {
             ImGui::SetTooltip("#%d %s", hover, info.name.c_str());
           }
+          // Claimed while Alt is held over the palette, as the viewport's layer peek claims it:
+          // a lone Alt press and release is otherwise ImGui's "move keyboard focus to the menu
+          // bar", which would steal focus every time a cycle was taken
+          if (ImGui::GetIO().KeyAlt)
+          {
+            ImGui::SetKeyOwner(ImGuiMod_Alt, ImGui::GetID("##palette_cycle"));
+          }
           if (ImGui::IsMouseClicked(ImGuiMouseButton_Left))
           {
             drag_start = hover;
@@ -1466,44 +1474,77 @@ void tilesets_panel(App& app)
           // Ctrl and shift build up a selection (ctrl toggles, shift extends from the anchor); a
           // plain click or drag replaces it, and is also what the paint stamp follows
           const ImGuiIO& io = ImGui::GetIO();
-          const bool multi = io.KeyCtrl or io.KeyShift;
-          const int cols = std::max(1, grid.width);
-          const int from = (io.KeyShift and app.selection.tileset == app.tileset) ? app.selection.anchor : drag_start;
-          const int x0 = std::min(from % cols, hover % cols);
-          const int y0 = std::min(from / cols, hover / cols);
-          const int x1 = std::max(from % cols, hover % cols);
-          const int y1 = std::max(from / cols, hover / cols);
-          // Picking in the palette is the other kind of stamp, so the chosen group steps aside
-          app.group.clear();
-          app.selection.retarget(app.tileset);
-          if (!multi)
+          // Alt takes the whole animation cycle the clicked tile belongs to. A cycle's frames
+          // need not sit together in the atlas, so selecting them by dragging is a matter of
+          // remembering where they all were -- and the selection is what "Cycle from the palette
+          // selection" re-cuts from, so this is how one is edited rather than rebuilt.
+          const TileAnimation* alt_cycle =
+            (io.KeyAlt and hover >= 0) ? find_animation(ts, static_cast<TileIndex>(hover)) : nullptr;
+          if (io.KeyAlt and hover >= 0)
           {
-            app.selection.clear();
-          }
-          for (int y = y0; y <= y1; ++y)
-          {
-            for (int x = x0; x <= x1; ++x)
+            if (alt_cycle != nullptr)
             {
-              const auto tile = static_cast<TileIndex>(y * cols + x);
-              if (tile < ts.tiles.size())
+              app.group.clear();
+              app.selection.retarget(app.tileset);
+              app.selection.clear();
+              for (std::size_t f = 0; f < alt_cycle->count; ++f)
               {
-                app.selection.set(tile, io.KeyCtrl ? !app.selection.has(tile) : true);
+                app.selection.set(alt_cycle->frames[f], true);
+              }
+              // The anchor and the chosen tile stay on frame 0, which is what the cells hold and
+              // what the cycle is found by, so re-cutting the selection keeps the same cycle
+              app.selection.anchor = alt_cycle->tile;
+              app.tile = alt_cycle->tile;
+            }
+            else
+            {
+              // Said rather than silently doing a plain click: Alt is a deliberate ask, and a
+              // tile with no cycle is most of them
+              ImGui::SetTooltip("Tile %d has no animation cycle", hover);
+            }
+            drag_start = -1;
+          }
+          else
+          {
+            const bool multi = io.KeyCtrl or io.KeyShift;
+            const int cols = std::max(1, grid.width);
+            const int from = (io.KeyShift and app.selection.tileset == app.tileset) ? app.selection.anchor : drag_start;
+            const int x0 = std::min(from % cols, hover % cols);
+            const int y0 = std::min(from / cols, hover / cols);
+            const int x1 = std::max(from % cols, hover % cols);
+            const int y1 = std::max(from / cols, hover / cols);
+            // Picking in the palette is the other kind of stamp, so the chosen group steps aside
+            app.group.clear();
+            app.selection.retarget(app.tileset);
+            if (!multi)
+            {
+              app.selection.clear();
+            }
+            for (int y = y0; y <= y1; ++y)
+            {
+              for (int x = x0; x <= x1; ++x)
+              {
+                const auto tile = static_cast<TileIndex>(y * cols + x);
+                if (tile < ts.tiles.size())
+                {
+                  app.selection.set(tile, io.KeyCtrl ? !app.selection.has(tile) : true);
+                }
               }
             }
-          }
-          app.selection.anchor = static_cast<TileIndex>(hover);
-          app.tile = multi ? static_cast<TileIndex>(hover) : static_cast<TileIndex>(y0 * cols + x0);
-          if (!multi)
-          {
-            app.paint.tile = TileRef{static_cast<TileSetId>(app.tileset), app.tile};
-            app.paint.stamp_width = x1 - x0 + 1;
-            app.paint.stamp_height = y1 - y0 + 1;
-            if (app.tool != Tool::kPaint and app.tool != Tool::kFill and app.tool != Tool::kRect)
+            app.selection.anchor = static_cast<TileIndex>(hover);
+            app.tile = multi ? static_cast<TileIndex>(hover) : static_cast<TileIndex>(y0 * cols + x0);
+            if (!multi)
             {
-              app.tool = Tool::kPaint;
+              app.paint.tile = TileRef{static_cast<TileSetId>(app.tileset), app.tile};
+              app.paint.stamp_width = x1 - x0 + 1;
+              app.paint.stamp_height = y1 - y0 + 1;
+              if (app.tool != Tool::kPaint and app.tool != Tool::kFill and app.tool != Tool::kRect)
+              {
+                app.tool = Tool::kPaint;
+              }
             }
+            drag_start = -1;
           }
-          drag_start = -1;
         }
       }
       if (!ImGui::IsMouseDown(ImGuiMouseButton_Left))

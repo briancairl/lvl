@@ -184,6 +184,10 @@ void viewport_window(App& app);
  * the layer whose tile is what the cell looks like.
  */
 std::size_t top_tile_layer(const App& app, level::Cell c);
+
+/// Makes <code>t</code> the palette's chosen tile and the paint stamp (the eyedropper, and
+/// Alt+right-click on the map)
+void pick_tile_into_palette(App& app, level::TileRef t);
 void layers_panel(App& app);
 /// Moves layer `from` to index `to` (the arrow buttons and a dropped row), keeping it selected
 void reorder_layer(App& app, std::size_t from, std::size_t to);

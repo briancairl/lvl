@@ -3973,6 +3973,19 @@ void smoke(App& app)
         }
         checked = true;
         top.at(c) = level::plane<level::TileGrid>(lv.layers[below]).at(c);
+        // Alt+right-click answers both halves of one question -- which layer draws this cell,
+        // and which tile it draws it with -- so the peek takes the tile as the eyedropper does
+        app.selection.set(0, true);
+        app.group = GroupSelection{.tileset = app.tileset, .group = 0};
+        pick_tile_into_palette(app, top.at(c));
+        if (app.paint.tile != top.at(c) or app.tile != top.at(c).tile or app.tileset != top.at(c).tileset)
+        {
+          report(app, Status::error("taking a tile from the map did not make it the palette's"));
+        }
+        if (app.selection.count != 0 or app.group.group != level::kNoGroup)
+        {
+          report(app, Status::error("taking a tile left another answer to what a stamp writes"));
+        }
         const std::size_t raised = top_tile_layer(app, c);
         lv.layers[highest].visible = false;
         const std::size_t hidden = top_tile_layer(app, c);
@@ -4135,6 +4148,29 @@ void smoke(App& app)
     }
     lv.layers[tiles].animation_fps = 4.0F;
     plane<level::TileGrid>(lv.layers[tiles]).at(0, 0) = level::TileRef{static_cast<level::TileSetId>(app.tileset), 1};
+    // Alt+click in the palette takes the whole cycle, which is what "Cycle from the palette
+    // selection" re-cuts from -- so taking one and re-cutting it must give the same cycle back
+    app.selection.retarget(app.tileset);
+    app.selection.clear();
+    for (std::size_t f = 0; f < level::find_animation(ts, 1)->count; ++f)
+    {
+      app.selection.set(level::find_animation(ts, 1)->frames[f], true);
+    }
+    app.selection.anchor = 1;
+    app.tile = 1;
+    if (app.selection.count != 3 or !app.selection.has(2) or !app.selection.has(3))
+    {
+      report(app, Status::error("taking the cycle did not select its frames"));
+    }
+    {
+      const auto frames = selected_tiles(app, app.memory.frame);
+      level::set_animation(ts, frames.data(), frames.size());
+      const level::TileAnimation* recut = level::find_animation(ts, 1);
+      if (recut == nullptr or recut->count != 3 or recut->frames[1] != 2 or recut->frames[2] != 3)
+      {
+        report(app, Status::error("re-cutting the taken cycle did not give the same cycle back"));
+      }
+    }
     // View > Animate is the only thing that plays it here; off, the map is frame 0, which is
     // what the cells hold
     app.view.animate = true;

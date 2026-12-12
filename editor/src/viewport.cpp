@@ -323,6 +323,7 @@ void fill_rect(App& app, Cell a, Cell b, bool erase)
   app.brush.scalar_mode = saved_mode;
 }
 
+
 void eyedrop(App& app, Cell c)
 {
   const Layer& layer = app.level->layers[app.layer];
@@ -333,18 +334,7 @@ void eyedrop(App& app, Cell c)
   switch (layer.kind)
   {
   case LayerKind::kTiles: {
-    const TileRef t = plane<TileGrid>(layer).at(c);
-    if (!t.empty())
-    {
-      app.paint.tile = t;
-      app.paint.stamp_width = 1;
-      app.paint.stamp_height = 1;
-      app.tileset = t.tileset;
-      app.tile = t.tile;
-      // A multi-tile selection would otherwise keep being what painting writes
-      app.selection.clear();
-      app.selection.retarget(t.tileset);
-    }
+    pick_tile_into_palette(app, plane<TileGrid>(layer).at(c));
     break;
   }
   case LayerKind::kSemantic:
@@ -1380,14 +1370,43 @@ void layer_peek(App& app, const Canvas& cv, Cell cell)
     t.tileset,
     t.tile,
     tile_name,
-    selected ? "" : "\nAlt+right-click to select it");
+    selected ? "" : "\nAlt+right-click to select it and take its tile");
+  // Both halves of the one question: which layer draws this cell, and which tile it draws it
+  // with. Looking the layer up and then having to eyedrop the same cell to paint with it was the
+  // two halves of one answer asked for twice.
   if (ImGui::IsMouseClicked(ImGuiMouseButton_Right))
   {
     app.layer = n;
+    pick_tile_into_palette(app, t);
   }
 }
 
 }  // namespace
+
+/**
+ * @brief Makes <code>t</code> the palette's chosen tile and the paint stamp
+ *
+ * Shared by the eyedropper and by Alt+right-click, which both answer "what is this cell drawn
+ * with?" and must not drift: one of them picking the tile while the other only looked at it is
+ * the kind of difference nobody remembers which way round.
+ */
+void pick_tile_into_palette(App& app, const TileRef t)
+{
+  if (t.empty() or t.tileset >= app.project->tilesets.size())
+  {
+    return;
+  }
+  app.paint.tile = t;
+  app.paint.stamp_width = 1;
+  app.paint.stamp_height = 1;
+  app.tileset = t.tileset;
+  app.tile = t.tile;
+  // A multi-tile selection would otherwise keep being what painting writes
+  app.selection.clear();
+  app.selection.retarget(t.tileset);
+  // A chosen group is the other answer to "what does a stamp write?", so taking a tile clears it
+  app.group = GroupSelection{};
+}
 
 TerrainId auto_tile_terrain(const App& app) { return terrain_of(rule_set(app).auto_tiles, app.paint.tile); }
 
