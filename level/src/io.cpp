@@ -175,7 +175,8 @@ LayerHeader header_of(const Layer& layer)
     .range_min = layer.range_min,
     .range_max = layer.range_max,
     .contour_interval = layer.contour_interval,
-    .z_sorted = layer.z_sorted};
+    .z_sorted = layer.z_sorted,
+    .animation_fps = layer.animation_fps};
 }
 
 void apply_header(Layer& layer, const LayerHeader& h)
@@ -189,6 +190,7 @@ void apply_header(Layer& layer, const LayerHeader& h)
   layer.range_max = h.range_max;
   layer.contour_interval = h.contour_interval;
   layer.z_sorted = h.z_sorted;
+  layer.animation_fps = h.animation_fps;
 }
 
 std::size_t cell_size(LayerKind kind)

@@ -323,6 +323,7 @@ void fill_rect(App& app, Cell a, Cell b, bool erase)
   app.brush.scalar_mode = saved_mode;
 }
 
+
 void eyedrop(App& app, Cell c)
 {
   const Layer& layer = app.level->layers[app.layer];
@@ -333,18 +334,7 @@ void eyedrop(App& app, Cell c)
   switch (layer.kind)
   {
   case LayerKind::kTiles: {
-    const TileRef t = plane<TileGrid>(layer).at(c);
-    if (!t.empty())
-    {
-      app.paint.tile = t;
-      app.paint.stamp_width = 1;
-      app.paint.stamp_height = 1;
-      app.tileset = t.tileset;
-      app.tile = t.tile;
-      // A multi-tile selection would otherwise keep being what painting writes
-      app.selection.clear();
-      app.selection.retarget(t.tileset);
-    }
+    pick_tile_into_palette(app, plane<TileGrid>(layer).at(c));
     break;
   }
   case LayerKind::kSemantic:
@@ -441,6 +431,12 @@ void draw_layers(App& app, const Canvas& cv)
     {
       const auto& g = plane<TileGrid>(layer);
       const ImU32 col = modulate(tint, layer.opacity);
+      // View > Animate is what plays the cycles here. Off (the default) every cell shows frame 0,
+      // which is what its cells hold -- a game reads the rate either way, so this is a way of
+      // seeing the design rather than part of it.
+      const std::size_t frame_of_layer = (app.view.animate and layer.animation_fps > 0.0F)
+        ? static_cast<std::size_t>(std::max(0.0, ImGui::GetTime() * layer.animation_fps))
+        : 0U;
       for (int y = y0; y < y1; ++y)
       {
         for (int x = x0; x < x1; ++x)
@@ -453,7 +449,14 @@ void draw_layers(App& app, const Canvas& cv)
           const Texture& tex = app.assets.textures[t.tileset];
           const ImVec2 p0 = cv.to_screen(v, static_cast<float>(x), static_cast<float>(y));
           const ImVec2 p1{p0.x + cv.scale, p0.y + cv.scale};
-          const TileIndex drawn = (t.tile < seasonal[t.tileset].size()) ? seasonal[t.tileset][t.tile] : t.tile;
+          TileIndex drawn = (t.tile < seasonal[t.tileset].size()) ? seasonal[t.tileset][t.tile] : t.tile;
+          // The season picks the tile and the animation then runs THAT tile's cycle, so a tile
+          // with a winter alternate animates through the winter frames rather than the summer
+          // ones. The frame index is the layer's, so the whole layer is in step.
+          if (frame_of_layer != 0)
+          {
+            drawn = animation_frame(pr.tilesets[t.tileset], drawn, frame_of_layer);
+          }
           if (!tex.valid())
           {
             cv.draw->AddRectFilled(p0, p1, to_u32(render::id_color(t.tileset * 65536U + drawn), layer.opacity));
@@ -1367,14 +1370,43 @@ void layer_peek(App& app, const Canvas& cv, Cell cell)
     t.tileset,
     t.tile,
     tile_name,
-    selected ? "" : "\nAlt+right-click to select it");
+    selected ? "" : "\nAlt+right-click to select it and take its tile");
+  // Both halves of the one question: which layer draws this cell, and which tile it draws it
+  // with. Looking the layer up and then having to eyedrop the same cell to paint with it was the
+  // two halves of one answer asked for twice.
   if (ImGui::IsMouseClicked(ImGuiMouseButton_Right))
   {
     app.layer = n;
+    pick_tile_into_palette(app, t);
   }
 }
 
 }  // namespace
+
+/**
+ * @brief Makes <code>t</code> the palette's chosen tile and the paint stamp
+ *
+ * Shared by the eyedropper and by Alt+right-click, which both answer "what is this cell drawn
+ * with?" and must not drift: one of them picking the tile while the other only looked at it is
+ * the kind of difference nobody remembers which way round.
+ */
+void pick_tile_into_palette(App& app, const TileRef t)
+{
+  if (t.empty() or t.tileset >= app.project->tilesets.size())
+  {
+    return;
+  }
+  app.paint.tile = t;
+  app.paint.stamp_width = 1;
+  app.paint.stamp_height = 1;
+  app.tileset = t.tileset;
+  app.tile = t.tile;
+  // A multi-tile selection would otherwise keep being what painting writes
+  app.selection.clear();
+  app.selection.retarget(t.tileset);
+  // A chosen group is the other answer to "what does a stamp write?", so taking a tile clears it
+  app.group = GroupSelection{};
+}
 
 TerrainId auto_tile_terrain(const App& app) { return terrain_of(rule_set(app).auto_tiles, app.paint.tile); }
 

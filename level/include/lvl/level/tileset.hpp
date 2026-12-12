@@ -16,6 +16,7 @@
 #pragma once
 
 // C++ Standard Library
+#include <array>
 #include <cstdint>
 #include <limits>
 
@@ -153,6 +154,38 @@ struct SeasonalVariant
   MaterialId material = kNoMaterial;
 };
 
+/// Most frames one tile's animation cycle may hold
+inline constexpr std::size_t kMaxAnimationFrames = 8;
+
+/**
+ * @brief The cycle a tile is drawn through on an animated layer
+ *
+ * A seasonal variant says a tile is drawn as another one during a season; this says it is drawn as
+ * each of several in turn, over and over. Waves on water, flowers moving in wind, a torch: art that
+ * is a handful of frames rather than a still.
+ *
+ * The frames belong to the TILESET rather than to the layer that animates, for the same reason the
+ * seasonal variants do: they are a property of the art. A wave tile's three frames are the same
+ * three wherever it is painted, they travel with the atlas in the standalone tileset file, and
+ * removing the tileset takes them with it.
+ *
+ * <code>frames[0]</code> is <code>tile</code> itself -- the tile as painted is frame 0, which is
+ * what a level's cells hold and what a game with no animation draws. An entry with fewer than two
+ * frames is no animation at all and is dropped on load.
+ *
+ * The RATE is not here. It is on the layer (<code>Layer::animation_fps</code>), because a layer
+ * animates as one thing: every wave of an ocean moves together, and a tile shared between a fast
+ * layer and a slow one must be able to do both.
+ */
+struct TileAnimation
+{
+  /// The tile as painted, which is frame 0 and what the cycle is found by
+  TileIndex tile = 0;
+  /// Frames in use, 2..kMaxAnimationFrames
+  std::uint8_t count = 0;
+  std::array<TileIndex, kMaxAnimationFrames> frames = {};
+};
+
 /// Index of a tile group within a tileset
 using GroupId = std::uint16_t;
 
@@ -225,6 +258,7 @@ struct TileSet
       tiles{memory::ArenaAllocator<TileInfo>{arena}},
       properties{memory::ArenaAllocator<TileProperty>{arena}},
       seasonal{memory::ArenaAllocator<SeasonalVariant>{arena}},
+      animations{memory::ArenaAllocator<TileAnimation>{arena}},
       groups{memory::ArenaAllocator<TileGroup>{arena}},
       group_cells{memory::ArenaAllocator<TileIndex>{arena}}
   {}
@@ -240,6 +274,8 @@ struct TileSet
   memory::Vector<TileInfo> tiles;
   memory::Vector<TileProperty> properties;
   memory::Vector<SeasonalVariant> seasonal;
+  /// Tiles that are drawn through a cycle of frames on an animated layer
+  memory::Vector<TileAnimation> animations;
   /// Named multi-tile stamps; each one spans into <code>group_cells</code>
   memory::Vector<TileGroup> groups;
   /// Every group's cells, back to back in the order the groups are listed
@@ -260,6 +296,33 @@ void reslice(TileSet& tileset);
 
 /// Tile <code>tile</code> as drawn during <code>season</code> (itself if it has no variant then)
 TileIndex seasonal_tile(const TileSet& tileset, TileIndex tile, std::string_view season);
+
+/// The animation of <code>tile</code>, or nullptr where it has none
+const TileAnimation* find_animation(const TileSet& tileset, TileIndex tile);
+
+/**
+ * @brief The animation <code>tile</code> is a frame OF, or nullptr where it is in none
+ *
+ * A cycle is keyed by its first frame, because frame 0 is the tile a level's cells hold. That is
+ * the right key for drawing and the wrong one for asking "what cycle is this tile part of?" --
+ * which is what someone pointing at one of the later frames is asking.
+ */
+const TileAnimation* find_animation_with_frame(const TileSet& tileset, TileIndex tile);
+
+/**
+ * @brief Tile <code>tile</code> drawn at animation frame <code>frame</code>
+ *
+ * <code>frame</code> counts up without bound and wraps on the cycle's own length, so one counter
+ * drives tiles whose cycles are different lengths and they stay in step at frame 0. A tile with no
+ * animation is itself, whatever the frame -- which is what makes it safe to call for every cell.
+ */
+TileIndex animation_frame(const TileSet& tileset, TileIndex tile, std::size_t frame);
+
+/// Adds or replaces the animation of <code>frames[0]</code>; fewer than 2 frames removes it
+void set_animation(TileSet& tileset, const TileIndex* frames, std::size_t count);
+
+/// Removes the animation of <code>tile</code>, if it has one
+void remove_animation(TileSet& tileset, TileIndex tile);
 
 /// Material of <code>tile</code> during <code>season</code>
 MaterialId seasonal_material(const TileSet& tileset, TileIndex tile, std::string_view season);

@@ -77,6 +77,13 @@ template <typename S> void serialize(S& s, TileProperty& v)
   s.object(v.value);
 }
 
+template <typename S> void serialize(S& s, TileAnimation& v)
+{
+  s.value2b(v.tile);
+  s.value1b(v.count);
+  s.container2b(v.frames);
+}
+
 template <typename S> void serialize(S& s, SeasonalVariant& v)
 {
   s.value2b(v.tile);
@@ -121,6 +128,15 @@ template <typename S> void serialize(S& s, TileSet& v)
   {
     v.groups.clear();
     v.group_cells.clear();
+  }
+  // Appended in 0.10; a file written before that has no animations rather than bytes here
+  if (binary::has_version(s, 1000))
+  {
+    s.container(v.animations, 0xFFFF);
+  }
+  else if constexpr (is_reader<S>)
+  {
+    v.animations.clear();
   }
 }
 

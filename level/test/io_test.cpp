@@ -89,6 +89,12 @@ protected:
     // And one whose ground was CUT OUT of it into a tile of its own, which is the commoner case:
     // the tile still draws the thing standing up, tile 12 draws the ground it stands on
     ts.tiles[6].beneath_tile = 12;
+    // A cycle of three frames, and a two-frame one beside it, so a file carrying cycles of
+    // different lengths comes back with each its own length
+    const TileIndex waves[] = {4, 5, 6};
+    set_animation(ts, waves, 3);
+    const TileIndex flowers[] = {9, 10};
+    set_animation(ts, flowers, 2);
     ts.properties.push_back(TileProperty{.tile = 3, .key = "damage", .value = "2"});
     set_seasonal_variant(ts, SeasonalVariant{.tile = 3, .season = "winter", .alternate = 11, .material = snow});
     // Two tile groups, the second with holes where its bounding box is not part of the thing
@@ -112,6 +118,9 @@ protected:
     // A canopy layer draws among the game's objects; the ground under it does not, so both
     // states of the flag travel through every round trip
     level.layers[1].z_sorted = true;
+    // One layer runs its tiles' cycles and the ground under it does not, so both states of the
+    // rate travel too -- and a fractional rate, since it is a float rather than a frame count
+    level.layers[1].animation_fps = 2.5F;
     plane<MaskGrid>(level.layers[3]).at(4, 5) = collision::kSolid;
     const auto water = add_layer(level, LayerKind::kWater, "rivers");
     plane<ScalarGrid>(level.layers[water]).at(1, 2) = 0.5F;
@@ -246,6 +255,7 @@ protected:
       EXPECT_EQ(la.kind, lb.kind);
       EXPECT_EQ(la.visible, lb.visible);
       EXPECT_EQ(la.z_sorted, lb.z_sorted);
+      EXPECT_FLOAT_EQ(la.animation_fps, lb.animation_fps);
       EXPECT_EQ(la.preview, lb.preview);
       EXPECT_FLOAT_EQ(la.opacity, lb.opacity);
       std::visit(
@@ -299,6 +309,18 @@ protected:
     EXPECT_TRUE(tb.tiles[7].beneath);
     EXPECT_FALSE(tb.tiles[5].beneath);
     EXPECT_EQ(tb.tiles[6].beneath_tile, 12);
+    ASSERT_EQ(tb.animations.size(), 2UL);
+    const TileAnimation* waves_back = find_animation(tb, 4);
+    ASSERT_NE(waves_back, nullptr);
+    ASSERT_EQ(waves_back->count, 3);
+    EXPECT_EQ(waves_back->frames[1], 5);
+    EXPECT_EQ(waves_back->frames[2], 6);
+    // One counter drives cycles of different lengths, and each wraps on its own
+    EXPECT_EQ(animation_frame(tb, 4, 4), 5);
+    EXPECT_EQ(animation_frame(tb, 9, 4), 9);
+    EXPECT_EQ(animation_frame(tb, 9, 5), 10);
+    // A tile with no cycle is itself at every frame, which is what makes it safe per cell
+    EXPECT_EQ(animation_frame(tb, 3, 7), 3);
     EXPECT_EQ(tb.tiles[5].beneath_tile, kNoTileIndex) << "a tile with nothing split out of it";
     EXPECT_EQ(tb.tiles[3].y_sort_offset, 0);
     ASSERT_EQ(tb.properties.size(), 1UL);

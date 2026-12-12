@@ -14,6 +14,7 @@
 
 // Dear ImGui
 #include <imgui.h>
+#include <imgui_internal.h>
 
 // LVL
 #include "internal.hpp"
@@ -464,6 +465,42 @@ void layers_panel(App& app)
       ImGui::SetItemTooltip("Drawn among the game's objects by depth, rather than flat beneath them.\n"
                             "Turn it on for canopies, roofs and doorways -- anything that should\n"
                             "pass in front of a character standing behind it.");
+
+      // The rate is the layer's and the frames are the tiles', so this is a number here and a
+      // cycle in the Tilesets panel. The whole layer runs in step, which is what makes an ocean
+      // read as one body of water rather than a field of independent twitches.
+      ImGui::SetNextItemWidth(110.0F);
+      if (ImGui::DragFloat("Animate", &layer.animation_fps, 0.05F, 0.0F, 60.0F, "%.2f /s"))
+      {
+        layer.animation_fps = std::max(0.0F, layer.animation_fps);
+        app.modified = true;
+      }
+      ImGui::SetItemTooltip("Cycles per second through the frames its tiles carry (Tilesets >\n"
+                            "Animation). 0 holds every cell on frame 0, which is what the cells\n"
+                            "hold. View > Animate plays it here; a game reads the rate either way.");
+      if (layer.animation_fps > 0.0F)
+      {
+        std::size_t animated = 0;
+        const auto& g = plane<TileGrid>(layer);
+        for (std::size_t i = 0; i < g.values.size(); ++i)
+        {
+          const TileRef t = g.values[i];
+          animated += (!t.empty() and t.tileset < pr.tilesets.size() and
+                       find_animation(pr.tilesets[t.tileset], t.tile) != nullptr)
+            ? 1
+            : 0;
+        }
+        // A rate on a layer whose tiles carry no frames is the quiet way this does nothing, and
+        // the count is what says so before the game is run
+        if (animated == 0)
+        {
+          ImGui::TextColored(ImVec4{0.95F, 0.75F, 0.35F, 1.0F}, "No tile here carries frames yet.");
+        }
+        else
+        {
+          ImGui::TextDisabled("%zu cell(s) animate.", animated);
+        }
+      }
     }
     if (layer.kind != LayerKind::kTiles)
     {
@@ -1270,6 +1307,60 @@ void tilesets_panel(App& app)
   }
   ImGui::SameLine();
   ImGui::TextDisabled("%zu group%s (shift+G: new)", ts.groups.size(), ts.groups.size() == 1 ? "" : "s");
+
+  if (ImGui::CollapsingHeader("Animation"))
+  {
+    ImGui::TextWrapped("A cycle of tiles drawn one after another on a layer that animates: waves, "
+                       "flowers in wind, a torch. The frames belong to the tileset; the rate "
+                       "belongs to the layer (Layers > Animate).");
+    const auto selected = selected_tiles(app, app.memory.frame);
+    // Taken from the palette selection, like a tile group, and for the same reason: the palette
+    // is already how several tiles are picked, and the frames of a cycle are drawn side by side
+    // in an atlas as often as not. The ORDER is the selection's own -- tile index order -- which
+    // is the order the frames sit in the atlas; re-cutting a cycle is how you change it.
+    ImGui::BeginDisabled(app.selection.tileset != app.tileset or selected.size() < 2);
+    if (ImGui::Button("Cycle from the palette selection"))
+    {
+      set_animation(ts, selected.data(), selected.size());
+      app.project_modified = true;
+    }
+    ImGui::EndDisabled();
+    ImGui::SetItemTooltip("Select two or more tiles of this tileset in the palette. The first is\n"
+                          "frame 0 -- the tile a level's cells hold, and what is drawn where\n"
+                          "nothing animates.");
+    ImGui::SameLine();
+    deselect_all_button(app, "animation");
+
+    if (ts.animations.empty())
+    {
+      ImGui::TextDisabled("None yet.");
+    }
+    for (std::size_t i = 0; i < ts.animations.size(); ++i)
+    {
+      const TileAnimation& a = ts.animations[i];
+      ImGui::PushID("animations");
+      ImGui::PushID(static_cast<int>(i));
+      if (delete_button("Delete cycle"))
+      {
+        remove_animation(ts, a.tile);
+        app.project_modified = true;
+        ImGui::PopID();
+        ImGui::PopID();
+        break;
+      }
+      ImGui::PopID();
+      ImGui::PopID();
+      // Drawn rather than listed by index: which tiles a cycle runs through is the thing worth
+      // seeing, and a row of numbers says nothing about whether the frames belong together
+      for (std::size_t f = 0; f < a.count; ++f)
+      {
+        ImGui::SameLine();
+        tile_image(app, TileRef{static_cast<TileSetId>(app.tileset), a.frames[f]}, 24.0F);
+      }
+      ImGui::SameLine();
+      ImGui::TextDisabled("tile %u", static_cast<unsigned>(a.tile));
+    }
+  }
   // Shift+G asks for a group out of the palette selection without leaving this panel, which is
   // where the selection is made. It belongs to the panel rather than to the global shortcuts
   // because it is the palette underneath that it acts on.
@@ -1311,6 +1402,10 @@ void tilesets_panel(App& app)
       ImDrawList* draw = ImGui::GetWindowDrawList();
       const Extents grid = slice_grid(ts.slice, tex.width, tex.height);
       static int drag_start = -1;
+      // Alt as it was when the button went DOWN. Reading it at release means letting go of Alt
+      // first -- which is natural, since the modifier is held for the press -- silently does a
+      // plain click instead, and nothing says why
+      static bool drag_alt = false;
       const auto tile_at = [&](ImVec2 p) -> int {
         for (int i = 0; i < static_cast<int>(grid.count()); ++i)
         {
@@ -1366,9 +1461,17 @@ void tilesets_panel(App& app)
           {
             ImGui::SetTooltip("#%d %s", hover, info.name.c_str());
           }
+          // Claimed while Alt is held over the palette, as the viewport's layer peek claims it:
+          // a lone Alt press and release is otherwise ImGui's "move keyboard focus to the menu
+          // bar", which would steal focus every time a cycle was taken
+          if (ImGui::GetIO().KeyAlt)
+          {
+            ImGui::SetKeyOwner(ImGuiMod_Alt, ImGui::GetID("##palette_cycle"));
+          }
           if (ImGui::IsMouseClicked(ImGuiMouseButton_Left))
           {
             drag_start = hover;
+            drag_alt = ImGui::GetIO().KeyAlt;
           }
         }
         if (drag_start >= 0 and ImGui::IsMouseReleased(ImGuiMouseButton_Left) and hover >= 0)
@@ -1376,44 +1479,81 @@ void tilesets_panel(App& app)
           // Ctrl and shift build up a selection (ctrl toggles, shift extends from the anchor); a
           // plain click or drag replaces it, and is also what the paint stamp follows
           const ImGuiIO& io = ImGui::GetIO();
-          const bool multi = io.KeyCtrl or io.KeyShift;
-          const int cols = std::max(1, grid.width);
-          const int from = (io.KeyShift and app.selection.tileset == app.tileset) ? app.selection.anchor : drag_start;
-          const int x0 = std::min(from % cols, hover % cols);
-          const int y0 = std::min(from / cols, hover / cols);
-          const int x1 = std::max(from % cols, hover % cols);
-          const int y1 = std::max(from / cols, hover / cols);
-          // Picking in the palette is the other kind of stamp, so the chosen group steps aside
-          app.group.clear();
-          app.selection.retarget(app.tileset);
-          if (!multi)
+          // Alt takes the whole animation cycle the clicked tile belongs to. A cycle's frames
+          // need not sit together in the atlas, so selecting them by dragging is a matter of
+          // remembering where they all were -- and the selection is what "Cycle from the palette
+          // selection" re-cuts from, so this is how one is edited rather than rebuilt.
+          // A cycle is keyed by frame 0, and the frame you point at is as likely to be a later
+          // one, so this asks which cycle the tile is a frame OF rather than which is keyed by it
+          const TileAnimation* alt_cycle =
+            drag_alt ? find_animation_with_frame(ts, static_cast<TileIndex>(hover)) : nullptr;
+          if (drag_alt)
           {
-            app.selection.clear();
-          }
-          for (int y = y0; y <= y1; ++y)
-          {
-            for (int x = x0; x <= x1; ++x)
+            if (alt_cycle != nullptr)
             {
-              const auto tile = static_cast<TileIndex>(y * cols + x);
-              if (tile < ts.tiles.size())
+              app.group.clear();
+              app.selection.retarget(app.tileset);
+              app.selection.clear();
+              for (std::size_t f = 0; f < alt_cycle->count; ++f)
               {
-                app.selection.set(tile, io.KeyCtrl ? !app.selection.has(tile) : true);
+                app.selection.set(alt_cycle->frames[f], true);
+              }
+              // The anchor and the chosen tile stay on frame 0, which is what the cells hold and
+              // what the cycle is found by, so re-cutting the selection keeps the same cycle
+              app.selection.anchor = alt_cycle->tile;
+              app.tile = alt_cycle->tile;
+            }
+            else
+            {
+              // Said rather than silently doing a plain click: Alt is a deliberate ask, and a
+              // tile with no cycle is most of them
+              ImGui::SetTooltip("Tile %d is in no animation cycle", hover);
+            }
+            drag_start = -1;
+            drag_alt = false;
+          }
+          else
+          {
+            const bool multi = io.KeyCtrl or io.KeyShift;
+            const int cols = std::max(1, grid.width);
+            const int from = (io.KeyShift and app.selection.tileset == app.tileset) ? app.selection.anchor : drag_start;
+            const int x0 = std::min(from % cols, hover % cols);
+            const int y0 = std::min(from / cols, hover / cols);
+            const int x1 = std::max(from % cols, hover % cols);
+            const int y1 = std::max(from / cols, hover / cols);
+            // Picking in the palette is the other kind of stamp, so the chosen group steps aside
+            app.group.clear();
+            app.selection.retarget(app.tileset);
+            if (!multi)
+            {
+              app.selection.clear();
+            }
+            for (int y = y0; y <= y1; ++y)
+            {
+              for (int x = x0; x <= x1; ++x)
+              {
+                const auto tile = static_cast<TileIndex>(y * cols + x);
+                if (tile < ts.tiles.size())
+                {
+                  app.selection.set(tile, io.KeyCtrl ? !app.selection.has(tile) : true);
+                }
               }
             }
-          }
-          app.selection.anchor = static_cast<TileIndex>(hover);
-          app.tile = multi ? static_cast<TileIndex>(hover) : static_cast<TileIndex>(y0 * cols + x0);
-          if (!multi)
-          {
-            app.paint.tile = TileRef{static_cast<TileSetId>(app.tileset), app.tile};
-            app.paint.stamp_width = x1 - x0 + 1;
-            app.paint.stamp_height = y1 - y0 + 1;
-            if (app.tool != Tool::kPaint and app.tool != Tool::kFill and app.tool != Tool::kRect)
+            app.selection.anchor = static_cast<TileIndex>(hover);
+            app.tile = multi ? static_cast<TileIndex>(hover) : static_cast<TileIndex>(y0 * cols + x0);
+            if (!multi)
             {
-              app.tool = Tool::kPaint;
+              app.paint.tile = TileRef{static_cast<TileSetId>(app.tileset), app.tile};
+              app.paint.stamp_width = x1 - x0 + 1;
+              app.paint.stamp_height = y1 - y0 + 1;
+              if (app.tool != Tool::kPaint and app.tool != Tool::kFill and app.tool != Tool::kRect)
+              {
+                app.tool = Tool::kPaint;
+              }
             }
+            drag_start = -1;
+            drag_alt = false;
           }
-          drag_start = -1;
         }
       }
       if (!ImGui::IsMouseDown(ImGuiMouseButton_Left))

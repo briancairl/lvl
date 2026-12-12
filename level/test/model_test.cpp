@@ -90,6 +90,91 @@ TEST_F(LevelModel, SlicingAndSeasonalVariants)
   EXPECT_EQ(lookup[3], 3);
 }
 
+TEST_F(LevelModel, TileAnimationsAreCyclesFoundByTheirFirstFrame)
+{
+  TileSets tilesets = memory::make_vector<TileSet>(arena);
+  tilesets.emplace_back(arena);
+  auto& ts = tilesets.back();
+  ts.slice = SliceParams{.tile_width = 16, .tile_height = 16};
+  ts.image_width = 16 * 8;
+  ts.image_height = 16 * 4;
+  reslice(ts);
+  ASSERT_EQ(ts.tiles.size(), 32UL);
+
+  const TileIndex waves[] = {3, 4, 5};
+  set_animation(ts, waves, 3);
+  ASSERT_EQ(ts.animations.size(), 1UL);
+  // Frame 0 is the tile as painted -- what a level's cells hold -- so it is what the cycle is
+  // found by, and what a game with no animation draws
+  EXPECT_EQ(animation_frame(ts, 3, 0), 3);
+  EXPECT_EQ(animation_frame(ts, 3, 1), 4);
+  EXPECT_EQ(animation_frame(ts, 3, 2), 5);
+  // The counter is unbounded and wraps on the cycle's own length, so one counter drives cycles
+  // of different lengths and they meet again at frame 0
+  EXPECT_EQ(animation_frame(ts, 3, 3), 3);
+  EXPECT_EQ(animation_frame(ts, 3, 100), 4);
+  // A tile with no cycle is itself at every frame: that is what makes it safe to ask per cell
+  EXPECT_EQ(animation_frame(ts, 7, 2), 7);
+  // ... and so is one the atlas does not have
+  EXPECT_EQ(animation_frame(ts, 999, 2), 999);
+
+  // A cycle is keyed by frame 0, but the frame someone points at is as likely to be a later one
+  EXPECT_EQ(find_animation(ts, 5), nullptr) << "only frame 0 keys a cycle";
+  ASSERT_NE(find_animation_with_frame(ts, 5), nullptr);
+  EXPECT_EQ(find_animation_with_frame(ts, 5)->tile, 3);
+  EXPECT_EQ(find_animation_with_frame(ts, 3)->tile, 3);
+  EXPECT_EQ(find_animation_with_frame(ts, 7), nullptr) << "a tile in no cycle";
+
+  // Replaced by its first frame rather than added twice, so re-cutting a cycle changes it
+  const TileIndex recut[] = {3, 6};
+  set_animation(ts, recut, 2);
+  ASSERT_EQ(ts.animations.size(), 1UL);
+  EXPECT_EQ(animation_frame(ts, 3, 1), 6);
+
+  // Fewer than two frames is a still, and a still is the ABSENCE of an entry rather than one
+  // saying nothing -- otherwise every lookup pays for rows that do not move
+  const TileIndex single[] = {3};
+  set_animation(ts, single, 1);
+  EXPECT_TRUE(ts.animations.empty());
+  EXPECT_EQ(find_animation(ts, 3), nullptr);
+
+  // A tile that is frame 0 of its own cycle and a later frame of another answers with its own:
+  // that is the one a cell holding it is drawn through
+  set_animation(ts, waves, 3);
+  const TileIndex borrows[] = {5, 3};
+  set_animation(ts, borrows, 2);
+  ASSERT_NE(find_animation_with_frame(ts, 5), nullptr);
+  EXPECT_EQ(find_animation_with_frame(ts, 5)->tile, 5);
+  remove_animation(ts, 5);
+
+  remove_animation(ts, 3);
+  EXPECT_TRUE(ts.animations.empty());
+}
+
+TEST_F(LevelModel, ResliceDropsACycleWhoseFramesAreGone)
+{
+  TileSets tilesets = memory::make_vector<TileSet>(arena);
+  tilesets.emplace_back(arena);
+  auto& ts = tilesets.back();
+  ts.slice = SliceParams{.tile_width = 16, .tile_height = 16};
+  ts.image_width = 16 * 8;
+  ts.image_height = 16 * 4;
+  reslice(ts);
+
+  const TileIndex kept[] = {1, 2};
+  const TileIndex lost[] = {3, 30};
+  set_animation(ts, kept, 2);
+  set_animation(ts, lost, 2);
+  ASSERT_EQ(ts.animations.size(), 2UL);
+
+  // The atlas shrinks and frame 30 goes with it. The WHOLE cycle goes rather than the one frame:
+  // a cycle that stutters on a tile which is not there is worse than the still it was before
+  ts.image_height = 16 * 2;
+  reslice(ts);
+  ASSERT_EQ(ts.animations.size(), 1UL);
+  EXPECT_EQ(ts.animations[0].tile, 1);
+}
+
 TEST_F(LevelModel, ResliceDropsAGroundTileThatIsGone)
 {
   TileSets tilesets = memory::make_vector<TileSet>(arena);

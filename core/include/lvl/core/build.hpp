@@ -17,6 +17,11 @@ namespace lvl
  * rather than beside the other objects, because the block is positional and putting them where they
  * belong by kind would move every byte after them -- so a 0.4 file simply has none.
  *
+ * 0.10 gives a tile a cycle of frames (level::TileAnimation, in the tileset beside the seasonal
+ * variants) and a tile layer a rate to run them at (Layer::animation_fps): waves on water, flowers
+ * in wind. Both are appended -- the frames to the tileset block, the rate to the layer header --
+ * so a 0.9 file's tiles have no cycles and its layers read as still, which is what they were.
+ *
  * 0.9 lets a tile name the ground part cut out of it: the pale skirt a tree stands on, drawn in
  * the same sixteen pixels as the leaves above it, split into a tile of its own that a game draws
  * beneath its objects at the same cell. The split appends rows to the atlas, which preserves every
@@ -51,7 +56,7 @@ namespace lvl
  * happening quietly. Every 0.1 file still loads: it carries them, as they all did.
  */
 inline constexpr int kVersionMajor = 0;
-inline constexpr int kVersionMinor = 9;
+inline constexpr int kVersionMinor = 10;
 inline constexpr int kVersionPatch = 0;
 
 /// Packed version number: <code>major * 10000 + minor * 100 + patch</code>

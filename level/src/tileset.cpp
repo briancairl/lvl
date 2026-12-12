@@ -65,6 +65,22 @@ void reslice(TileSet& tileset)
   std::erase_if(tileset.properties, [count](const TileProperty& p) { return p.tile >= count; });
   std::erase_if(
     tileset.seasonal, [count](const SeasonalVariant& v) { return v.tile >= count or v.alternate >= count; });
+  // A cycle with a frame the atlas no longer has would stutter on a tile that is not there, which
+  // is worse than the still it was before, so the whole entry goes rather than the one frame
+  std::erase_if(tileset.animations, [count](const TileAnimation& a) {
+    if (a.tile >= count)
+    {
+      return true;
+    }
+    for (std::size_t i = 0; i < a.count; ++i)
+    {
+      if (a.frames[i] >= count)
+      {
+        return true;
+      }
+    }
+    return false;
+  });
   // A group keeps its shape across a re-slice: a cell naming a tile the atlas no longer has becomes
   // a hole, rather than the whole group going away. Re-slicing is how a tile size is corrected, and
   // the correction usually brings the tiles back
@@ -256,6 +272,81 @@ TileIndex seasonal_tile(const TileSet& tileset, TileIndex tile, std::string_view
 {
   const auto* v = find_variant(tileset, tile, season);
   return (v == nullptr) ? tile : v->alternate;
+}
+
+const TileAnimation* find_animation(const TileSet& tileset, const TileIndex tile)
+{
+  for (const TileAnimation& a : tileset.animations)
+  {
+    if (a.tile == tile)
+    {
+      return &a;
+    }
+  }
+  return nullptr;
+}
+
+const TileAnimation* find_animation_with_frame(const TileSet& tileset, const TileIndex tile)
+{
+  // The keyed one first, so a tile that is frame 0 of its own cycle and a later frame of another
+  // answers with its own -- the one a cell holding it is drawn through
+  if (const auto* own = find_animation(tileset, tile); own != nullptr)
+  {
+    return own;
+  }
+  for (const TileAnimation& a : tileset.animations)
+  {
+    for (std::size_t i = 0; i < a.count; ++i)
+    {
+      if (a.frames[i] == tile)
+      {
+        return &a;
+      }
+    }
+  }
+  return nullptr;
+}
+
+TileIndex animation_frame(const TileSet& tileset, const TileIndex tile, const std::size_t frame)
+{
+  const auto* a = find_animation(tileset, tile);
+  // A tile with no cycle is itself at every frame, so a caller can ask for every cell of a layer
+  // without first asking whether this one animates
+  if (a == nullptr or a->count < 2)
+  {
+    return tile;
+  }
+  return a->frames[frame % a->count];
+}
+
+void set_animation(TileSet& tileset, const TileIndex* frames, const std::size_t count)
+{
+  if (frames == nullptr or count == 0)
+  {
+    return;
+  }
+  // Frame 0 is the tile as painted: it is what the level's cells hold, so it is also what the
+  // cycle is found by. Fewer than two frames is a still, and a still is the absence of an entry
+  // rather than an entry saying nothing -- otherwise every lookup pays for rows that do nothing.
+  const TileIndex tile = frames[0];
+  remove_animation(tileset, tile);
+  if (count < 2)
+  {
+    return;
+  }
+  TileAnimation added;
+  added.tile = tile;
+  added.count = static_cast<std::uint8_t>(std::min(count, kMaxAnimationFrames));
+  for (std::size_t i = 0; i < added.count; ++i)
+  {
+    added.frames[i] = frames[i];
+  }
+  tileset.animations.push_back(added);
+}
+
+void remove_animation(TileSet& tileset, const TileIndex tile)
+{
+  std::erase_if(tileset.animations, [tile](const TileAnimation& a) { return a.tile == tile; });
 }
 
 MaterialId seasonal_material(const TileSet& tileset, TileIndex tile, std::string_view season)

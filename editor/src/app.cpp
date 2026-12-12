@@ -1663,6 +1663,9 @@ void main_menu(App& app)
       ImGui::MenuItem("Grid", nullptr, &app.view.grid);
       ImGui::MenuItem("Objects", nullptr, &app.view.objects);
       ImGui::MenuItem("Season tint", nullptr, &app.view.tint);
+      ImGui::MenuItem("Animate", nullptr, &app.view.animate);
+      ImGui::SetItemTooltip("Run the tile cycles of layers that animate (Layers > Animate).\n"
+                            "Off, every cell shows frame 0, which is what it holds.");
       if (ImGui::BeginMenu("Ground parts"))
       {
         // The ground split out of a tile is drawn under it, so a correct split looks like nothing
@@ -3970,6 +3973,19 @@ void smoke(App& app)
         }
         checked = true;
         top.at(c) = level::plane<level::TileGrid>(lv.layers[below]).at(c);
+        // Alt+right-click answers both halves of one question -- which layer draws this cell,
+        // and which tile it draws it with -- so the peek takes the tile as the eyedropper does
+        app.selection.set(0, true);
+        app.group = GroupSelection{.tileset = app.tileset, .group = 0};
+        pick_tile_into_palette(app, top.at(c));
+        if (app.paint.tile != top.at(c) or app.tile != top.at(c).tile or app.tileset != top.at(c).tileset)
+        {
+          report(app, Status::error("taking a tile from the map did not make it the palette's"));
+        }
+        if (app.selection.count != 0 or app.group.group != level::kNoGroup)
+        {
+          report(app, Status::error("taking a tile left another answer to what a stamp writes"));
+        }
         const std::size_t raised = top_tile_layer(app, c);
         lv.layers[highest].visible = false;
         const std::size_t hidden = top_tile_layer(app, c);
@@ -4093,6 +4109,89 @@ void smoke(App& app)
     reg.destroy(marker);
     break;
   }
+  case 71: {
+    // A layer that animates: the frames on the tileset, the rate on the layer. Checked here
+    // because the two halves are authored in different panels and nothing else would notice if
+    // one of them stopped reaching the other.
+    project::Project& pr = *app.project;
+    level::Level& lv = *app.level;
+    if (app.tileset >= pr.tilesets.size())
+    {
+      report(app, Status::error("no tileset to animate"));
+      break;
+    }
+    level::TileSet& ts = pr.tilesets[app.tileset];
+    const std::size_t tiles = level::find_layer(lv, level::LayerKind::kTiles);
+    if (tiles >= lv.layers.size() or ts.tiles.size() < 4)
+    {
+      report(app, Status::error("no tile layer to animate"));
+      break;
+    }
+    const level::TileIndex cycle[] = {1, 2, 3};
+    level::set_animation(ts, cycle, 3);
+    if (level::find_animation(ts, 1) == nullptr)
+    {
+      report(app, Status::error("the cycle was not recorded on the tileset"));
+    }
+    // One counter, wrapping on the cycle's own length
+    if (
+      level::animation_frame(ts, 1, 0) != 1 or level::animation_frame(ts, 1, 2) != 3 or
+      level::animation_frame(ts, 1, 3) != 1)
+    {
+      report(app, Status::error("the cycle does not wrap on its own length"));
+    }
+    // A tile with no cycle is itself whatever the frame, which is what lets the viewport ask for
+    // every cell without first asking whether this one animates
+    if (level::animation_frame(ts, 0, 2) != 0)
+    {
+      report(app, Status::error("a tile with no cycle moved"));
+    }
+    lv.layers[tiles].animation_fps = 4.0F;
+    plane<level::TileGrid>(lv.layers[tiles]).at(0, 0) = level::TileRef{static_cast<level::TileSetId>(app.tileset), 1};
+    // Alt+click in the palette takes the whole cycle, which is what "Cycle from the palette
+    // selection" re-cuts from -- so taking one and re-cutting it must give the same cycle back
+    app.selection.retarget(app.tileset);
+    app.selection.clear();
+    for (std::size_t f = 0; f < level::find_animation(ts, 1)->count; ++f)
+    {
+      app.selection.set(level::find_animation(ts, 1)->frames[f], true);
+    }
+    app.selection.anchor = 1;
+    app.tile = 1;
+    if (app.selection.count != 3 or !app.selection.has(2) or !app.selection.has(3))
+    {
+      report(app, Status::error("taking the cycle did not select its frames"));
+    }
+    // Pointed at a LATER frame, which is as likely as frame 0: the cycle is keyed by its first
+    // frame, so asking by the key alone finds nothing from where the user is looking
+    if (level::find_animation(ts, 2) != nullptr)
+    {
+      report(app, Status::error("a later frame should not key a cycle of its own"));
+    }
+    if (level::find_animation_with_frame(ts, 2) == nullptr or level::find_animation_with_frame(ts, 2)->tile != 1)
+    {
+      report(app, Status::error("a later frame did not find the cycle it belongs to"));
+    }
+    {
+      const auto frames = selected_tiles(app, app.memory.frame);
+      level::set_animation(ts, frames.data(), frames.size());
+      const level::TileAnimation* recut = level::find_animation(ts, 1);
+      if (recut == nullptr or recut->count != 3 or recut->frames[1] != 2 or recut->frames[2] != 3)
+      {
+        report(app, Status::error("re-cutting the taken cycle did not give the same cycle back"));
+      }
+    }
+    // View > Animate is the only thing that plays it here; off, the map is frame 0, which is
+    // what the cells hold
+    app.view.animate = true;
+    app.modified = true;
+    app.project_modified = true;
+    break;
+  }
+  case 72:
+    // Drawn for a frame with the cycles running; back to the map as its cells hold it
+    app.view.animate = false;
+    break;
   default:
     // Finish through "Save and quit": the editor exits once the save succeeds
     LVL_LOG_INFO() << "Smoke test complete";

@@ -75,6 +75,7 @@ struct LayerHeader
   float range_max = 1.0F;
   float contour_interval = 0.1F;
   bool z_sorted = false;
+  float animation_fps = 0.0F;
 };
 
 LayerHeader header_of(const Layer& layer);
@@ -97,6 +98,10 @@ template <typename S> void serialize(S& s, LayerHeader& h)
   if (binary::has_version(s, 600))
   {
     s.value1b(h.z_sorted);
+  }
+  if (binary::has_version(s, 1000))
+  {
+    s.value4b(h.animation_fps);
   }
 }
 

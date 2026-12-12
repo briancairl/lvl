@@ -1186,6 +1186,67 @@ it is read from the tile's metadata exactly as the baseline is. The Tile metadat
 checkbox, and the **batch edit** carries it, since what gets marked is usually a whole row of
 tiles at once.
 
+### Layers that animate
+
+A layer of waves, of flowers moving in wind, of a torch: **a tile layer whose tiles are drawn
+through a cycle of frames, the whole layer in step**. Two pieces, and they are deliberately in
+different places.
+
+**The frames are the tileset's** (`level::TileAnimation`, beside the seasonal variants), because
+they are a property of the art: a wave tile's three frames are the same three wherever it is
+painted, they travel with the atlas in the standalone `lvl-tileset` file, and removing the tileset
+takes them with it. `frames[0]` is the tile itself -- the tile as painted is frame 0, which is what
+a level's cells hold and what a game with no animation draws -- so the cycle is found by it.
+`animation_frame(tileset, tile, frame)` is the lookup, and a tile with no cycle is **itself at
+every frame**, which is what makes it safe to call for every cell rather than asking first. The
+counter is unbounded and wraps on each cycle's own length, so one counter drives cycles of
+different lengths and they meet again at frame 0.
+
+A cycle of fewer than two frames is a still, and a still is the **absence** of an entry rather than
+an entry saying nothing: `set_animation` drops one, so no lookup pays for rows that do not move. A
+re-slice drops a whole cycle whose frames the atlas no longer has rather than the one frame, since
+a cycle that stutters on a tile which is not there is worse than the still it was before.
+
+**The rate is the layer's** (`Layer::animation_fps`, 0 for a still layer), because a layer animates
+as one thing: every wave of an ocean moves together, which is what makes it read as one body of
+water rather than a field of independent twitches. Two rates means two layers, and that is the
+honest way to say it.
+
+**It is a field on the layer and not a `LayerKind`.** An animated layer holds the identical
+`TileGrid`; a new kind would fork every tile-layer path -- painting, fills, derivation, the
+overlays, export -- for no difference in data. `z_sorted` is the same shape and there for the same
+reason: a tile-layer-only field on the common `Layer`.
+
+The season picks the tile and the animation then runs **that** tile's cycle, so a tile with a
+winter alternate animates through the winter frames rather than the summer ones.
+
+**Alt+click a tile in the palette takes the whole cycle it belongs to** into the selection --
+`find_animation_with_frame`, not `find_animation`. A cycle is **keyed by its first frame**,
+because frame 0 is the tile a level's cells hold; that is the right key for drawing and the wrong
+one for "what cycle is this tile part of?", which is what someone pointing at one of the later
+frames is asking. Alt is latched at the mouse **press** rather than read at the release, since
+letting go of the modifier first is natural and would otherwise do a plain click and say
+nothing. A
+cycle's frames need not sit together in the atlas, so selecting them by dragging is a matter of
+remembering where they all were -- and the selection is what "Cycle from the palette selection"
+re-cuts from, so this is how a cycle is *edited* rather than rebuilt from scratch. The anchor and
+the chosen tile stay on frame 0, which is what the cells hold and what the cycle is found by, so
+taking one and re-cutting it gives the same cycle back. A tile with no cycle says so in a tooltip
+rather than falling through to a plain click, since Alt is a deliberate ask. Alt is claimed
+(`SetKeyOwner`) while it is held over the palette, as the viewport's layer peek claims it.
+
+In the editor the cycle is cut from the **palette selection** (Tilesets > Animation), like a tile
+group and for the same reason: the palette is already how several tiles are picked, and the frames
+of a cycle sit side by side in an atlas as often as not. The selection's own order -- tile index
+order -- is the frame order; re-cutting is how you change it. The rate is a drag on the layer
+(Layers > Animate), which also says how many of the layer's cells carry frames, in amber when none
+do, because a rate on a layer whose tiles are all stills is the quiet way this does nothing.
+
+**View > Animate** plays the cycles in the viewport. Off is the default and off is the truth: a
+level's cells hold frame 0, which is what every still of the map is. It exists because a rate and
+a list of frames are otherwise visible only by running the game -- the same reason View > Ground
+parts exists.
+
 ### Splitting the ground out of a tile
 
 `beneath` covers a tile that is flat ground entire, and in a real tileset almost none are. Measured
@@ -1452,7 +1513,11 @@ movement, not on a held press.
 ### Which layer is on top
 
 Holding **Alt** over the map outlines the cell under the cursor and names, in a tooltip, the topmost
-tile layer that shows something there (`top_tile_layer`); **Alt+right-click** selects it. "Shows
+tile layer that shows something there (`top_tile_layer`); **Alt+right-click** selects it **and takes
+its tile into the palette** (`pick_tile_into_palette`, which the eyedropper also calls, so the two
+cannot drift). Those are the two halves of one question -- which layer draws this cell, and which
+tile it draws it with -- and looking the layer up and then eyedropping the same cell was asking it
+twice. "Shows
 something" is the point: hidden layers, layers at zero opacity and tiles all but transparent at that
 cell are looked through, judged by the tile's mean coverage (the alpha of its average colour, as
 drawn in the season, its ground part included), so the answer is the layer whose tile is what the
@@ -1501,6 +1566,11 @@ one check to mark required:
   (holes skipped, another group's tiles untouched), and a batch edit marking a row of tiles
   `beneath` while leaving the tiles it does not name alone and an edit that does not carry the
   field leaving it as it was;
+  a tile's animation cycle travelling through both formats beside a cycle of another length (one
+  counter wrapping each on its own, a tile with no cycle being itself at every frame), the cycle
+  found and replaced by its first frame, one of fewer than two frames being no entry at all, and a
+  re-slice dropping a whole cycle whose frames the atlas no longer has while keeping one it does;
+  a layer's animation rate travelling through both formats;
   a tile naming the ground cut out of it travelling through both formats (and a tile with nothing
   split out of it coming back with none), a re-slice dropping a ground tile the atlas no longer
   has while keeping one it does, and a batch edit pointing a row of tiles at their ground;
@@ -1672,6 +1742,12 @@ a layer written to the project's artifacts folder as a PNG; an atlas chosen from
   the Layers panel's heightmap tools over the selected height layer (a stepped pyramid stamped over
   the whole map and undone, one confined to the select tool's region, a spike smoothed out, and a
   pass over flat ground reporting nothing moved);
+  a cycle cut onto a tileset and a rate put on a tile layer (the cycle wrapping on its own
+  length, a tile with no cycle unmoved, View > Animate drawing a frame with them running, and the
+  cycle taken into the selection and re-cut from it giving the same cycle back, and a later
+  frame finding the cycle it belongs to where the key alone finds nothing);
+  a tile taken from the map into the palette (becoming the paint stamp and clearing the selection
+  and the chosen group, which are the other answers to what a stamp writes);
   a marker's type recorded in the project's list when the level is saved (marking the project
   modified, not recorded twice on a re-save, and removing it from the list leaving the marker
   carrying it);

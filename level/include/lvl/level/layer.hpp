@@ -124,6 +124,22 @@ struct Layer
    * game reads it.
    */
   bool z_sorted = false;
+  /**
+   * @brief Cycles of this layer's tiles per second; 0 holds every cell on frame 0
+   *
+   * A tile layer whose tiles carry animation frames (level::TileAnimation) is drawn through them
+   * at this rate, the WHOLE layer in step: every wave of an ocean moves together, which is what
+   * makes it read as one body of water rather than a field of independent twitches. Two rates
+   * means two layers, and that is the honest way to say it.
+   *
+   * The rate is here and the frames are on the tiles because they answer different questions. The
+   * frames are a property of the art -- a wave tile's three frames are the same three wherever it
+   * is painted -- while the rate is a property of this water.
+   *
+   * It changes nothing in the editor's own drawing by default, as z_sorted changes nothing: the
+   * viewport shows frame 0, which is what the cells hold, unless View > Animate is on.
+   */
+  float animation_fps = 0.0F;
   LayerData data;
 };
 
