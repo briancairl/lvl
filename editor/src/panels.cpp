@@ -1402,6 +1402,10 @@ void tilesets_panel(App& app)
       ImDrawList* draw = ImGui::GetWindowDrawList();
       const Extents grid = slice_grid(ts.slice, tex.width, tex.height);
       static int drag_start = -1;
+      // Alt as it was when the button went DOWN. Reading it at release means letting go of Alt
+      // first -- which is natural, since the modifier is held for the press -- silently does a
+      // plain click instead, and nothing says why
+      static bool drag_alt = false;
       const auto tile_at = [&](ImVec2 p) -> int {
         for (int i = 0; i < static_cast<int>(grid.count()); ++i)
         {
@@ -1467,6 +1471,7 @@ void tilesets_panel(App& app)
           if (ImGui::IsMouseClicked(ImGuiMouseButton_Left))
           {
             drag_start = hover;
+            drag_alt = ImGui::GetIO().KeyAlt;
           }
         }
         if (drag_start >= 0 and ImGui::IsMouseReleased(ImGuiMouseButton_Left) and hover >= 0)
@@ -1478,9 +1483,11 @@ void tilesets_panel(App& app)
           // need not sit together in the atlas, so selecting them by dragging is a matter of
           // remembering where they all were -- and the selection is what "Cycle from the palette
           // selection" re-cuts from, so this is how one is edited rather than rebuilt.
+          // A cycle is keyed by frame 0, and the frame you point at is as likely to be a later
+          // one, so this asks which cycle the tile is a frame OF rather than which is keyed by it
           const TileAnimation* alt_cycle =
-            (io.KeyAlt and hover >= 0) ? find_animation(ts, static_cast<TileIndex>(hover)) : nullptr;
-          if (io.KeyAlt and hover >= 0)
+            drag_alt ? find_animation_with_frame(ts, static_cast<TileIndex>(hover)) : nullptr;
+          if (drag_alt)
           {
             if (alt_cycle != nullptr)
             {
@@ -1500,9 +1507,10 @@ void tilesets_panel(App& app)
             {
               // Said rather than silently doing a plain click: Alt is a deliberate ask, and a
               // tile with no cycle is most of them
-              ImGui::SetTooltip("Tile %d has no animation cycle", hover);
+              ImGui::SetTooltip("Tile %d is in no animation cycle", hover);
             }
             drag_start = -1;
+            drag_alt = false;
           }
           else
           {
@@ -1544,6 +1552,7 @@ void tilesets_panel(App& app)
               }
             }
             drag_start = -1;
+            drag_alt = false;
           }
         }
       }

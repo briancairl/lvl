@@ -301,6 +301,15 @@ TileIndex seasonal_tile(const TileSet& tileset, TileIndex tile, std::string_view
 const TileAnimation* find_animation(const TileSet& tileset, TileIndex tile);
 
 /**
+ * @brief The animation <code>tile</code> is a frame OF, or nullptr where it is in none
+ *
+ * A cycle is keyed by its first frame, because frame 0 is the tile a level's cells hold. That is
+ * the right key for drawing and the wrong one for asking "what cycle is this tile part of?" --
+ * which is what someone pointing at one of the later frames is asking.
+ */
+const TileAnimation* find_animation_with_frame(const TileSet& tileset, TileIndex tile);
+
+/**
  * @brief Tile <code>tile</code> drawn at animation frame <code>frame</code>
  *
  * <code>frame</code> counts up without bound and wraps on the cycle's own length, so one counter

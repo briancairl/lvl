@@ -1220,7 +1220,13 @@ reason: a tile-layer-only field on the common `Layer`.
 The season picks the tile and the animation then runs **that** tile's cycle, so a tile with a
 winter alternate animates through the winter frames rather than the summer ones.
 
-**Alt+click a tile in the palette takes the whole cycle it belongs to** into the selection. A
+**Alt+click a tile in the palette takes the whole cycle it belongs to** into the selection --
+`find_animation_with_frame`, not `find_animation`. A cycle is **keyed by its first frame**,
+because frame 0 is the tile a level's cells hold; that is the right key for drawing and the wrong
+one for "what cycle is this tile part of?", which is what someone pointing at one of the later
+frames is asking. Alt is latched at the mouse **press** rather than read at the release, since
+letting go of the modifier first is natural and would otherwise do a plain click and say
+nothing. A
 cycle's frames need not sit together in the atlas, so selecting them by dragging is a matter of
 remembering where they all were -- and the selection is what "Cycle from the palette selection"
 re-cuts from, so this is how a cycle is *edited* rather than rebuilt from scratch. The anchor and
@@ -1738,7 +1744,8 @@ a layer written to the project's artifacts folder as a PNG; an atlas chosen from
   pass over flat ground reporting nothing moved);
   a cycle cut onto a tileset and a rate put on a tile layer (the cycle wrapping on its own
   length, a tile with no cycle unmoved, View > Animate drawing a frame with them running, and the
-  cycle taken into the selection and re-cut from it giving the same cycle back);
+  cycle taken into the selection and re-cut from it giving the same cycle back, and a later
+  frame finding the cycle it belongs to where the key alone finds nothing);
   a tile taken from the map into the palette (becoming the paint stamp and clearing the selection
   and the chosen group, which are the other answers to what a stamp writes);
   a marker's type recorded in the project's list when the level is saved (marking the project

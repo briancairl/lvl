@@ -286,6 +286,27 @@ const TileAnimation* find_animation(const TileSet& tileset, const TileIndex tile
   return nullptr;
 }
 
+const TileAnimation* find_animation_with_frame(const TileSet& tileset, const TileIndex tile)
+{
+  // The keyed one first, so a tile that is frame 0 of its own cycle and a later frame of another
+  // answers with its own -- the one a cell holding it is drawn through
+  if (const auto* own = find_animation(tileset, tile); own != nullptr)
+  {
+    return own;
+  }
+  for (const TileAnimation& a : tileset.animations)
+  {
+    for (std::size_t i = 0; i < a.count; ++i)
+    {
+      if (a.frames[i] == tile)
+      {
+        return &a;
+      }
+    }
+  }
+  return nullptr;
+}
+
 TileIndex animation_frame(const TileSet& tileset, const TileIndex tile, const std::size_t frame)
 {
   const auto* a = find_animation(tileset, tile);

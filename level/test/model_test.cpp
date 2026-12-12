@@ -118,6 +118,13 @@ TEST_F(LevelModel, TileAnimationsAreCyclesFoundByTheirFirstFrame)
   // ... and so is one the atlas does not have
   EXPECT_EQ(animation_frame(ts, 999, 2), 999);
 
+  // A cycle is keyed by frame 0, but the frame someone points at is as likely to be a later one
+  EXPECT_EQ(find_animation(ts, 5), nullptr) << "only frame 0 keys a cycle";
+  ASSERT_NE(find_animation_with_frame(ts, 5), nullptr);
+  EXPECT_EQ(find_animation_with_frame(ts, 5)->tile, 3);
+  EXPECT_EQ(find_animation_with_frame(ts, 3)->tile, 3);
+  EXPECT_EQ(find_animation_with_frame(ts, 7), nullptr) << "a tile in no cycle";
+
   // Replaced by its first frame rather than added twice, so re-cutting a cycle changes it
   const TileIndex recut[] = {3, 6};
   set_animation(ts, recut, 2);
@@ -131,7 +138,15 @@ TEST_F(LevelModel, TileAnimationsAreCyclesFoundByTheirFirstFrame)
   EXPECT_TRUE(ts.animations.empty());
   EXPECT_EQ(find_animation(ts, 3), nullptr);
 
+  // A tile that is frame 0 of its own cycle and a later frame of another answers with its own:
+  // that is the one a cell holding it is drawn through
   set_animation(ts, waves, 3);
+  const TileIndex borrows[] = {5, 3};
+  set_animation(ts, borrows, 2);
+  ASSERT_NE(find_animation_with_frame(ts, 5), nullptr);
+  EXPECT_EQ(find_animation_with_frame(ts, 5)->tile, 5);
+  remove_animation(ts, 5);
+
   remove_animation(ts, 3);
   EXPECT_TRUE(ts.animations.empty());
 }

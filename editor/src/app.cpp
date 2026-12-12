@@ -4162,6 +4162,16 @@ void smoke(App& app)
     {
       report(app, Status::error("taking the cycle did not select its frames"));
     }
+    // Pointed at a LATER frame, which is as likely as frame 0: the cycle is keyed by its first
+    // frame, so asking by the key alone finds nothing from where the user is looking
+    if (level::find_animation(ts, 2) != nullptr)
+    {
+      report(app, Status::error("a later frame should not key a cycle of its own"));
+    }
+    if (level::find_animation_with_frame(ts, 2) == nullptr or level::find_animation_with_frame(ts, 2)->tile != 1)
+    {
+      report(app, Status::error("a later frame did not find the cycle it belongs to"));
+    }
     {
       const auto frames = selected_tiles(app, app.memory.frame);
       level::set_animation(ts, frames.data(), frames.size());
