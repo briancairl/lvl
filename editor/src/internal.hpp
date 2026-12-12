@@ -177,6 +177,15 @@ void file_action(App& app, FileAction action, const char* path);
 // Panels and windows (one ImGui window each)
 void viewport_window(App& app);
 void layers_panel(App& app);
+/// Moves layer `from` to index `to` (the arrow buttons and a dropped row), keeping it selected
+void reorder_layer(App& app, std::size_t from, std::size_t to);
+/**
+ * @brief The layer index a row dropped at `y` lands on
+ *
+ * `row_bottom` holds the bottom edge of each of `rows` rows in the order they are drawn, which is
+ * top layer first; above the first row is the top layer and below the last is layer 0.
+ */
+std::size_t layer_drop_target(const float* row_bottom, std::size_t rows, float y);
 void tilesets_panel(App& app);
 /// The chosen tileset's tile groups: a window of its own, since the tree and the preview grow
 void tile_groups_panel(App& app);

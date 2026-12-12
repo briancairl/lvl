@@ -528,6 +528,23 @@ struct PendingDelete
   bool confirmed = false;
 };
 
+/**
+ * @brief A row of the Layers panel picked up by a long press, to be dropped elsewhere in the list
+ *
+ * The press has to be held (kLayerLongPressSeconds) before the row comes loose, so a click still
+ * only selects and a quick flick across the list never reorders it by accident -- reordering
+ * clears the undo history, so it must be meant.
+ */
+struct LayerDrag
+{
+  /// The layer being carried; meaningful only while `active`
+  std::size_t from = 0;
+  bool active = false;
+};
+
+/// How long a Layers panel row is held before it can be dragged
+inline constexpr float kLayerLongPressSeconds = 0.4F;
+
 /// Which panels are open
 struct Panels
 {
@@ -696,6 +713,8 @@ struct App
   Paint paint;
   AutoTile auto_tile;
   std::size_t layer = 1;
+  /// A Layers panel row being dragged to a new place in the stack
+  LayerDrag layer_drag;
   std::size_t tileset = 0;
   /// Tile selected in the tileset panel (for metadata editing)
   level::TileIndex tile = 0;

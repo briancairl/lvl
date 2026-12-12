@@ -3882,6 +3882,43 @@ void smoke(App& app)
     }
     app.confirm_exit = false;
     break;
+  case 65: {
+    // Dragging a Layers panel row: where a drop lands, and the move it makes. Three rows drawn top
+    // layer first, each 10 high: above the list is the top layer, below it is layer 0
+    const std::array<float, 3> bottoms = {10.0F, 20.0F, 30.0F};
+    if (
+      layer_drop_target(bottoms.data(), 3, -5.0F) != 2 or layer_drop_target(bottoms.data(), 3, 15.0F) != 1 or
+      layer_drop_target(bottoms.data(), 3, 99.0F) != 0)
+    {
+      report(app, Status::error("a dragged layer row does not land on the row under the mouse"));
+      break;
+    }
+    level::Level& lv = *app.level;
+    if (lv.layers.size() < 2)
+    {
+      report(app, Status::error("the demo level has too few layers to reorder"));
+      break;
+    }
+    const std::size_t top = lv.layers.size() - 1;
+    const Name bottom_name = lv.layers[0].name;
+    reorder_layer(app, 0, top);
+    if (lv.layers[top].name != bottom_name or app.layer != top)
+    {
+      report(app, Status::error("dropping layer 0 on the top row did not move it there and keep it selected"));
+      break;
+    }
+    reorder_layer(app, top, 0);
+    // Picked up with no button held: the next frame's panel must put it back rather than drop it
+    app.layer_drag = LayerDrag{.from = 0, .active = true};
+    app.panels.layers = true;
+    break;
+  }
+  case 66:
+    if (app.layer_drag.active)
+    {
+      report(app, Status::error("a layer row picked up without the button held was not put back"));
+    }
+    break;
   default:
     // Finish through "Save and quit": the editor exits once the save succeeds
     LVL_LOG_INFO() << "Smoke test complete";

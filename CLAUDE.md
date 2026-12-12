@@ -1371,6 +1371,17 @@ rescan is slow enough to matter.
 are not resident to renumber. `project::semantic_uses`/`material_uses` only count the resident
 level, so the confirmation says "in this level" rather than claiming to know the project.
 
+### Reordering layers
+
+The Layers panel's arrows move the selected layer one place; a row can also be **dragged**, but only
+after a **long press** on its name (`kLayerLongPressSeconds`, held as `App::layer_drag`). The press
+is the point rather than a delay: reordering clears the undo history, so a click must still only
+select and a flick across the list must never reorder it. While a row is carried, a line shows
+where it will land, the list scrolls at the panel's edges, and Escape puts it back. Both paths go
+through `reorder_layer`; `layer_drop_target` maps the mouse to a layer index from the rows' edges,
+top layer first as they are drawn. The ImGui drag-and-drop API is not used, since it starts on
+movement, not on a held press.
+
 ### Undo
 
 `UndoStack` snapshots whole layer planes into the undo ring before an edit. Undo swaps the snapshot
@@ -1585,7 +1596,9 @@ a layer written to the project's artifacts folder as a PNG; an atlas chosen from
   that it is not what a click in the middle of the map selects while `pick_region` does find it),
   then deleted through the panel's own confirmed `PendingDelete`, which takes its tracks with it and
   drops the selection;
-  and the unsaved-changes prompt (cancelled, then "Save and quit" ends the session). It requires no
+  the unsaved-changes prompt (cancelled), a dragged layer row landing on the row under the mouse and
+  the drop moving it there and keeping it selected, and a row picked up with no button held put
+  back rather than dropped; then "Save and quit" ends the session. It requires no
   errors logged; the final frame and exports are kept as test outputs.
 - `//tools:convert_test`.
 

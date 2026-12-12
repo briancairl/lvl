@@ -231,15 +231,109 @@ void height_tools_section(App& app, std::size_t layer)
   }
 }
 
+void reorder_layer(App& app, std::size_t from, std::size_t to)
+{
+  Level& lv = *app.level;
+  if (from >= lv.layers.size() or to >= lv.layers.size() or from == to)
+  {
+    return;
+  }
+  move_layer(lv, from, to);
+  app.layer = to;
+  app.undo.clear();
+  invalidate_view(app);
+  app.modified = true;
+}
+
+std::size_t layer_drop_target(const float* row_bottom, std::size_t rows, float y)
+{
+  LVL_ASSERT_GT(rows, 0U);
+  std::size_t d = 0;
+  while (d + 1 < rows and y >= row_bottom[d])
+  {
+    ++d;
+  }
+  return rows - 1 - d;
+}
+
+namespace
+{
+
+/**
+ * @brief Carries a picked-up Layers panel row: where it would land, and dropping it there
+ *
+ * `row_top`/`row_bottom` are the rows' edges in the order drawn (top layer first). Releasing the
+ * button drops the row; Escape, or a release this frame never saw (the panel was skipped while a
+ * job ran), puts it back, since the mouse position then says nothing about where it was meant to go.
+ */
+void layer_drag_update(App& app, const float* row_top, const float* row_bottom, std::size_t rows)
+{
+  LayerDrag& drag = app.layer_drag;
+  if (!drag.active)
+  {
+    return;
+  }
+  const Level& lv = *app.level;
+  if (rows == 0 or rows != lv.layers.size() or drag.from >= rows or ImGui::IsKeyPressed(ImGuiKey_Escape))
+  {
+    drag.active = false;
+    return;
+  }
+  const float y = ImGui::GetMousePos().y;
+  const std::size_t to = layer_drop_target(row_bottom, rows, y);
+  if (!ImGui::IsMouseDown(ImGuiMouseButton_Left))
+  {
+    drag.active = false;
+    if (ImGui::IsMouseReleased(ImGuiMouseButton_Left))
+    {
+      reorder_layer(app, drag.from, to);
+    }
+    return;
+  }
+
+  // Where it would land: a line on the side of the target row the carried one ends up, which is
+  // above it when moving up the stack (to a higher index) and below it when moving down
+  ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeNS);
+  if (to != drag.from)
+  {
+    const std::size_t d = rows - 1 - to;
+    const float line_y = to > drag.from ? row_top[d] : row_bottom[d];
+    const float x0 = ImGui::GetWindowPos().x + ImGui::GetWindowContentRegionMin().x;
+    const float x1 = ImGui::GetWindowPos().x + ImGui::GetWindowContentRegionMax().x;
+    ImGui::GetWindowDrawList()->AddLine(
+      ImVec2{x0, line_y}, ImVec2{x1, line_y}, ImGui::GetColorU32(ImGuiCol_DragDropTarget), 2.0F);
+  }
+  ImGui::SetTooltip("%s", lv.layers[drag.from].name.c_str());
+
+  // A list longer than the panel scrolls when the row is carried to its edge
+  const float top = ImGui::GetWindowPos().y;
+  const float bottom = top + ImGui::GetWindowHeight();
+  const float margin = ImGui::GetTextLineHeightWithSpacing();
+  const float step = margin * 0.5F;
+  if (y < top + margin * 2.0F)
+  {
+    ImGui::SetScrollY(std::max(0.0F, ImGui::GetScrollY() - step));
+  }
+  else if (y > bottom - margin)
+  {
+    ImGui::SetScrollY(std::min(ImGui::GetScrollMaxY(), ImGui::GetScrollY() + step));
+  }
+}
+
+}  // namespace
+
 void layers_panel(App& app)
 {
   if (!ImGui::Begin("Layers", &app.panels.layers))
   {
+    // A row cannot be carried through a panel that is not drawn
+    app.layer_drag.active = false;
     ImGui::End();
     return;
   }
   if (skip_while_busy(app))
   {
+    app.layer_drag.active = false;
     return;
   }
   Level& lv = *app.level;
@@ -274,27 +368,28 @@ void layers_panel(App& app)
     app.modified = true;
   }
   ImGui::SameLine();
-  if (ImGui::ArrowButton("##up", ImGuiDir_Up) and app.layer + 1 < lv.layers.size())
+  if (ImGui::ArrowButton("##up", ImGuiDir_Up))
   {
-    move_layer(lv, app.layer, app.layer + 1);
-    ++app.layer;
-    app.undo.clear();
-    invalidate_view(app);
-    app.modified = true;
+    reorder_layer(app, app.layer, app.layer + 1);
   }
   ImGui::SameLine();
-  if (ImGui::ArrowButton("##down", ImGuiDir_Down) and app.layer > 0 and app.layer < lv.layers.size())
+  if (ImGui::ArrowButton("##down", ImGuiDir_Down) and app.layer > 0)
   {
-    move_layer(lv, app.layer, app.layer - 1);
-    --app.layer;
-    app.undo.clear();
-    invalidate_view(app);
-    app.modified = true;
+    reorder_layer(app, app.layer, app.layer - 1);
   }
   ImGui::EndDisabled();
+  ImGui::SameLine();
+  ImGui::TextDisabled("(?)");
+  ImGui::SetItemTooltip("Hold a layer's name to pick it up, then drag it up or down the list.\n"
+                        "Escape puts it back where it was.");
   ImGui::Separator();
 
-  // Top layer first
+  // Top layer first. Each row's bottom edge is kept, in the order drawn, to say where a dragged
+  // row would land
+  LayerDrag& drag = app.layer_drag;
+  std::array<float, kMaxLayers> row_bottom = {};
+  std::array<float, kMaxLayers> row_top = {};
+  std::size_t rows = 0;
   for (std::size_t n = lv.layers.size(); n-- > 0;)
   {
     Layer& layer = lv.layers[n];
@@ -324,12 +419,29 @@ void layers_panel(App& app)
       ImGui::SetTooltip("Locked");
     }
     ImGui::SameLine();
-    if (ImGui::Selectable(format<128>("%s  [%s]", layer.name.c_str(), enum_name(layer.kind).data()), app.layer == n))
+    const bool carried = drag.active and drag.from == n;
+    if (ImGui::Selectable(
+          format<128>("%s  [%s]", layer.name.c_str(), enum_name(layer.kind).data()), app.layer == n or carried))
     {
       app.layer = n;
     }
+    // A press held long enough on the name picks the row up; a click only selects it
+    if (
+      !drag.active and ImGui::IsItemActive() and
+      ImGui::GetIO().MouseDownDuration[ImGuiMouseButton_Left] >= kLayerLongPressSeconds)
+    {
+      drag = LayerDrag{.from = n, .active = true};
+      app.layer = n;
+    }
+    if (rows < row_bottom.size())
+    {
+      row_top[rows] = ImGui::GetItemRectMin().y;
+      row_bottom[rows] = ImGui::GetItemRectMax().y;
+      ++rows;
+    }
     ImGui::PopID();
   }
+  layer_drag_update(app, row_top.data(), row_bottom.data(), rows);
 
   if (app.layer < lv.layers.size())
   {
