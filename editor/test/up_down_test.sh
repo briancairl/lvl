@@ -27,9 +27,14 @@ grep -v "(Debug:" "${LOG}" || true
 fail() { echo "FAIL: $1"; exit 1; }
 grep -q "Smoke test complete" "${LOG}" || fail "smoke session did not complete"
 grep -q "Exited cleanly" "${LOG}" || fail "no clean exit"
-# The session ends through "Save and quit": the last thing before exiting is a save of the open
-# level, which by then is the member that "Save and switch" switched to
-tail -n 5 "${LOG}" | grep -q "Saved level 'smoke_project/levels/demo.json'" || fail "did not save before quitting"
+# The session ends through "Save and quit": the open level -- by then the member that "Save and
+# switch" switched to -- is saved on the way out. Matched from "Smoke test complete" onwards
+# rather than in the last few lines, because saving a level into the tree can CHANGE THE INDEX
+# and the manifest is then written after it, taking its tilesets, rules and scatter profiles with
+# it. That is the documented behaviour, so a fixed-size tail makes this fail whenever the final
+# save happens to record something.
+sed -n '/Smoke test complete/,$p' "${LOG}" | grep -q "Saved level 'smoke_project/levels/demo.json'" ||
+  fail "did not save before quitting"
 if grep -q "(Error:" "${LOG}"; then fail "errors were logged"; fi
 for f in lvl_demo_atlas.png smoke.json smoke.lvlb smoke.png smoke_preview.png smoke.tileset.json smoke.wfc.json \
          smoke.paths.lvlb smoke.style.json final.png; do

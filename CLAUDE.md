@@ -1328,6 +1328,58 @@ pressed. Two habits keep it out, and both are load-bearing rather than cosmetic:
   marker rows (which push an entity id, a small number too), and the catalogs panel's two catalogs,
   which is what its `PushID(title)` has always been for.
 
+**The selected object's fields are a window of their own** (`object_properties_window`, View >
+Object properties), not a block under the Objects panel's lists. A block beneath them moves down
+the panel as they grow, so by the time a list is long the fields are off the bottom -- furthest
+from the row just clicked. Double-click a row to open it, or take "Properties..." from a row's
+context menu.
+
+It **follows the selection** rather than holding an object of its own, which is what makes it one
+window for a marker, a portal, a region and a path node: clicking down a list walks the
+properties along with it, and a path node -- which has no row in the panel at all, only a
+presence on the canvas -- is reachable the same way as everything else. The title names what is
+shown and the `###` keeps it one window, so it stays where it was docked as the selection moves.
+
+**Each of the Objects panel's four lists is a bordered area of its own that scrolls**
+(`begin_object_list`). They grow independently -- a level may have two portals and two hundred
+path nodes, or a region per biome and no markers at all -- and laid out one after another they
+push each other off the bottom, so the one you are working in is the one you cannot see. A fixed
+height each means a list is always where it was. They are resizable (`ImGuiChildFlags_ResizeY`),
+because the right height is a fact about the level rather than about the editor, and ImGui keeps
+what each is dragged to in the `.ini`, so it is set once rather than every session.
+
+### Marker types, and what a game places at them
+
+A **marker** is a named place with a `type`, and the type is the half of it a game reads: the name
+says *which* place, the type says *what belongs there* ("player", "chest"). gft resolves an
+object's `spawn` field against it, so an object says what it is and the level says where it goes,
+and neither has to know the other's coordinates.
+
+**The project keeps a list of the types it uses** (`Project::marker_types`,
+`find_marker_type`/`add_marker_type`/`remove_marker_type`). Which types mean anything is the
+*game's* business and not lvl's, so this is a record of what a project uses rather than a
+vocabulary lvl knows -- but a free text box per marker makes a typo into a marker that silently
+places nothing, so the Objects panel offers the list as a combo with a field beside it that adds
+a new one.
+
+**A type is never required to be in the list.** A marker may carry one the project has not listed
+-- a file brought it in, or the game gained it since -- and the combo shows it with an "Add"
+beside it rather than reading as "(none)". Refusing would stop you placing a marker for something
+that exists in the game and not yet here, which is the wrong way round: lvl follows the game's
+vocabulary, it does not define it.
+
+**The list is filled in from the levels, not only from the combo.** `refresh_level_entry` harvests
+every type the open level's markers carry on each save and load, so a project built by hand, by
+another tool, or before the list existed shows its types the first time it is opened. Adding is
+idempotent, so opening a project twice does not grow a second copy of each.
+
+`remove_marker_type` leaves the markers carrying it alone: the list says which types the project
+uses, and is not what gives a marker its meaning. The manifest writes `marker_types` only when
+the list is non-empty, so a manifest from before this reads back unchanged.
+
+This is the list that sprite-bearing entities authored here will be chosen from, which is why it
+belongs to the project beside the seasons and the catalogs rather than to a level.
+
 ### Deleting
 
 Rows of layers, semantic types, materials, seasons, path graphs, portals/markers, regions and their
@@ -1502,6 +1554,8 @@ one check to mark required:
   removing an entry remapping the resident level's cells, tile metadata, seasonal variants and WFC
   rule tiles, tilesets (added, found, removed with the level's references following, and refused
   once the project holds several levels),
+  marker types (added, found, duplicates and empty names ignored, removed down to an empty list,
+  and an index past the end ignored),
   rule sets (found, added, interned by name, a level resolving to the set it names and falling back
   when it names none or one that has gone, removal keeping at least one),
   scatter profiles (added, found, duplicates and unnamed ones refused, their objects spanning one
@@ -1511,7 +1565,7 @@ one check to mark required:
   an entry rather than moving the ids after it (what the project holds and the open level's cells
   cleared, a sibling's left, interning the name again giving its id back without bringing it back),
   compaction planned once and applied to every level together,
-  and the manifest (round trip carrying the tilesets', rule sets' and scatter profiles' own files and
+  and the manifest (round trip carrying the marker types, the tilesets', rule sets' and scatter profiles' own files and
   a tileset's tile groups with them, the scatter profiles with their objects and criteria (the ground
   type by name, an object naming a tileset that has gone kept as written, and a profile using no
   optional test writing none), several rule sets
@@ -1618,6 +1672,9 @@ a layer written to the project's artifacts folder as a PNG; an atlas chosen from
   the Layers panel's heightmap tools over the selected height layer (a stepped pyramid stamped over
   the whole map and undone, one confined to the select tool's region, a spike smoothed out, and a
   pass over flat ground reporting nothing moved);
+  a marker's type recorded in the project's list when the level is saved (marking the project
+  modified, not recorded twice on a re-save, and removing it from the list leaving the marker
+  carrying it);
   a region made over the whole map with two ambient tracks, one of them for every season (checking
   that it is not what a click in the middle of the map selects while `pick_region` does find it),
   then deleted through the panel's own confirmed `PendingDelete`, which takes its tracks with it and
@@ -1628,7 +1685,8 @@ a layer written to the project's artifacts folder as a PNG; an atlas chosen from
   the highest tile layer and looking through it once it is hidden, centering the view on a marker
   putting it in the middle of the canvas, the Region tool making a region covering a rectangle
   dragged either way round and then redrawing that region rather than making another, and the
-  Region properties window drawn; then "Save and quit" ends the session. It requires no
+  object properties window drawn and titled for the region it is showing; then "Save and quit"
+  ends the session. It requires no
   errors logged; the final frame and exports are kept as test outputs.
 - `//tools:convert_test`.
 
