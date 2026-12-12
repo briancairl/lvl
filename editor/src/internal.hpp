@@ -201,6 +201,18 @@ void tile_meta_panel(App& app);
 void catalogs_panel(App& app);
 void project_panel(App& app);
 void objects_panel(App& app);
+/// The Region properties window for App::region_window (closed while that is not a region)
+void region_properties_window(App& app);
+/// Selects an object and asks the viewport to center on it (on an area object, its middle)
+void center_view_on(App& app, level::Entity e);
+/**
+ * @brief What the Region tool does with a rectangle dragged from cell `a` to cell `b`
+ *
+ * Both corners are included and the rectangle is clipped to the map. It redraws App::region_redraw
+ * when that is a region (and then clears it), and otherwise makes a new region. Returns the region,
+ * now selected, or kNullEntity when the rectangle lies wholly off the map.
+ */
+level::Entity commit_region_rect(App& app, level::Cell a, level::Cell b);
 void generate_panel(App& app);
 void minimap_panel(App& app);
 void log_panel(App& app);

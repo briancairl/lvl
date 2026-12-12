@@ -1108,6 +1108,7 @@ void shortcuts(App& app)
     {ImGuiKey_M, Tool::kMarker},
     {ImGuiKey_N, Tool::kPathNode},
     {ImGuiKey_K, Tool::kPathEdge},
+    {ImGuiKey_W, Tool::kRegion},
   };
   // Unmodified keys: shift+G is the Tilesets panel's "new group", not the Fill tool
   if (!io.KeyShift)
@@ -3973,6 +3974,62 @@ void smoke(App& app)
     }
     break;
   }
+  case 68: {
+    // The Objects panel's right-click menus: centering on a marker, and the Region tool drawing a
+    // region and then redrawing it, which is what "Draw its rectangle" arms
+    level::Registry& reg = app.level->registry;
+    app.smoke_marker = level::create_marker(reg, "smoke_center", "spawn", level::Position{3.5F, 2.5F});
+    center_view_on(app, app.smoke_marker);
+    const std::size_t regions = reg.view<level::Region>().size();
+    // Corners given the wrong way round on purpose: the drag can go either way
+    const level::Entity region = commit_region_rect(app, level::Cell{5, 2}, level::Cell{2, 4});
+    if (
+      region == level::kNullEntity or reg.view<level::Region>().size() != regions + 1 or
+      reg.get<level::Position>(region).x != 2.0F or reg.get<level::Position>(region).y != 2.0F or
+      reg.get<level::Extent>(region).width != 4.0F or reg.get<level::Extent>(region).height != 3.0F)
+    {
+      report(app, Status::error("the Region tool did not make a region covering the rectangle dragged"));
+      break;
+    }
+    app.region_redraw = region;
+    if (
+      commit_region_rect(app, level::Cell{1, 1}, level::Cell{1, 1}) != region or
+      reg.view<level::Region>().size() != regions + 1 or reg.get<level::Extent>(region).width != 1.0F or
+      app.region_redraw != level::kNullEntity)
+    {
+      report(app, Status::error("redrawing a region's rectangle did not replace that region's"));
+      break;
+    }
+    app.region_window = region;
+    break;
+  }
+  case 69: {
+    level::Registry& reg = app.level->registry;
+    const View& v = app.view;
+    const float mid_x = v.x + v.canvas_w / v.cell_pixels * 0.5F;
+    const float mid_y = v.y + v.canvas_h / v.cell_pixels * 0.5F;
+    if (v.canvas_w <= 0.0F or std::abs(mid_x - 3.5F) > 0.01F or std::abs(mid_y - 2.5F) > 0.01F)
+    {
+      report(app, Status::error("centering on a marker did not put it in the middle of the viewport"));
+    }
+    const level::Entity region = app.region_window;
+    const ImGuiWindow* window = region == level::kNullEntity
+      ? nullptr
+      : ImGui::FindWindowByName(
+          format<128>("Region '%s'###Region properties", reg.get<level::Label>(region).name.c_str()));
+    if (window == nullptr or !(window->WasActive or window->Active))
+    {
+      report(app, Status::error("the Region properties window was not drawn"));
+    }
+    if (region != level::kNullEntity)
+    {
+      level::destroy_region(reg, region);
+    }
+    reg.destroy(app.smoke_marker);
+    app.region_window = level::kNullEntity;
+    app.entity = level::kNullEntity;
+    break;
+  }
   default:
     // Finish through "Save and quit": the editor exits once the save succeeds
     LVL_LOG_INFO() << "Smoke test complete";
@@ -4247,6 +4304,7 @@ void frame(App& app)
   {
     objects_panel(app);
   }
+  region_properties_window(app);
   if (app.panels.minimap)
   {
     minimap_panel(app);

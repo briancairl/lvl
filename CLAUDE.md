@@ -1108,6 +1108,21 @@ between two others to check it. In binary they are **appended after the layer he
 the other objects, because that block is positional and putting them where they belong by kind would
 move every byte after them -- so a 0.4 file simply has none (`binary::has_version(s, 500)`).
 
+**A region is drawn with the Region tool** (W, or "Draw a region" in the Objects panel): dragging a
+rectangle over the map makes one covering exactly those cells, clipped to the map
+(`commit_region_rect`). "Add region" still makes the whole-map catch-all, since that is the one a
+level needs first. The same tool **redraws** a region: its right-click menu's "Draw its rectangle"
+arms `App::region_redraw`, the toolbar says which region the next rectangle replaces, and the tool
+goes back to Select once it has (Escape draws a new region instead).
+
+**The Objects panel's rows have right-click menus** (`object_context_menu`): every portal, marker and
+region can be centered on (`center_view_on`, which the viewport answers on its next frame through
+`View::center`, since only it knows the canvas size) and deleted; a region also opens the **Region
+properties** window (`App::region_window`, or a double-click on the row) -- its name, rectangle,
+biome, acoustics and ambient tracks, the same `region_fields` the Selected section draws -- and is
+redrawn from there. Portals and markers are separate sections, each pushing its list's name per
+the id rule.
+
 A region's tracks name files in **`assets/audio`** (`project::Folder::kAudio`), and choosing one
 goes through the same `request_import` / `plan_copy` / `apply_copy` path an atlas does, so a project
 stays movable as one folder.
@@ -1610,8 +1625,10 @@ a layer written to the project's artifacts folder as a PNG; an atlas chosen from
   the unsaved-changes prompt (cancelled), a dragged layer row landing on the row under the mouse and
   the drop moving it there and keeping it selected, and a row picked up with no button held put
   back rather than dropped, and the topmost tile layer at a cell following a tile copied up onto
-  the highest tile layer and looking through it once it is hidden; then "Save and quit" ends the
-  session. It requires no
+  the highest tile layer and looking through it once it is hidden, centering the view on a marker
+  putting it in the middle of the canvas, the Region tool making a region covering a rectangle
+  dragged either way round and then redrawing that region rather than making another, and the
+  Region properties window drawn; then "Save and quit" ends the session. It requires no
   errors logged; the final frame and exports are kept as test outputs.
 - `//tools:convert_test`.
 

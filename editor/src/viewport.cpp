@@ -874,6 +874,41 @@ void handle_tools(App& app, const Canvas& cv, bool hovered)
     }
     break;
   }
+  case Tool::kRegion:
+    if (ImGui::IsKeyPressed(ImGuiKey_Escape))
+    {
+      app.region_redraw = kNullEntity;
+    }
+    if (pressed)
+    {
+      stroke.dragging_rect = true;
+      stroke.anchor = cell;
+    }
+    if (stroke.dragging_rect)
+    {
+      const ImVec2 a = cv.to_screen(
+        app.view,
+        static_cast<float>(std::min(stroke.anchor.x, cell.x)),
+        static_cast<float>(std::min(stroke.anchor.y, cell.y)));
+      const ImVec2 b = cv.to_screen(
+        app.view,
+        static_cast<float>(std::max(stroke.anchor.x, cell.x) + 1),
+        static_cast<float>(std::max(stroke.anchor.y, cell.y) + 1));
+      cv.draw->AddRectFilled(a, b, IM_COL32(120, 200, 255, 40));
+      cv.draw->AddRect(a, b, IM_COL32(120, 200, 255, 255), 0, 0, 2.0F);
+      ImGui::SetTooltip("%d x %d", std::abs(cell.x - stroke.anchor.x) + 1, std::abs(cell.y - stroke.anchor.y) + 1);
+      if (released)
+      {
+        stroke.dragging_rect = false;
+        const bool redraw = lv.registry.valid(app.region_redraw);
+        if (commit_region_rect(app, stroke.anchor, cell) != kNullEntity and redraw)
+        {
+          // A redraw is a one-off: back to the tool that moves and resizes what is there
+          app.tool = Tool::kSelect;
+        }
+      }
+    }
+    break;
   case Tool::kPick:
     if (pressed and layer_ok)
     {
@@ -1059,6 +1094,10 @@ void toolbar(App& app)
     {Tool::kSelect, "Select", "Select/move objects; drag a region for WFC (V)"},
     {Tool::kPortal, "Portal", "Place portal (P)"},
     {Tool::kMarker, "Marker", "Place marker (M)"},
+    {Tool::kRegion,
+     "Region",
+     "Draw a region (W): drag a rectangle over the map. A region's right-click menu in the Objects "
+     "panel redraws one"},
     {Tool::kPathNode,
      "Node",
      "Path nodes (N): click to add (chains from selected; Alt starts a new chain), right-click deletes"},
@@ -1090,6 +1129,13 @@ void toolbar(App& app)
   ImGui::SetNextItemWidth(80.0F);
   ImGui::SliderInt("Radius", &app.brush.radius, 0, 32);
   const Level& lv = *app.level;
+  if (
+    app.tool == Tool::kRegion and lv.registry.valid(app.region_redraw) and lv.registry.all_of<Label>(app.region_redraw))
+  {
+    ImGui::SameLine();
+    ImGui::Text("redrawing region '%s'", lv.registry.get<Label>(app.region_redraw).name.c_str());
+    ImGui::SetItemTooltip("The next rectangle dragged replaces this region's. Escape draws a new region instead.");
+  }
   // What a stamp writes is not visible on the canvas until it is painted, so the toolbar says when
   // it is a named group rather than the tile in the palette
   if (const TileGroup* group = chosen_group(app); group != nullptr and app.tool == Tool::kPaint)
@@ -1250,6 +1296,39 @@ std::size_t top_tile_layer(const App& app, Cell c)
   return lv.layers.size();
 }
 
+Entity commit_region_rect(App& app, Cell a, Cell b)
+{
+  Level& lv = *app.level;
+  Registry& reg = lv.registry;
+  const Extents e = lv.settings.extents;
+  const int x0 = std::clamp(std::min(a.x, b.x), 0, e.width);
+  const int y0 = std::clamp(std::min(a.y, b.y), 0, e.height);
+  const int x1 = std::clamp(std::max(a.x, b.x) + 1, 0, e.width);
+  const int y1 = std::clamp(std::max(a.y, b.y) + 1, 0, e.height);
+  if (x1 <= x0 or y1 <= y0)
+  {
+    return kNullEntity;
+  }
+  const Position position{static_cast<float>(x0), static_cast<float>(y0)};
+  const Extent extent{static_cast<float>(x1 - x0), static_cast<float>(y1 - y0)};
+  Entity region = app.region_redraw;
+  app.region_redraw = kNullEntity;
+  if (reg.valid(region) and reg.all_of<Region, Position, Extent>(region))
+  {
+    reg.get<Position>(region) = position;
+    reg.get<Extent>(region) = extent;
+  }
+  else
+  {
+    const auto count = reg.view<Region>().size();
+    region = create_region(reg, format<64>("region_%zu", count + 1), position, extent, Region{});
+  }
+  app.entity = region;
+  app.modified = true;
+  app.panels.objects = true;
+  return region;
+}
+
 namespace
 {
 
@@ -1379,6 +1458,14 @@ void viewport_window(App& app)
     // The dock layout settles over the first frames: keep fitting until then
     v.fit = (app.frame_count < 3);
   }
+  if (v.center)
+  {
+    v.x = v.center_x - cv.size.x / v.cell_pixels * 0.5F;
+    v.y = v.center_y - cv.size.y / v.cell_pixels * 0.5F;
+    v.center = false;
+  }
+  v.canvas_w = cv.size.x;
+  v.canvas_h = cv.size.y;
   cv.scale = v.cell_pixels;
   ImGui::InvisibleButton(
     "canvas",
