@@ -3919,6 +3919,60 @@ void smoke(App& app)
       report(app, Status::error("a layer row picked up without the button held was not put back"));
     }
     break;
+  case 67: {
+    // Alt over the map names the topmost tile layer drawn at the cursor. Find a cell whose top tile
+    // is on some layer below the highest tile layer, copy that tile up onto the highest one, and the
+    // answer must follow it up -- then hiding the highest must look through it again
+    level::Level& lv = *app.level;
+    std::size_t highest = lv.layers.size();
+    for (std::size_t n = lv.layers.size(); n-- > 0;)
+    {
+      if (lv.layers[n].kind == level::LayerKind::kTiles)
+      {
+        highest = n;
+        break;
+      }
+    }
+    if (highest == lv.layers.size())
+    {
+      report(app, Status::error("the demo level has no tile layer to look for the top tile on"));
+      break;
+    }
+    auto& top = level::plane<level::TileGrid>(lv.layers[highest]);
+    bool checked = false;
+    for (int y = 0; y < top.extents.height and !checked; ++y)
+    {
+      for (int x = 0; x < top.extents.width and !checked; ++x)
+      {
+        const level::Cell c{x, y};
+        const std::size_t below = top_tile_layer(app, c);
+        if (below >= highest or !top.at(c).empty())
+        {
+          continue;
+        }
+        checked = true;
+        top.at(c) = level::plane<level::TileGrid>(lv.layers[below]).at(c);
+        const std::size_t raised = top_tile_layer(app, c);
+        lv.layers[highest].visible = false;
+        const std::size_t hidden = top_tile_layer(app, c);
+        lv.layers[highest].visible = true;
+        top.at(c) = level::TileRef{};
+        if (raised != highest)
+        {
+          report(app, Status::error("the top tile layer at a cell is not the highest one drawn there"));
+        }
+        else if (hidden != below)
+        {
+          report(app, Status::error("a hidden tile layer was not looked through for the top tile"));
+        }
+      }
+    }
+    if (!checked)
+    {
+      report(app, Status::error("no cell of the demo level has a tile under an empty top layer"));
+    }
+    break;
+  }
   default:
     // Finish through "Save and quit": the editor exits once the save succeeds
     LVL_LOG_INFO() << "Smoke test complete";

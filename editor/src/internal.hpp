@@ -176,6 +176,14 @@ void file_action(App& app, FileAction action, const char* path);
 
 // Panels and windows (one ImGui window each)
 void viewport_window(App& app);
+/**
+ * @brief The topmost tile layer that shows something at a cell, or the layer count if none does
+ *
+ * Hidden layers, layers at zero opacity and tiles all but transparent there (by the mean coverage of
+ * the tile as drawn in the season, its ground part included) are looked through, so the answer is
+ * the layer whose tile is what the cell looks like.
+ */
+std::size_t top_tile_layer(const App& app, level::Cell c);
 void layers_panel(App& app);
 /// Moves layer `from` to index `to` (the arrow buttons and a dropped row), keeping it selected
 void reorder_layer(App& app, std::size_t from, std::size_t to);

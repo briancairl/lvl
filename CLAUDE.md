@@ -1382,6 +1382,17 @@ through `reorder_layer`; `layer_drop_target` maps the mouse to a layer index fro
 top layer first as they are drawn. The ImGui drag-and-drop API is not used, since it starts on
 movement, not on a held press.
 
+### Which layer is on top
+
+Holding **Alt** over the map outlines the cell under the cursor and names, in a tooltip, the topmost
+tile layer that shows something there (`top_tile_layer`); **Alt+right-click** selects it. "Shows
+something" is the point: hidden layers, layers at zero opacity and tiles all but transparent at that
+cell are looked through, judged by the tile's mean coverage (the alpha of its average colour, as
+drawn in the season, its ground part included), so the answer is the layer whose tile is what the
+cell looks like. It is the right button because Alt+left is already the Rect and Path tools'. Alt is
+claimed (`SetKeyOwner`) while it is held over the map, because a lone Alt press and release is
+otherwise ImGui's "move keyboard focus to the menu bar".
+
 ### Undo
 
 `UndoStack` snapshots whole layer planes into the undo ring before an edit. Undo swaps the snapshot
@@ -1598,7 +1609,9 @@ a layer written to the project's artifacts folder as a PNG; an atlas chosen from
   drops the selection;
   the unsaved-changes prompt (cancelled), a dragged layer row landing on the row under the mouse and
   the drop moving it there and keeping it selected, and a row picked up with no button held put
-  back rather than dropped; then "Save and quit" ends the session. It requires no
+  back rather than dropped, and the topmost tile layer at a cell following a tile copied up onto
+  the highest tile layer and looking through it once it is hidden; then "Save and quit" ends the
+  session. It requires no
   errors logged; the final frame and exports are kept as test outputs.
 - `//tools:convert_test`.
 

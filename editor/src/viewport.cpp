@@ -15,6 +15,7 @@
 
 // Dear ImGui
 #include <imgui.h>
+#include <imgui_internal.h>
 
 // LVL
 #include "internal.hpp"
@@ -939,7 +940,8 @@ void handle_tools(App& app, const Canvas& cv, bool hovered)
       app.entity = node;
       app.modified = true;
     }
-    if (hovered and ImGui::IsMouseClicked(ImGuiMouseButton_Right))
+    // Alt+right-click is the viewport's "select the layer under the cursor", whatever the tool
+    if (hovered and ImGui::IsMouseClicked(ImGuiMouseButton_Right) and !io.KeyAlt)
     {
       if (const Entity hit = node_at(app, cv, mouse_cells); hit != kNullEntity)
       {
@@ -1200,6 +1202,99 @@ void toolbar(App& app)
   }
 }
 
+/// Below this mean coverage (of 255) a tile counts as leaving its cell bare
+constexpr int kBareCoverage = 8;
+
+/// Whether a tile drawn at a cell leaves it all but bare, its ground part included
+bool all_but_transparent(const App& app, TileRef t)
+{
+  if (t.tileset >= kMaxTileSets)
+  {
+    return false;
+  }
+  const TileSet& ts = app.project->tilesets[t.tileset];
+  const TileIndex drawn = seasonal_tile(ts, t.tile, view_season(app));
+  // No colors yet (the atlas has not loaded) says nothing about coverage, so the tile counts
+  const auto& colors = app.assets.tile_colors[t.tileset];
+  const auto coverage = [&colors](TileIndex i) -> int { return i < colors.size() ? colors[i].a : 255; };
+  int a = coverage(drawn);
+  if (
+    drawn < ts.tiles.size() and ts.tiles[drawn].beneath_tile != kNoTileIndex and
+    app.view.split_parts != SplitParts::kHidden)
+  {
+    a = std::max(a, coverage(ts.tiles[drawn].beneath_tile));
+  }
+  return a < kBareCoverage;
+}
+
+}  // namespace
+
+std::size_t top_tile_layer(const App& app, Cell c)
+{
+  const Level& lv = *app.level;
+  const project::Project& pr = *app.project;
+  for (std::size_t n = lv.layers.size(); n-- > 0;)
+  {
+    const Layer& layer = lv.layers[n];
+    if (layer.kind != LayerKind::kTiles or !layer.visible or layer.opacity <= 0.0F or !extents(layer).contains(c))
+    {
+      continue;
+    }
+    const TileRef t = plane<TileGrid>(layer).at(c);
+    if (t.empty() or t.tileset >= pr.tilesets.size() or all_but_transparent(app, t))
+    {
+      continue;
+    }
+    return n;
+  }
+  return lv.layers.size();
+}
+
+namespace
+{
+
+/**
+ * @brief Alt held over the map: names the tile layer drawn on top at the cursor, outlines the cell,
+ * and selects that layer on a right-click
+ *
+ * Alt is claimed while it is held here, since a lone Alt press and release is otherwise ImGui's
+ * "move keyboard focus to the menu bar", which would steal focus every time a layer was peeked at.
+ */
+void layer_peek(App& app, const Canvas& cv, Cell cell)
+{
+  const Level& lv = *app.level;
+  if (!lv.settings.extents.contains(cell))
+  {
+    return;
+  }
+  ImGui::SetKeyOwner(ImGuiMod_Alt, ImGui::GetID("##layer_peek"));
+  const ImVec2 p0 = cv.to_screen(app.view, static_cast<float>(cell.x), static_cast<float>(cell.y));
+  cv.draw->AddRect(p0, ImVec2{p0.x + cv.scale, p0.y + cv.scale}, IM_COL32(255, 255, 255, 220), 0, 0, 2.0F);
+  const std::size_t n = top_tile_layer(app, cell);
+  if (n >= lv.layers.size())
+  {
+    ImGui::SetTooltip("No tile drawn here");
+    return;
+  }
+  const Layer& layer = lv.layers[n];
+  const TileRef t = plane<TileGrid>(layer).at(cell);
+  const TileSet& ts = app.project->tilesets[t.tileset];
+  const char* tile_name = t.tile < ts.tiles.size() ? ts.tiles[t.tile].name.c_str() : "";
+  const bool selected = (n == app.layer);
+  ImGui::SetTooltip(
+    "Layer '%s'%s\ntile %u:%u %s%s",
+    layer.name.c_str(),
+    selected ? " (selected)" : "",
+    t.tileset,
+    t.tile,
+    tile_name,
+    selected ? "" : "\nAlt+right-click to select it");
+  if (ImGui::IsMouseClicked(ImGuiMouseButton_Right))
+  {
+    app.layer = n;
+  }
+}
+
 }  // namespace
 
 TerrainId auto_tile_terrain(const App& app) { return terrain_of(rule_set(app).auto_tiles, app.paint.tile); }
@@ -1362,6 +1457,12 @@ void viewport_window(App& app)
   if (std::holds_alternative<std::monostate>(app.job))
   {
     handle_tools(app, cv, hovered);
+    // Alt alone, so Ctrl/Shift combinations keep meaning what they did
+    if (hovered and io.KeyAlt and !io.KeyCtrl and !io.KeyShift)
+    {
+      const ImVec2 at = cv.to_cells(v, io.MousePos);
+      layer_peek(app, cv, Cell{static_cast<int>(std::floor(at.x)), static_cast<int>(std::floor(at.y))});
+    }
   }
   cv.draw->PopClipRect();
 
