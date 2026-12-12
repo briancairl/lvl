@@ -464,6 +464,42 @@ void layers_panel(App& app)
       ImGui::SetItemTooltip("Drawn among the game's objects by depth, rather than flat beneath them.\n"
                             "Turn it on for canopies, roofs and doorways -- anything that should\n"
                             "pass in front of a character standing behind it.");
+
+      // The rate is the layer's and the frames are the tiles', so this is a number here and a
+      // cycle in the Tilesets panel. The whole layer runs in step, which is what makes an ocean
+      // read as one body of water rather than a field of independent twitches.
+      ImGui::SetNextItemWidth(110.0F);
+      if (ImGui::DragFloat("Animate", &layer.animation_fps, 0.05F, 0.0F, 60.0F, "%.2f /s"))
+      {
+        layer.animation_fps = std::max(0.0F, layer.animation_fps);
+        app.modified = true;
+      }
+      ImGui::SetItemTooltip("Cycles per second through the frames its tiles carry (Tilesets >\n"
+                            "Animation). 0 holds every cell on frame 0, which is what the cells\n"
+                            "hold. View > Animate plays it here; a game reads the rate either way.");
+      if (layer.animation_fps > 0.0F)
+      {
+        std::size_t animated = 0;
+        const auto& g = plane<TileGrid>(layer);
+        for (std::size_t i = 0; i < g.values.size(); ++i)
+        {
+          const TileRef t = g.values[i];
+          animated += (!t.empty() and t.tileset < pr.tilesets.size() and
+                       find_animation(pr.tilesets[t.tileset], t.tile) != nullptr)
+            ? 1
+            : 0;
+        }
+        // A rate on a layer whose tiles carry no frames is the quiet way this does nothing, and
+        // the count is what says so before the game is run
+        if (animated == 0)
+        {
+          ImGui::TextColored(ImVec4{0.95F, 0.75F, 0.35F, 1.0F}, "No tile here carries frames yet.");
+        }
+        else
+        {
+          ImGui::TextDisabled("%zu cell(s) animate.", animated);
+        }
+      }
     }
     if (layer.kind != LayerKind::kTiles)
     {
@@ -1270,6 +1306,60 @@ void tilesets_panel(App& app)
   }
   ImGui::SameLine();
   ImGui::TextDisabled("%zu group%s (shift+G: new)", ts.groups.size(), ts.groups.size() == 1 ? "" : "s");
+
+  if (ImGui::CollapsingHeader("Animation"))
+  {
+    ImGui::TextWrapped("A cycle of tiles drawn one after another on a layer that animates: waves, "
+                       "flowers in wind, a torch. The frames belong to the tileset; the rate "
+                       "belongs to the layer (Layers > Animate).");
+    const auto selected = selected_tiles(app, app.memory.frame);
+    // Taken from the palette selection, like a tile group, and for the same reason: the palette
+    // is already how several tiles are picked, and the frames of a cycle are drawn side by side
+    // in an atlas as often as not. The ORDER is the selection's own -- tile index order -- which
+    // is the order the frames sit in the atlas; re-cutting a cycle is how you change it.
+    ImGui::BeginDisabled(app.selection.tileset != app.tileset or selected.size() < 2);
+    if (ImGui::Button("Cycle from the palette selection"))
+    {
+      set_animation(ts, selected.data(), selected.size());
+      app.project_modified = true;
+    }
+    ImGui::EndDisabled();
+    ImGui::SetItemTooltip("Select two or more tiles of this tileset in the palette. The first is\n"
+                          "frame 0 -- the tile a level's cells hold, and what is drawn where\n"
+                          "nothing animates.");
+    ImGui::SameLine();
+    deselect_all_button(app, "animation");
+
+    if (ts.animations.empty())
+    {
+      ImGui::TextDisabled("None yet.");
+    }
+    for (std::size_t i = 0; i < ts.animations.size(); ++i)
+    {
+      const TileAnimation& a = ts.animations[i];
+      ImGui::PushID("animations");
+      ImGui::PushID(static_cast<int>(i));
+      if (delete_button("Delete cycle"))
+      {
+        remove_animation(ts, a.tile);
+        app.project_modified = true;
+        ImGui::PopID();
+        ImGui::PopID();
+        break;
+      }
+      ImGui::PopID();
+      ImGui::PopID();
+      // Drawn rather than listed by index: which tiles a cycle runs through is the thing worth
+      // seeing, and a row of numbers says nothing about whether the frames belong together
+      for (std::size_t f = 0; f < a.count; ++f)
+      {
+        ImGui::SameLine();
+        tile_image(app, TileRef{static_cast<TileSetId>(app.tileset), a.frames[f]}, 24.0F);
+      }
+      ImGui::SameLine();
+      ImGui::TextDisabled("tile %u", static_cast<unsigned>(a.tile));
+    }
+  }
   // Shift+G asks for a group out of the palette selection without leaving this panel, which is
   // where the selection is made. It belongs to the panel rather than to the global shortcuts
   // because it is the palette underneath that it acts on.

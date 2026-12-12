@@ -1663,6 +1663,9 @@ void main_menu(App& app)
       ImGui::MenuItem("Grid", nullptr, &app.view.grid);
       ImGui::MenuItem("Objects", nullptr, &app.view.objects);
       ImGui::MenuItem("Season tint", nullptr, &app.view.tint);
+      ImGui::MenuItem("Animate", nullptr, &app.view.animate);
+      ImGui::SetItemTooltip("Run the tile cycles of layers that animate (Layers > Animate).\n"
+                            "Off, every cell shows frame 0, which is what it holds.");
       if (ImGui::BeginMenu("Ground parts"))
       {
         // The ground split out of a tile is drawn under it, so a correct split looks like nothing
@@ -4093,6 +4096,56 @@ void smoke(App& app)
     reg.destroy(marker);
     break;
   }
+  case 71: {
+    // A layer that animates: the frames on the tileset, the rate on the layer. Checked here
+    // because the two halves are authored in different panels and nothing else would notice if
+    // one of them stopped reaching the other.
+    project::Project& pr = *app.project;
+    level::Level& lv = *app.level;
+    if (app.tileset >= pr.tilesets.size())
+    {
+      report(app, Status::error("no tileset to animate"));
+      break;
+    }
+    level::TileSet& ts = pr.tilesets[app.tileset];
+    const std::size_t tiles = level::find_layer(lv, level::LayerKind::kTiles);
+    if (tiles >= lv.layers.size() or ts.tiles.size() < 4)
+    {
+      report(app, Status::error("no tile layer to animate"));
+      break;
+    }
+    const level::TileIndex cycle[] = {1, 2, 3};
+    level::set_animation(ts, cycle, 3);
+    if (level::find_animation(ts, 1) == nullptr)
+    {
+      report(app, Status::error("the cycle was not recorded on the tileset"));
+    }
+    // One counter, wrapping on the cycle's own length
+    if (
+      level::animation_frame(ts, 1, 0) != 1 or level::animation_frame(ts, 1, 2) != 3 or
+      level::animation_frame(ts, 1, 3) != 1)
+    {
+      report(app, Status::error("the cycle does not wrap on its own length"));
+    }
+    // A tile with no cycle is itself whatever the frame, which is what lets the viewport ask for
+    // every cell without first asking whether this one animates
+    if (level::animation_frame(ts, 0, 2) != 0)
+    {
+      report(app, Status::error("a tile with no cycle moved"));
+    }
+    lv.layers[tiles].animation_fps = 4.0F;
+    plane<level::TileGrid>(lv.layers[tiles]).at(0, 0) = level::TileRef{static_cast<level::TileSetId>(app.tileset), 1};
+    // View > Animate is the only thing that plays it here; off, the map is frame 0, which is
+    // what the cells hold
+    app.view.animate = true;
+    app.modified = true;
+    app.project_modified = true;
+    break;
+  }
+  case 72:
+    // Drawn for a frame with the cycles running; back to the map as its cells hold it
+    app.view.animate = false;
+    break;
   default:
     // Finish through "Save and quit": the editor exits once the save succeeds
     LVL_LOG_INFO() << "Smoke test complete";

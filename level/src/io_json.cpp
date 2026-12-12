@@ -83,6 +83,10 @@ void save(Json& j, const LayerHeader& h)
   json::write(j, "range", std::array<float, 2>{h.range_min, h.range_max});
   json::write(j, "contour_interval", h.contour_interval);
   json::write(j, "z_sorted", h.z_sorted);
+  if (h.animation_fps != 0.0F)
+  {
+    json::write(j, "animation_fps", h.animation_fps);
+  }
 }
 
 bool load(json::Reader& r, const Json& j, LayerHeader& h)
@@ -98,6 +102,7 @@ bool load(json::Reader& r, const Json& j, LayerHeader& h)
   r.get_optional(j, "range", range);
   r.get_optional(j, "contour_interval", h.contour_interval);
   r.get_optional(j, "z_sorted", h.z_sorted);
+  r.get_optional(j, "animation_fps", h.animation_fps);
   h.range_min = range[0];
   h.range_max = range[1];
   return r.ok();
@@ -327,6 +332,25 @@ void save_tileset(Json& j, const project::Project& project, const TileSet& ts)
   }
   j["seasonal"] = std::move(seasonal);
 
+  // Written only when the tileset has some, so a file from before this reads back unchanged
+  if (!ts.animations.empty())
+  {
+    Json animations = Json::array();
+    for (const auto& a : ts.animations)
+    {
+      Json e = Json::object();
+      json::write(e, "tile", a.tile);
+      Json frames = Json::array();
+      for (std::size_t i = 0; i < a.count; ++i)
+      {
+        frames.push_back(Json(static_cast<std::uint32_t>(a.frames[i])));
+      }
+      e["frames"] = std::move(frames);
+      animations.push_back(std::move(e));
+    }
+    j["animations"] = std::move(animations);
+  }
+
   // Tile groups: a footprint and its cells, row-major, -1 for a hole (as a layer's empty cells are)
   if (!ts.groups.empty())
   {
@@ -456,6 +480,36 @@ bool load_tileset(json::Reader& r, const Json& j, project::Project& project, Til
       return r.fail("seasonal variant tile %u/%u out of range", v.tile, v.alternate);
     }
     ts.seasonal.push_back(v);
+  }
+  for (const auto& e : list("animations"))
+  {
+    TileIndex frames[kMaxAnimationFrames] = {};
+    std::size_t count = 0;
+    const auto frames_json = e.find("frames");
+    if (frames_json == e.end() or !r.array(*frames_json, "frames"))
+    {
+      return false;
+    }
+    for (const auto& f : *frames_json)
+    {
+      if (count == kMaxAnimationFrames)
+      {
+        return r.fail("a tile animation holds at most %zu frames", kMaxAnimationFrames);
+      }
+      TileIndex frame = 0;
+      if (!r.convert(f, frame, "frames"))
+      {
+        return false;
+      }
+      if (frame >= tile_count)
+      {
+        return r.fail("animation frame %u out of range", frame);
+      }
+      frames[count++] = frame;
+    }
+    // set_animation drops a cycle of fewer than two frames, which is a still rather than an
+    // animation -- so a file carrying one reads back as the still it describes
+    set_animation(ts, frames, count);
   }
   for (const auto& e : list("groups"))
   {

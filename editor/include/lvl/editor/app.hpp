@@ -266,6 +266,14 @@ struct View
   bool tint = false;
   /// How the viewport treats the ground split out of tiles -- see SplitParts
   SplitParts split_parts = SplitParts::kDrawn;
+  /**
+   * @brief Run the animated layers' tile cycles in the viewport
+   *
+   * Off by default, and off is the truth: a level's cells hold frame 0, and that is what every
+   * still of the map is. This plays Layer::animation_fps so the design can be SEEN -- a rate and
+   * a list of frames are otherwise only visible by running the game.
+   */
+  bool animate = false;
   /// Request to fit the map in the viewport on the next frame
   bool fit = true;
   /// Request to put (center_x, center_y), in cells, at the middle of the viewport on the next frame

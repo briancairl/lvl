@@ -441,6 +441,12 @@ void draw_layers(App& app, const Canvas& cv)
     {
       const auto& g = plane<TileGrid>(layer);
       const ImU32 col = modulate(tint, layer.opacity);
+      // View > Animate is what plays the cycles here. Off (the default) every cell shows frame 0,
+      // which is what its cells hold -- a game reads the rate either way, so this is a way of
+      // seeing the design rather than part of it.
+      const std::size_t frame_of_layer = (app.view.animate and layer.animation_fps > 0.0F)
+        ? static_cast<std::size_t>(std::max(0.0, ImGui::GetTime() * layer.animation_fps))
+        : 0U;
       for (int y = y0; y < y1; ++y)
       {
         for (int x = x0; x < x1; ++x)
@@ -453,7 +459,14 @@ void draw_layers(App& app, const Canvas& cv)
           const Texture& tex = app.assets.textures[t.tileset];
           const ImVec2 p0 = cv.to_screen(v, static_cast<float>(x), static_cast<float>(y));
           const ImVec2 p1{p0.x + cv.scale, p0.y + cv.scale};
-          const TileIndex drawn = (t.tile < seasonal[t.tileset].size()) ? seasonal[t.tileset][t.tile] : t.tile;
+          TileIndex drawn = (t.tile < seasonal[t.tileset].size()) ? seasonal[t.tileset][t.tile] : t.tile;
+          // The season picks the tile and the animation then runs THAT tile's cycle, so a tile
+          // with a winter alternate animates through the winter frames rather than the summer
+          // ones. The frame index is the layer's, so the whole layer is in step.
+          if (frame_of_layer != 0)
+          {
+            drawn = animation_frame(pr.tilesets[t.tileset], drawn, frame_of_layer);
+          }
           if (!tex.valid())
           {
             cv.draw->AddRectFilled(p0, p1, to_u32(render::id_color(t.tileset * 65536U + drawn), layer.opacity));
