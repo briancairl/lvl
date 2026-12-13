@@ -2807,7 +2807,14 @@ void object_properties_window(App& app)
     label == nullptr ? format<160>("%s###Object properties", kind)
                      : format<160>("%s '%s'###Object properties", kind, label->name.c_str()),
     &open);
-  if (drawn and !skip_while_busy(app))
+  // Deliberately not skip_while_busy: that ends the window itself, and the End() below has to run
+  // whatever Begin returned, so the two together end this window twice. It only bites with a job in
+  // flight and this window really on screen -- Ctrl+S with it open.
+  if (drawn and busy(app))
+  {
+    ImGui::TextDisabled("Working...");
+  }
+  else if (drawn)
   {
     if (!reg.valid(e))
     {

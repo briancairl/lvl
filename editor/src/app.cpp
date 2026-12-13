@@ -4711,6 +4711,66 @@ void smoke(App& app)
     }
     break;
   }
+  case 83: {
+    // A region's weather pattern is edited in the Object properties window, and that window takes
+    // the same care the sprite windows do: skip_while_busy ends it, so a second End() under a job
+    // in flight aborts on ImGui's "Calling End() too many times". Ctrl+S with it open is exactly
+    // that state, and it is the window the weather combo lives in, so it is checked here.
+    level::Registry& reg = app.level->registry;
+    level::Entity region = level::kNullEntity;
+    for (const level::Entity e : reg.view<level::Region>())
+    {
+      region = e;
+      break;
+    }
+    if (region == level::kNullEntity)
+    {
+      report(app, Status::error("no region left to show in the object properties window"));
+      break;
+    }
+    app.entity = region;
+    app.properties_window = true;
+    app.weather.open = true;
+    break;
+  }
+  case 84: {
+    // Active, not WasActive: that is last frame's state, and the panels have already drawn this
+    // one by the time a step runs, so Active is what says the window is really on screen now
+    const ImGuiWindow* win = ImGui::FindWindowByName("###Object properties");
+    if (win == nullptr or !win->Active)
+    {
+      report(app, Status::error("the object properties window is not on screen to be drawn while busy"));
+      break;
+    }
+    file_action(app, FileAction::kSaveLevel, "smoke_project/levels/demo.json");
+    if (!busy(app))
+    {
+      report(app, Status::error("the save did not start a job for the properties window to be drawn under"));
+      break;
+    }
+    // Drawn from the step itself, in the frame the job was started in: see step 78
+    object_properties_window(app);
+    break;
+  }
+  case 85: {
+    // And the Weather window, which is drawn under a job the same way
+    const ImGuiWindow* win = ImGui::FindWindowByName("Weather");
+    if (win == nullptr or !win->Active)
+    {
+      report(app, Status::error("the weather window is not on screen to be drawn while busy"));
+      break;
+    }
+    file_action(app, FileAction::kSaveLevel, "smoke_project/levels/demo.json");
+    if (!busy(app))
+    {
+      report(app, Status::error("the save did not start a job for the weather window to be drawn under"));
+      break;
+    }
+    weather_window(app);
+    app.properties_window = false;
+    app.weather.open = false;
+    break;
+  }
   default:
     // Finish through "Save and quit": the editor exits once the save succeeds
     LVL_LOG_INFO() << "Smoke test complete";
