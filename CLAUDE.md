@@ -1583,6 +1583,22 @@ save of the demo level finishes before the next frame draws, so the window is dr
 itself**, in the same frame the job was started in -- ImGui allows a second `Begin`/`End` on a
 window within one frame, so that is the real call in the real state.
 
+**The same trap has a second shape, and it bit the Object properties window.** That window's
+`Begin` is conditional (its title names the selection, so the result is kept in a `drawn` flag) and
+its single `ImGui::End()` therefore has to run whatever `Begin` returned -- which makes
+`if (drawn and !skip_while_busy(app))` end the window **twice**, since `skip_while_busy` already
+ended it. It is the inverse of the sprites case: there the `!Begin` branch ended one window too
+many, here the busy branch does. A window whose `End` is unconditional must test `busy(app)` and
+print "Working..." itself rather than call `skip_while_busy` at all. Ctrl+S while editing a region's
+weather pattern is exactly that state, since the pattern combo is one of the fields that window
+draws, and the scripted session covers both it and the Weather window (steps 83-85).
+
+Covering those took one more thing worth knowing: **`WasActive` is the *previous* frame's state**
+(ImGui copies `Active` into it and clears `Active` in `NewFrame`), and a smoke step runs *after* the
+panels have drawn, so `Active` is what says a window is really on screen in the frame the step is
+running in. `WasActive` works in steps 78-79 only because those windows had already been drawn for
+several frames; a window opened by the step before would read as absent.
+
 Two further habits keep id conflicts out, and both are load-bearing rather than cosmetic:
 
 - **A helper that labels its own items takes an id from its caller**, since the same window may draw
@@ -2010,7 +2026,9 @@ a layer written to the project's artifacts folder as a PNG; an atlas chosen from
   the highest tile layer and looking through it once it is hidden, centering the view on a marker
   putting it in the middle of the canvas, the Region tool making a region covering a rectangle
   dragged either way round and then redrawing that region rather than making another, and the
-  object properties window drawn and titled for the region it is showing; then "Save and quit"
+  object properties window drawn and titled for the region it is showing, that window and the
+  Weather window each drawn under a save job (the state in which a window that ends itself twice
+  aborts); then "Save and quit"
   ends the session. It requires no
   errors logged; the final frame and exports are kept as test outputs.
 - `//tools:convert_test`.
