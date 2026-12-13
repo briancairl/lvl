@@ -1772,6 +1772,8 @@ void main_menu(App& app)
       ImGui::MenuItem("Split tiles", nullptr, &app.split.open);
       ImGui::MenuItem("Sprite sheets", nullptr, &app.sprite.open);
       ImGui::MenuItem("Object animations", nullptr, &app.animation.open);
+      ImGui::MenuItem("Weather", nullptr, &app.weather.open);
+      ImGui::SetItemTooltip("The full-screen effects this project draws, and the patterns a region follows");
       ImGui::MenuItem("Tile metadata", nullptr, &app.panels.tile_meta);
       ImGui::MenuItem("Catalogs & seasons", nullptr, &app.panels.catalogs);
       ImGui::MenuItem("Project", nullptr, &app.panels.project);
@@ -4581,6 +4583,134 @@ void smoke(App& app)
     app.animation.open = false;
     break;
   }
+  case 80: {
+    // Weather: an effect over one of the sprite sheet's own sequences, a pattern of two tiers, and
+    // a region following it -- the whole chain a game reads, made the way a user makes it
+    project::Project& pr = *app.project;
+    const std::size_t rain = project::add_weather_effect(pr, "smoke_rain");
+    if (rain == level::kNoWeatherEffect)
+    {
+      report(app, Status::error("could not add a weather effect"));
+      break;
+    }
+    if (pr.sprites.empty() or pr.sprites[0].sequences.empty())
+    {
+      report(app, Status::error("no sprite sequence for the weather effect to draw"));
+      break;
+    }
+    pr.weather_effects[rain].sequence = pr.sprites[0].sequences[0].name;
+    pr.weather_effects[rain].drift_y = 300.0F;
+    pr.weather_effects[rain].opacity = 0.6F;
+    pr.weather_effects[rain].fps = 8.0F;
+    const std::size_t splash = project::add_weather_effect(pr, "smoke_splash");
+    if (splash == level::kNoWeatherEffect)
+    {
+      report(app, Status::error("could not add the underlay effect"));
+      break;
+    }
+    pr.weather_effects[splash].sequence = pr.sprites[0].sequences[0].name;
+    pr.weather_effects[splash].layer = level::WeatherLayer::kUnderlay;
+
+    const std::size_t pattern = project::add_weather_pattern(pr, "smoke_weather");
+    if (pattern == level::kNoWeatherPattern)
+    {
+      report(app, Status::error("could not add a weather pattern"));
+      break;
+    }
+    // Deliberately heaviest-first, to check the tiers come back sorted by level
+    if (
+      !project::add_weather_tier(
+        pr,
+        pattern,
+        level::WeatherTier{
+          .level = 20, .overlay = "smoke_rain", .underlay = "smoke_splash", .statuses = {.wet = 30}}) or
+      !project::add_weather_tier(pr, pattern, level::WeatherTier{.level = 3, .overlay = "smoke_rain"}))
+    {
+      report(app, Status::error("could not add the weather tiers"));
+      break;
+    }
+    if (pr.weather_tiers.size() != 2 or pr.weather_tiers[0].level != 3)
+    {
+      report(app, Status::error("a pattern's tiers are not sorted by level"));
+      break;
+    }
+    if (level::validate_patterns(pr.weather_patterns, pr.weather_tiers) != 0)
+    {
+      report(app, Status::error("the weather tiers do not pack the project's table"));
+      break;
+    }
+    // The lookup gft reads: below the lightest threshold nothing falls, and the heaviest tier the
+    // shed reaches is what draws
+    const std::string_view season = view_season(app);
+    if (level::tier_at(pr.weather_patterns, pr.weather_tiers, pattern, season, 2) != level::kNoWeatherTier)
+    {
+      report(app, Status::error("weather fell below the lightest tier's threshold"));
+      break;
+    }
+    const std::size_t heavy = level::tier_at(pr.weather_patterns, pr.weather_tiers, pattern, season, 50);
+    if (heavy == level::kNoWeatherTier or pr.weather_tiers[heavy].level != 20)
+    {
+      report(app, Status::error("the heaviest tier the shed reaches is not what draws"));
+      break;
+    }
+    // A region follows it, which is how an effect is assigned to a place
+    // A region of its own: the one made earlier in this session was deleted by the delete test
+    const level::Entity place = commit_region_rect(app, level::Cell{2, 2}, level::Cell{12, 12});
+    level::Registry& reg = app.level->registry;
+    if (place == level::kNullEntity or !reg.all_of<level::Region>(place))
+    {
+      report(app, Status::error("no region to give the weather pattern to"));
+      break;
+    }
+    reg.get<level::Region>(place).weather = "smoke_weather";
+    // The lookup a region goes through, which is what says the name really resolves
+    if (project::weather_of(pr, reg.get<level::Region>(place)) != pattern)
+    {
+      report(app, Status::error("the region's weather name does not resolve to its pattern"));
+      break;
+    }
+    // And the repeat is drawn over the viewport for a frame, which is the screen-repeat path
+    app.weather.open = true;
+    app.weather.effect = rain;
+    app.weather.pattern = pattern;
+    app.weather.preview = true;
+    app.project_modified = true;
+    break;
+  }
+  case 81:
+    // The preview drew a frame without complaint; put it away and write the project, so the
+    // weather really goes through the manifest rather than only through the model
+    if (!app.weather.preview)
+    {
+      report(app, Status::error("the weather preview turned itself off"));
+      break;
+    }
+    app.weather.preview = false;
+    app.weather.open = false;
+    file_action(app, FileAction::kSaveProjectAs, "smoke_project/project.json");
+    break;
+  case 82: {
+    // The manifest on disk says what the editor was holding -- the effects, the pattern and its
+    // tiers, written by the same save a user's Ctrl+S makes
+    memory::Scope scope{app.memory.frame};
+    char* text = nullptr;
+    std::size_t size = 0;
+    if (const Status read = file::read("smoke_project/project.json", app.memory.frame, text, size); !read.ok)
+    {
+      report(app, Status::error("could not read back the manifest the weather was saved into"));
+      break;
+    }
+    const std::string_view manifest{text, size};
+    if (
+      manifest.find("weather_effects") == std::string_view::npos or
+      manifest.find("smoke_weather") == std::string_view::npos or
+      manifest.find("smoke_splash") == std::string_view::npos)
+    {
+      report(app, Status::error("the manifest does not carry the weather the project was holding"));
+      break;
+    }
+    break;
+  }
   default:
     // Finish through "Save and quit": the editor exits once the save succeeds
     LVL_LOG_INFO() << "Smoke test complete";
@@ -4855,6 +4985,7 @@ void frame(App& app)
   split_window(app);
   sprite_window(app);
   animation_window(app);
+  weather_window(app);
   if (kWfcUi and app.panels.neighbors)
   {
     neighbors_window(app);

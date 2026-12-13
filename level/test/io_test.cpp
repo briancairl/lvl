@@ -188,8 +188,11 @@ protected:
       {37, 23},
       Region{
         .biome = "temperate",
+        // The pattern the region follows, by name: the project holds the pattern itself
+        .weather = "coastal_storms",
         .delay = {.wet = 0.1F, .time_s = 0.25F, .feedback = 0.3F},
         .reverb = {.wet = 0.2F, .room_size = 0.4F, .damping = 0.6F}});
+    // The temple names none, which is the ordinary case: most of a map is not raining
     const Entity temple = create_region(level.registry, "temple", {4, 5}, {6, 3}, Region{.biome = "temple"});
     create_region_track(
       level.registry, outer, RegionTrack{.track = "assets/audio/meadow_day.ogg", .season = "summer", .level = 0.8F});
@@ -415,6 +418,8 @@ protected:
     ASSERT_NE(outer, kNullEntity);
     ASSERT_NE(temple, kNullEntity);
     EXPECT_EQ(b.registry.get<Region>(outer).biome, std::string_view{"temperate"});
+    EXPECT_EQ(b.registry.get<Region>(outer).weather, std::string_view{"coastal_storms"});
+    EXPECT_TRUE(b.registry.get<Region>(temple).weather.empty());
     EXPECT_FLOAT_EQ(b.registry.get<Region>(outer).delay.time_s, 0.25F);
     EXPECT_FLOAT_EQ(b.registry.get<Region>(outer).reverb.damping, 0.6F);
     EXPECT_FLOAT_EQ(b.registry.get<Position>(temple).x, 4.0F);

@@ -410,6 +410,30 @@ struct SpriteWindow
  * The grid is the 15 actions down by the 8 directions across (or the 5 activity states, for a
  * static object), and the selected cell's own fields sit beside it rather than as more columns.
  */
+/**
+ * @brief The Weather window's own state
+ *
+ * Which effect and which pattern are being edited, and whether the viewport is showing the chosen
+ * effect tiled over the map -- which is the only way to see what a repeat, a drift and an opacity
+ * really come to, short of running the game.
+ */
+struct WeatherWindow
+{
+  bool open = false;
+  /// Which of the project's effects is selected
+  std::size_t effect = 0;
+  /// Which of the project's patterns is selected, and which of its tiers
+  std::size_t pattern = 0;
+  std::size_t tier = 0;
+  /// Draw the selected effect tiled over the viewport
+  bool preview = false;
+  /// The `rain_shed` the preview stands at, so the tier lookup can be seen answering
+  int shed = 20;
+  /// Names being typed into the "add" fields
+  Name new_effect;
+  Name new_pattern;
+};
+
 struct AnimationWindow
 {
   bool open = false;
@@ -624,6 +648,9 @@ enum class DeleteKind : std::uint8_t
   kAnimationSet,
   /// One binding of animation set <code>owner</code>
   kAnimationBinding,
+  kWeatherEffect,
+  kWeatherPattern,
+  kWeatherTier,
 };
 
 /// A delete waiting for confirmation (or, when confirmed, for the end of the frame)
@@ -849,6 +876,8 @@ struct App
   std::array<SpriteAtlas, kResidentSpriteAtlases> sprite_atlases = {};
   /// The Object animations window
   AnimationWindow animation;
+  /// The Weather window
+  WeatherWindow weather;
   /// The marker type being typed into the Objects panel, to add to the project's list
   Name new_marker_type;
   /// Which animation cycle, and which frame of it, the Tilesets panel's arrows move. The order a

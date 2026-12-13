@@ -238,6 +238,11 @@ template <typename S> void serialize(S& s, RegionRecord& r)
   s.value4b(r.region.reverb.wet);
   s.value4b(r.region.reverb.room_size);
   s.value4b(r.region.reverb.damping);
+  // Appended in 0.12: this block is positional, so a 0.11 file simply has no weather here
+  if (binary::has_version(s, 1200))
+  {
+    s.object(r.region.weather);
+  }
 }
 
 template <typename S> void serialize(S& s, TrackRecord& r)

@@ -292,6 +292,12 @@ void sprite_window(App& app);
 /// The Object animations window (View > Object animations) -- see animation.cpp
 void animation_window(App& app);
 
+/// The Weather window (View > Weather)
+void weather_window(App& app);
+
+/// The combo over every sequence the project's sheets define, plus "(none)" and whatever is named
+bool sequence_combo(App& app, const char* label, Name& frames);
+
 /**
  * @brief Binds a row of the animation grid (or every row) from <code>App::animation.fill_stem</code>
  *

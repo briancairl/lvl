@@ -106,11 +106,11 @@ allocations, GL/GLFW, `std::thread` bookkeeping, and `std::filesystem` in the fi
 | package | contents |
 |---|---|
 | `//core` | `logging` (`LVL_LOG_*`, `LVL_ASSERT*`, thread-safe line buffering, log history for the UI), `types` (`FixedString`, `overloaded`), `memory`, `file` (atomic `file::Writer`), `json`, `binary`, `jobs` (`parallel_for`, `Background<Job>`, `Progress`, seeded `random`), `image` |
-| `//level` | `model`: `Level`, `Grid<T>`, `Layer` (`LayerKind` → plane type, plus `z_sorted`), tileset slicing and metadata (`TileInfo`, properties, `SeasonalVariant`, `TileGroup` multi-tile stamps), `WfcRules` (side adjacency, plus corner adjacency when `diagonals` is set), `AutoTileRules` (terrains keyed on a neighbor pattern), `StepRules` (terrains keyed on the difference in height level), EnTT objects (portals, regions and their ambient tracks, markers, path nodes/edges). A `Level` is now its settings, layers, path graphs and objects: the tilesets its cells name, the catalogs they index, the seasons it follows and all three kinds of tile rules belong to its `//project`. `for_each_id_cell`/`count_id_cells` and the four `clear_tileset_refs` overloads (one per `Level`/`WfcRules`/`AutoTileRules`/`StepRules`) are the primitives the project drives them through, and `derive_collision`/`derive_materials`/`derive_semantics` take the `TileSets` they read. `sprite`: `SpriteSheet` (named frame sequences cut out of an atlas) and `AnimationSet` (which sequence a gft object plays for each action it performs), in gft's own shapes. `io`: level/tileset/rules/path files in JSON and binary, and sprite sheets / animation sets in gft's own JSON |
-| `//project` | `paths`: the folder tree a project owns (`Folder`, `subfolder`/`resolve`/`relativize`, `ensure_tree`, `plan_copy`/`apply_copy` for copying an asset in). `model`: `Project` (the tilesets its levels draw from, the `RuleSet`s they auto-tile with (`find_rules`/`add_rules`/`intern_rules`/`rules_of`/`remove_rules`), the seasons they follow and the semantic/material catalogs their cells index, the tileset/rule-set files it owns, the `ScatterProfile`s its levels are populated from (`find_scatter`/`add_scatter`/`remove_scatter`/`add_scatter_object`/`remove_scatter_object`/`validate_scatter`), the `SpriteSheet`s its objects are drawn from and the `AnimationSet`s that bind their actions to sequences (`find_sprite_sheet`/`add_sprite_sheet`/`intern_sprite_sheet`/`remove_sprite_sheet` and the four for sets, plus `find_sequence`/`duplicate_sequence`), and a `LevelEntry` index of its member levels), `portal_link`. `io`: the `project.json` manifest |
+| `//level` | `model`: `Level`, `Grid<T>`, `Layer` (`LayerKind` → plane type, plus `z_sorted`), tileset slicing and metadata (`TileInfo`, properties, `SeasonalVariant`, `TileGroup` multi-tile stamps), `WfcRules` (side adjacency, plus corner adjacency when `diagonals` is set), `AutoTileRules` (terrains keyed on a neighbor pattern), `StepRules` (terrains keyed on the difference in height level), EnTT objects (portals, regions and their ambient tracks, markers, path nodes/edges). A `Level` is now its settings, layers, path graphs and objects: the tilesets its cells name, the catalogs they index, the seasons it follows and all three kinds of tile rules belong to its `//project`. `for_each_id_cell`/`count_id_cells` and the four `clear_tileset_refs` overloads (one per `Level`/`WfcRules`/`AutoTileRules`/`StepRules`) are the primitives the project drives them through, and `derive_collision`/`derive_materials`/`derive_semantics` take the `TileSets` they read. `weather`: `WeatherEffect` (a sprite sequence tiled across the view, drifting, at an opacity and a rate) and `WeatherPattern` (the `rain_shed` tiers that say which effects draw in which season and what standing in them does), with `tier_at` the lookup a game reads. `sprite`: `SpriteSheet` (named frame sequences cut out of an atlas) and `AnimationSet` (which sequence a gft object plays for each action it performs), in gft's own shapes. `io`: level/tileset/rules/path files in JSON and binary, and sprite sheets / animation sets in gft's own JSON |
+| `//project` | `paths`: the folder tree a project owns (`Folder`, `subfolder`/`resolve`/`relativize`, `ensure_tree`, `plan_copy`/`apply_copy` for copying an asset in). `model`: `Project` (the tilesets its levels draw from, the `RuleSet`s they auto-tile with (`find_rules`/`add_rules`/`intern_rules`/`rules_of`/`remove_rules`), the seasons they follow and the semantic/material catalogs their cells index, the tileset/rule-set files it owns, the `ScatterProfile`s its levels are populated from (`find_scatter`/`add_scatter`/`remove_scatter`/`add_scatter_object`/`remove_scatter_object`/`validate_scatter`), the `WeatherEffect`s and `WeatherPattern`s its regions draw their weather from (`find_weather_effect`/`add_weather_effect`/`remove_weather_effect`, the four for patterns, `add_weather_tier`/`remove_weather_tier` and `weather_of`), the `SpriteSheet`s its objects are drawn from and the `AnimationSet`s that bind their actions to sequences (`find_sprite_sheet`/`add_sprite_sheet`/`intern_sprite_sheet`/`remove_sprite_sheet` and the four for sets, plus `find_sequence`/`duplicate_sequence`), and a `LevelEntry` index of its member levels), `portal_link`. `io`: the `project.json` manifest |
 | `//procgen` | `noise` (heightmaps), `watershed` (erosion, flow routing, rivers/lakes/tunnels; a river's bed widens with the flow it gathers past the threshold and tapers into the terrain over its banks), `wfc` (solver), `autotile` (`paint_terrain`: a terrain and its border; `autotile`: the WFC-scored fallback), `fill` (`fill_masked`: a whole-map fill masked by the other layers), `scatter` (`scatter_groups`: tile groups placed over an area, whole and clear of each other), `steps` (`terrace`: a heightmap cut into whole levels; `tidy_levels`: squaring them into shapes the tiles can draw; `tile_steps`: the cliffs between them), `shape` (`apply_pyramid`: a mound stamped over a rectangle; `smooth_scalar`/`blurred_at`: a heightmap box-blurred) |
 | `//render` | `preview` (`colorize`: a layer as one RGBA pixel per cell, used by the editor's overlays, the layer export and the mini-preview; a tile's pixel is its atlas tile's alpha-weighted mean color with its mean *coverage* as the alpha, so a part-transparent tile lets the layers under it through there as it does when drawn from the atlas), `compose` (full map PNG, mini-preview, `export_layer_png`) |
-| `//editor` | `undo`, `jobs` (background jobs, incl. `RescanProjectJob` and `CompactCatalogsJob`), `style` (ImGui style profiles <-> JSON), `editor` (UI: `app.cpp` menus/jobs/dialogs/demo level, `viewport.cpp` canvas and tools, `panels.cpp`, `generate.cpp` the Generate panel's tabs (heightmap, water-shedding, WFC, fill, scatter, height steps), `panels.cpp` (including the Project panel: members, tilesets, rule sets), `adjacency.cpp` the Tile adjacency rules window, `neighbors.cpp` the pop-out drag-and-drop neighbor editor, `platform.cpp` window/GL/ImGui, `file_dialog.cpp` file dialogs, `recent.cpp` the recent levels, `deletion.cpp` delete buttons, `split.cpp` the Split tiles window, `sprites.cpp` the Sprite sheets window, `animation.cpp` the Object animations window, `web.cpp` browser file upload/download), `config` (`config_path`/`write_config`: per-user settings files), `lvl` binary, `web` (wasm) |
+| `//editor` | `undo`, `jobs` (background jobs, incl. `RescanProjectJob` and `CompactCatalogsJob`), `style` (ImGui style profiles <-> JSON), `editor` (UI: `app.cpp` menus/jobs/dialogs/demo level, `viewport.cpp` canvas and tools, `panels.cpp`, `generate.cpp` the Generate panel's tabs (heightmap, water-shedding, WFC, fill, scatter, height steps), `panels.cpp` (including the Project panel: members, tilesets, rule sets), `adjacency.cpp` the Tile adjacency rules window, `neighbors.cpp` the pop-out drag-and-drop neighbor editor, `platform.cpp` window/GL/ImGui, `file_dialog.cpp` file dialogs, `recent.cpp` the recent levels, `deletion.cpp` delete buttons, `split.cpp` the Split tiles window, `sprites.cpp` the Sprite sheets window, `animation.cpp` the Object animations window, `weather.cpp` the Weather window, `web.cpp` browser file upload/download), `config` (`config_path`/`write_config`: per-user settings files), `lvl` binary, `web` (wasm) |
 | `//tools` | `lvl_convert` |
 | `//platform/web` | HTML shell, browser smoke test |
 | `//third_party` | BUILD files and patches for `http_archive` dependencies |
@@ -1075,7 +1075,8 @@ and the neighbor editor falls back to its plain text tooltip.
 
 **A region is a rectangle of the level with a climate identity and an acoustic character**
 (`level::Region`), and it is what the game reads to decide what a *place* is: which biome it
-follows, what reverb and delay it gives the ambience, and which tracks play in it. The composition
+follows, what weather falls in it (see "Full-screen weather"), what reverb and delay it gives the
+ambience, and which tracks play in it. The composition
 is `Position + Extent + Label + Region`, the same one a portal has, so a region is selected, dragged
 and resized in the viewport exactly as a portal is -- which is why it is an entity rather than an
 entry in a vector: it has an area the user manipulates.
@@ -1280,6 +1281,96 @@ sequence deleted by mistake is put back, and a binding that quietly emptied itse
 what it used to play. Sprites are the project's, so adding, editing or deleting one marks the
 **project** modified rather than the level, and none of it is undoable -- as with the rest of the
 tile and project metadata.
+
+### Full-screen weather
+
+Rain, snow, and the splashes they make where they land: **a sprite sequence tiled across the whole
+view**, which is a different thing from every other sprite lvl authors — it is drawn in screen space
+over the world rather than placed on it.
+
+gft already *simulates* the weather, richly: a per-tile grid of humidity, moisture, pressure, wind
+and storms, and a `rain_shed` that says how hard it is raining on a cell right now
+(`Weather` in gft's `game/include/gft/game/data/world.hpp`). What it reads to **draw** that was a
+table in `root.json` per world per season (`shed_effects_by_season`): a `rain_shed` threshold, the
+sequence drawn over the world, the sequence drawn under it, and the statuses standing in it applies.
+That table was hand-written, named its sequences as bare strings, and **all four of its `underlay`
+names name nothing** — the sheets define `rain_impact` and `snow_impact`, the table asks for
+`light_rain_impact` and friends — so the impact splashes have never once drawn, silently. A missing
+sequence is not an error in gft; it is nothing at all. Ending that is what this is for.
+
+**A `level::WeatherEffect` is one drawable sheet of weather** and is a property of the art: the
+sequence it plays, how it repeats (`WeatherRepeat`: across and down for rain, one way only for a band
+of fog), its frames a second, its drift in pixels a second, its opacity, its tint, and the gaps left
+between repeats. The sequence says what one tile looks like and how big it is; everything about
+covering a screen with it is here, because none of that is in the art.
+
+The **drift is the whole trick**: eight frames of a rain sheet flicker, they do not fall. Sliding the
+tiling downward by a few hundred pixels a second is what turns them into weather, and the across
+component is wind. `WeatherLayer` says which of gft's two passes it is drawn in — over everything, or
+on the ground under the objects, which is the difference between the rain and the splash it makes
+around the feet of a character standing in it.
+
+**A `level::WeatherPattern` is what the weather does**, as gft reads it: tiers of `rain_shed`, each
+naming the effects at that threshold and the statuses it applies, and the heaviest tier the shed
+reaches is the one that draws. **An empty `season` means every season**, the same rule a region's
+ambient track keeps and for the same reason — a pattern that rains the same way all year says so in
+one row rather than four kept identical. At one level a tier that *names* the season beats the
+all-year one, so "rain all year, snow in winter" is two rows that do not fight rather than a table
+that has to be split per season.
+
+A tier names its effects **by name**, as a scatter object names its group and a portal its level: a
+pattern outlives what it was written against, and an effect removed must not quietly start drawing
+something else. Deleting an effect therefore leaves every tier naming it **dangling** rather than
+cleared — one removed by mistake is put back, and a tier that emptied itself would not say what it
+used to draw.
+
+**A project holds the effects and the patterns; a region names the pattern it follows**
+(`Region::weather`), exactly as a level names a `RuleSet`. That is the point of the scoping: gft binds
+weather per *world* per season, which cannot say that the tundra box snows while the temple box
+inside the same map is dry. A region already is the thing a place's identity hangs on — its biome,
+its acoustics, its ambient tracks — so its weather belongs beside them. And a world of twenty regions
+that all rain the same way says so once: they name one pattern.
+
+There is deliberately **no fallback to the project's first pattern**, unlike the rule sets. A region
+with no weather has none, which is the ordinary case — most of a map is indoors or simply not
+raining — and defaulting it would make every region weather by accident. `project::weather_of`
+answers `kNoWeatherPattern` for an unnamed one, and the Objects panel's field is a **combo over the
+project's patterns**, not a text box, for the reason the portal destination fields are: a typed name
+is indistinguishable from a working one, and a pattern naming nothing is not an error but weather
+that never falls. A value naming no pattern is listed red and disabled, so it can be seen and
+replaced.
+
+The tiers of every pattern span the project's one flat `weather_tiers` table — the same shape a
+tileset's groups and a scatter profile's objects use: always packed, in the order the patterns are
+listed, with `level::validate_patterns` the backstop that drops all of them rather than let one
+pattern read another's tiers. They are kept **sorted by level**, so "the heaviest tier the shed
+reaches" is never a search, and `add_weather_tier` is what sorts them — a file's tiers come back in
+through the same call the editor uses, so a file cannot hand a pattern a shape the editor could not
+make.
+
+**It is written inline in the manifest**, not in files of its own — unlike the tilesets, rule sets
+and scatter profiles. The whole of it is a handful of names and numbers, and nothing outside this
+project would want one pattern on its own. Every optional field is omitted at its default, so a
+drizzle that only names an overlay is one short object, and a manifest whose world never rains gains
+neither key — one written before 0.12 reads back unchanged.
+
+A region's pattern name is the one thing a *level* carries, appended to the region's binary record,
+which is positional — so it is guarded by `binary::has_version(s, 1200)` and a 0.11 file's regions
+all read as having no weather, which is what they had.
+
+**The Weather window** (View > Weather) is two tabs, because the two halves answer different
+questions: **Effects** is the drawables with the chosen one's fields, **Patterns** is the tiers with
+the chosen one's thresholds and statuses. Under the tiers the lookup is **shown answering** — "in
+summer at 20: heavy_rain over, rain_impact under" — against a `rain_shed` the user drags, since
+whether the thresholds are what the author meant is otherwise only visible by running the game.
+
+**The repeat is previewed in the viewport**, not in the window ("Preview it over the map",
+`editor::draw_weather`). A 32x128 sheet shown at its own size is nothing like the same sheet repeated
+over a screen: the gaps, the drift and the opacity only mean anything at the scale they are seen at.
+It is drawn in **screen space** — not scrolled with the map, not scaled by the zoom — because that is
+how gft draws it, and it is what makes it read as weather in front of the world rather than texture
+painted onto it. The frame comes from `level::sequence_frame`, the one function every consumer of a
+sheet goes through, so what falls here cannot drift from what the game loads.
 
 ### Layers that animate
 
@@ -1741,10 +1832,18 @@ one check to mark required:
   and file are bigger than one worker's share, saves split across waves and saves streamed layer by
   layer (both byte-identical to an unsplit one), a load with worker arenas far too small to stage a
   layer, headers at their widest.
+  a region's weather pattern name travelling through both formats, beside a region that names none.
   Regions round-trip in both formats with their biome, acoustics and ambient tracks (one naming a
   season, one naming none, and a region with no tracks at all), and a region deleted between two
   others still leaves each remaining region exactly its own tracks.
-- `//project`: sprite sheets and animation sets added, found and interned by name, a sequence found
+- `//project`: weather effects and patterns added and found by name (a second of one name refused),
+  their tiers spanning one packed table across several patterns (adding to the first moving the
+  second's span, removal compacting it, and spans that do not pack it all dropped), the heaviest tier
+  the shed reaches being what draws (nothing below the lightest threshold, and a tier naming the
+  season beating the all-year one at the level they share), and the manifest carrying the effects
+  with their drift, repeat and opacity and the patterns with their tiers, seasons and statuses (a
+  project whose world never rains writing neither key, so a manifest from before 0.12 reads back
+  unchanged); sprite sheets and animation sets added, found and interned by name, a sequence found
   across every sheet with a duplicate reported (gft asserts on one), the manifest naming each
   sheet's and set's own file and round-tripping their frames and bindings, and two files holding a
   sheet of one name refusing the project;
@@ -1900,6 +1999,11 @@ a layer written to the project's artifacts folder as a PNG; an atlas chosen from
   and the sheet read back over itself rather than beside it with its layout and collision box
   intact, and then a sequence deleted through the panel's own confirmed `PendingDelete`, leaving the
   binding naming it dangling rather than dropped;
+  a weather effect over the sprite sheet's own sequence and a pattern of two tiers (added heaviest
+  first and coming back sorted by level, packing the project's tier table, nothing falling below the
+  lightest threshold and the heaviest reached being what draws) given to a region drawn for it (whose
+  name resolves to that pattern), the effect tiled over the viewport for a frame, and the manifest
+  then written and read back carrying all of it;
   the unsaved-changes prompt (cancelled), a dragged layer row landing on the row under the mouse and
   the drop moving it there and keeping it selected, and a row picked up with no button held put
   back rather than dropped, and the topmost tile layer at a cell following a tile copied up onto
