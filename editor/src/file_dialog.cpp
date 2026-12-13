@@ -219,6 +219,30 @@ Setup setup(const App& app, FileAction action)
         "%s.scatter.json",
         app.generators.scatter_profile < pr.scatter.size() ? pr.scatter[app.generators.scatter_profile].name.c_str()
                                                            : "scatter")};
+  case FileAction::kLoadSpriteSheet:
+    return Setup{.title = "Import sprite sheet", .filters = kDataFilters, .folder = project::Folder::kSprites};
+  case FileAction::kSaveSpriteSheet:
+    return Setup{
+      .title = "Export sprite sheet",
+      .filters = kDataFilters,
+      .save = true,
+      .folder = project::Folder::kSprites,
+      .name = format<160>(
+        "%s.sprite.json",
+        app.sprite.sheet < pr.sprites.size() ? pr.sprites[app.sprite.sheet].name.c_str() : "sprites")};
+  case FileAction::kLoadAnimation:
+    return Setup{.title = "Import animations", .filters = kDataFilters, .folder = project::Folder::kAnimations};
+  case FileAction::kSaveAnimation:
+    return Setup{
+      .title = "Export animations",
+      .filters = kDataFilters,
+      .save = true,
+      .folder = project::Folder::kAnimations,
+      .name = format<160>(
+        "%s.animation.json",
+        app.animation.set < pr.animations.size() ? pr.animations[app.animation.set].name.c_str() : "animation")};
+  case FileAction::kSpriteAtlas:
+    return Setup{.title = "Choose sprite atlas", .filters = kImageFilters, .folder = project::Folder::kAtlases};
   case FileAction::kLoadPaths:
     return Setup{.title = "Import path graphs", .filters = kDataFilters, .folder = project::Folder::kPaths};
   case FileAction::kSavePaths:

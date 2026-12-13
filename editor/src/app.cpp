@@ -53,6 +53,8 @@ void reserve_memory(App& app)
   memory::push(m.root, m.frame, total / 100 * 3, "frame");
   memory::push(m.root, m.json, total / 100 * 2, "json");
   memory::push(m.root, m.split, total / 100 * 1, "split");
+  // Sprite atlases, decoded on demand while a sprite window is open (see kResidentSpriteAtlases)
+  memory::push(m.root, m.sprites, total / 100 * 5, "sprites");
   memory::push(m.root, m.jobs, "jobs");
   LVL_LOG_INFO() << "Reserved " << memory::Bytes{total} << " for the editor";
 }
@@ -342,6 +344,11 @@ void finish_job(App& app)
             // leave the panels disagreeing about whether there is a tree to put assets in.
             app.project_path.clear();
             app.project_modified = false;
+            // The decoded sprite atlases describe sheets of the project that has just gone
+            release_sprite_atlases(app);
+            app.sprite.sheet = 0;
+            app.sprite.sequence = 0;
+            app.animation.set = 0;
           }
           // The run decodes on a standalone file whatever was asked for, since such a file replaces
           // the project's tilesets; this has to follow it
@@ -823,6 +830,15 @@ void apply_import(App& app, FileAction action, std::string_view stored)
       reload_atlases(app);
     }
     break;
+  case FileAction::kSpriteAtlas:
+    if (app.sprite.sheet < app.project->sprites.size())
+    {
+      app.project->sprites[app.sprite.sheet].atlas.assign(stored);
+      app.project_modified = true;
+      // The decoded atlas describes the image that was there, so it goes with the path
+      release_sprite_atlases(app);
+    }
+    break;
   case FileAction::kSeedImage:
     app.generators.seed_image.assign(stored);
     break;
@@ -857,9 +873,10 @@ void request_import(App& app, FileAction action, const char* path)
     apply_import(app, action, std::string_view{path});
     return;
   }
-  const project::Folder folder = (action == FileAction::kAtlasImage) ? project::Folder::kAtlases
-    : (action == FileAction::kRegionTrack)                           ? project::Folder::kAudio
-                                                                     : project::Folder::kImages;
+  const project::Folder folder = (action == FileAction::kAtlasImage or action == FileAction::kSpriteAtlas)
+    ? project::Folder::kAtlases
+    : (action == FileAction::kRegionTrack) ? project::Folder::kAudio
+                                           : project::Folder::kImages;
   project::CopyPlan plan;
   if (const Status s = project::plan_copy(pr.root.view(), folder, std::string_view{path}, app.memory.frame, plan);
       !s.ok)
@@ -934,6 +951,61 @@ void adopt_tileset_atlas(App& app, const char* file)
       if (project::join(base, tail, candidate).ok and file::exists(candidate.c_str()))
       {
         request_import(app, FileAction::kAtlasImage, candidate.c_str());
+        return;
+      }
+    }
+  }
+}
+
+/**
+ * @brief Brings the atlas of a just-imported sprite sheet in with it
+ *
+ * Exactly the problem <code>adopt_tileset_atlas</code> solves, for the same reason: a gft sprite
+ * file stores its atlas relative to the gft run directory ("assets/sprites/red/front_movement.png"),
+ * which names nothing under this project's root. The file does say which image it wants, so it is
+ * looked for nearest first and the first candidate that exists goes through
+ * <code>request_import</code> -- inside the tree it is stored relative to the root with nothing
+ * asked, outside it raises the same copy-into-the-project prompt. Nothing found leaves the stored
+ * path alone, and the red status in the Sprite sheets window is then the right report.
+ */
+void adopt_sprite_atlas(App& app, const char* file)
+{
+  project::Project& pr = *app.project;
+  if (app.sprite.sheet >= pr.sprites.size())
+  {
+    return;
+  }
+  const Path stored{pr.sprites[app.sprite.sheet].atlas.view()};
+  if (stored.empty())
+  {
+    return;
+  }
+  Path candidate;
+  if (project::resolve(pr.root.view(), stored.view(), candidate).ok and file::exists(candidate.c_str()))
+  {
+    return;
+  }
+  const std::string_view parent = project::parent_path(std::string_view{file});
+  const Path folder{parent.empty() ? std::string_view{"."} : parent};
+  Path source_manifest;
+  const std::string_view source_root = enclosing_project(std::string_view{file}, source_manifest)
+    ? project::parent_path(source_manifest.view())
+    : std::string_view{};
+  // A gft sprite's PNG sits beside its JSON, so the bare name beside the file is the likeliest of
+  // these rather than the last resort it is for a tileset
+  const std::string_view tails[] = {project::file_name(stored.view()), stored.view()};
+  const std::string_view bases[] = {folder.view(), source_root};
+  for (const std::string_view base : bases)
+  {
+    for (const std::string_view tail : tails)
+    {
+      if (base.empty() or tail.empty())
+      {
+        continue;
+      }
+      if (project::join(base, tail, candidate).ok and file::exists(candidate.c_str()))
+      {
+        request_import(app, FileAction::kSpriteAtlas, candidate.c_str());
         return;
       }
     }
@@ -1698,6 +1770,8 @@ void main_menu(App& app)
       ImGui::MenuItem("Tilesets", nullptr, &app.panels.tilesets);
       ImGui::MenuItem("Tile groups", nullptr, &app.panels.tile_groups);
       ImGui::MenuItem("Split tiles", nullptr, &app.split.open);
+      ImGui::MenuItem("Sprite sheets", nullptr, &app.sprite.open);
+      ImGui::MenuItem("Object animations", nullptr, &app.animation.open);
       ImGui::MenuItem("Tile metadata", nullptr, &app.panels.tile_meta);
       ImGui::MenuItem("Catalogs & seasons", nullptr, &app.panels.catalogs);
       ImGui::MenuItem("Project", nullptr, &app.panels.project);
@@ -4226,6 +4300,287 @@ void smoke(App& app)
     // Drawn for a frame with the cycles running; back to the map as its cells hold it
     app.view.animate = false;
     break;
+  case 73: {
+    // Sprite sequences, in gft's own format. Run through the editor's own calls rather than only
+    // the model's, because the atlas goes through a second arena, project::resolve and a texture
+    // upload that nothing else in the editor exercises.
+    project::Project& pr = *app.project;
+    if (app.tileset >= pr.tilesets.size() or pr.tilesets[app.tileset].image.empty())
+    {
+      report(app, Status::error("no tileset atlas to cut sprites from"));
+      break;
+    }
+    const std::size_t sheet = project::add_sprite_sheet(pr, "smoke_sprites");
+    if (sheet == project::kNoSpriteSheet)
+    {
+      report(app, Status::error("the sprite sheet was not added"));
+      break;
+    }
+    // The demo atlas, already copied into the project and therefore stored relative to its root
+    pr.sprites[sheet].atlas = pr.tilesets[app.tileset].image;
+    app.sprite.sheet = sheet;
+    app.sprite.open = true;
+    app.animation.open = true;
+
+    const level::FrameGroup groups[] = {
+      {.layout = level::FrameLayout::kGrid, .rect = {0, 0, 16, 16}, .aabb = {4, 10, 8, 6}, .rows = 1, .cols = 4},
+      {.rect = {0, 16, 16, 16}, .aabb = {4, 10, 8, 6}}};
+    if (level::set_sequence(pr.sprites[sheet], "smoke_walk_down", groups, 2) == level::kNoSequence)
+    {
+      report(app, Status::error("the sequence was not cut onto the sheet"));
+      break;
+    }
+    if (level::set_sequence(pr.sprites[sheet], "smoke_walk_up", groups, 1) == level::kNoSequence)
+    {
+      report(app, Status::error("the second sequence was not cut onto the sheet"));
+    }
+    const level::SpriteSheet& cut = pr.sprites[sheet];
+    if (level::frame_count(cut, cut.sequences[0]) != 5)
+    {
+      report(app, Status::error("a grid of four and a single frame did not come to five frames"));
+    }
+    // The fourth frame of a 1x4 row sits three frame-widths along, which is the whole of what a
+    // grid layout means and the one thing a wrong reading gets wrong silently
+    level::SpriteFrame frame;
+    if (!level::sequence_frame(cut, cut.sequences[0], 3, frame) or frame.rect.x != 48 or frame.rect.y != 0)
+    {
+      report(app, Status::error("the grid's frames do not step across the atlas"));
+    }
+    if (project::find_sequence(pr, "smoke_walk_down").sheet != sheet)
+    {
+      report(app, Status::error("a sequence was not found across the project's sheets"));
+    }
+    // The editor-only half: decoded into Memory::sprites, resolved against the project root
+    const SpriteAtlas* atlas = sprite_atlas(app, sheet);
+    if (atlas == nullptr or !atlas->status.ok or !atlas->texture.valid())
+    {
+      report(
+        app,
+        Status::error(format<200>(
+          "the sprite atlas did not load: %s", (atlas == nullptr) ? "no slot" : atlas->status.message.c_str())));
+    }
+    app.project_modified = true;
+    break;
+  }
+  case 74: {
+    // The bindings: a whole row filled from one naming stem, which is what makes a grid of 120
+    // cells bearable, and a cell naming nothing kept red rather than dropped
+    project::Project& pr = *app.project;
+    const std::size_t set = project::add_animation_set(pr, "smoke_animation");
+    if (set == project::kNoAnimationSet)
+    {
+      report(app, Status::error("the animation set was not added"));
+      break;
+    }
+    app.animation.set = set;
+    app.animation.action = level::name_index(level::kActionNames, "Move");
+    app.animation.fill_stem.assign("smoke_walk");
+    fill_animation_row(app, pr.animations[set], app.animation.action, false);
+    // Two of the eight directions have a sequence; the other six name nothing and are left alone
+    if (app.animation.filled != 2 or app.animation.fill_missing != 6)
+    {
+      report(
+        app,
+        Status::error(format<200>(
+          "filling the row bound %zu and missed %zu, expected 2 and 6",
+          app.animation.filled,
+          app.animation.fill_missing)));
+    }
+    const level::AnimationSet& filled = pr.animations[set];
+    const std::size_t down = level::find_binding(filled, "Move", "Down");
+    if (down == level::kNoBinding or filled.bindings[down].entry.frames != std::string_view{"smoke_walk_down"})
+    {
+      report(app, Status::error("the Move/Down cell was not bound from the stem"));
+    }
+    if (level::find_binding(filled, "Move", "Left") != level::kNoBinding)
+    {
+      report(app, Status::error("a direction naming no sequence was bound anyway"));
+    }
+    // A binding naming nothing is a thing to fix, so it is kept and shown rather than emptied
+    if (!level::set_binding(pr.animations[set], "Idle", "Down", level::AnimationEntry{.frames = "smoke_missing"}))
+    {
+      report(app, Status::error("a binding could not be added by hand"));
+    }
+    if (project::find_sequence(pr, "smoke_missing").found())
+    {
+      report(app, Status::error("'smoke_missing' should name nothing"));
+    }
+    // An action this build of lvl has no row for still round-trips, so a gft that gains one loses
+    // nothing in the meantime
+    if (!level::set_binding(pr.animations[set], "Swim", "Left", level::AnimationEntry{.frames = "smoke_walk_up"}))
+    {
+      report(app, Status::error("an unknown action could not be bound"));
+    }
+    if (level::known_binding(pr.animations[set], pr.animations[set].bindings.back()))
+    {
+      report(app, Status::error("'Swim' should not be an action lvl knows"));
+    }
+    app.project_modified = true;
+    break;
+  }
+  case 75: {
+    // Written to disk and read back: the manifest names each sheet's and set's own file, and the
+    // sheet comes back with the frames, boxes and layouts the editor cut
+    project::Project& pr = *app.project;
+    if (app.project_path.empty())
+    {
+      report(app, Status::error("no project manifest to save the sprites into"));
+      break;
+    }
+    file_action(app, FileAction::kSaveProjectAs, app.project_path.c_str());
+    if (!file::exists("smoke_project/sprites/smoke_sprites.sprite.json"))
+    {
+      report(app, Status::error("the sprite sheet was not written into the project's sprites folder"));
+    }
+    if (!file::exists("smoke_project/animation/smoke_animation.animation.json"))
+    {
+      report(app, Status::error("the animation set was not written into the project's animation folder"));
+    }
+    break;
+  }
+  case 76: {
+    // Read back over the sheet of that name rather than beside it, which is what interning buys
+    project::Project& pr = *app.project;
+    const std::size_t before = pr.sprites.size();
+    file_action(app, FileAction::kLoadSpriteSheet, "smoke_project/sprites/smoke_sprites.sprite.json");
+    if (pr.sprites.size() != before)
+    {
+      report(app, Status::error("reading the sheet back left two of it"));
+      break;
+    }
+    const std::size_t sheet = project::find_sprite_sheet(pr, "smoke_sprites");
+    if (sheet == project::kNoSpriteSheet)
+    {
+      report(app, Status::error("the sheet did not come back under its own name"));
+      break;
+    }
+    const level::SpriteSheet& back = pr.sprites[sheet];
+    if (back.sequences.size() != 2 or back.groups.size() != 3)
+    {
+      report(app, Status::error("the sheet did not come back with its sequences and groups"));
+      break;
+    }
+    if (back.groups[0].layout != level::FrameLayout::kGrid or back.groups[0].cols != 4)
+    {
+      report(app, Status::error("the grid layout did not survive the round trip"));
+    }
+    if (back.groups[0].aabb != (level::PixelRect{4, 10, 8, 6}))
+    {
+      report(app, Status::error("the collision box did not survive the round trip"));
+    }
+    // The atlas still resolves, which is what adopting it on import is for
+    const SpriteAtlas* atlas = sprite_atlas(app, sheet);
+    if (atlas == nullptr or !atlas->status.ok)
+    {
+      report(app, Status::error("the sheet read back from the project has no atlas"));
+    }
+    break;
+  }
+  case 77: {
+    // Deleting a sequence through the panel's own confirmed delete leaves every binding naming it
+    // dangling -- which is what makes one deleted by mistake something to put back
+    project::Project& pr = *app.project;
+    const std::size_t set = project::find_animation_set(pr, "smoke_animation");
+    const std::size_t sheet = project::find_sprite_sheet(pr, "smoke_sprites");
+    if (set == project::kNoAnimationSet or sheet == project::kNoSpriteSheet)
+    {
+      report(app, Status::error("the sprite sheet or animation set went away"));
+      break;
+    }
+    const std::size_t down = level::find_binding(pr.animations[set], "Move", "Down");
+    if (down == level::kNoBinding)
+    {
+      report(app, Status::error("the Move/Down binding went away"));
+      break;
+    }
+    // Assigned rather than requested, since request_delete takes "confirmed" from the Shift key
+    app.pending_delete = PendingDelete{
+      .kind = DeleteKind::kSpriteSequence,
+      .index = level::find_sequence(pr.sprites[sheet], "smoke_walk_down"),
+      .owner = sheet,
+      .what = "sequence 'smoke_walk_down'",
+      .confirmed = true};
+    // Selected now so the NEXT frame's Begin returns true: both windows are docked as tabs, and a
+    // window whose tab is not selected draws no body at all -- which is why the busy path below
+    // has to be reached with the window really on screen, as it was when this aborted for real
+    ImGui::SetWindowFocus("Sprite sheets");
+    // process_deletes runs after the panels, so the check is the next step's
+    break;
+  }
+  case 78: {
+    project::Project& pr = *app.project;
+    const std::size_t sheet = project::find_sprite_sheet(pr, "smoke_sprites");
+    const std::size_t set = project::find_animation_set(pr, "smoke_animation");
+    if (sheet == project::kNoSpriteSheet or set == project::kNoAnimationSet)
+    {
+      report(app, Status::error("the sprite sheet or animation set went away"));
+      break;
+    }
+    if (level::find_sequence(pr.sprites[sheet], "smoke_walk_down") != level::kNoSequence)
+    {
+      report(app, Status::error("the sequence was not deleted"));
+    }
+    if (level::validate_sequences(pr.sprites[sheet]) != 0)
+    {
+      report(app, Status::error("deleting a sequence left the sheet's frame table unpacked"));
+    }
+    const std::size_t down = level::find_binding(pr.animations[set], "Move", "Down");
+    if (down == level::kNoBinding)
+    {
+      report(app, Status::error("deleting a sequence also dropped the binding naming it"));
+      break;
+    }
+    if (project::find_sequence(pr, pr.animations[set].bindings[down].entry.frames.view()).found())
+    {
+      report(app, Status::error("the binding still resolves to a sequence that has gone"));
+    }
+    // Both windows are left OPEN and a save job started under them, because the frame AFTER a
+    // smoke step draws the panels: so the next frame draws them while a job is in flight. That is
+    // the one state they are otherwise never drawn in -- and the state in which a window that ends
+    // itself twice (skip_while_busy already ends it) aborts on ImGui's "Calling End() too many
+    // times". Ctrl+S with the Sprite sheets window open is exactly that, so it is checked here.
+    if (!app.sprite.open or !app.animation.open)
+    {
+      report(app, Status::error("the sprite windows should still be open for the save that follows"));
+    }
+    if (!ImGui::FindWindowByName("Sprite sheets")->WasActive)
+    {
+      report(app, Status::error("the Sprite sheets window is not on screen to be drawn while busy"));
+      break;
+    }
+    file_action(app, FileAction::kSaveLevel, "smoke_project/levels/demo.json");
+    if (!busy(app))
+    {
+      report(app, Status::error("the save did not start a job for the window to be drawn under"));
+      break;
+    }
+    // Drawn HERE rather than left to the next frame, because a save of this level finishes before
+    // the frame after it draws anything -- so waiting would not reliably put the window on screen
+    // while a job is in flight. ImGui allows a second Begin/End on a window within one frame (it
+    // appends), and the busy path is one line and an End, so this is the real call in the real
+    // state: a window that ends itself twice aborts right here.
+    sprite_window(app);
+    ImGui::SetWindowFocus("Object animations");
+    break;
+  }
+  case 79: {
+    // The same for the other window, a step later because only one docked tab is selected at once
+    if (!ImGui::FindWindowByName("Object animations")->WasActive)
+    {
+      report(app, Status::error("the Object animations window is not on screen to be drawn while busy"));
+      break;
+    }
+    file_action(app, FileAction::kSaveLevel, "smoke_project/levels/demo.json");
+    if (!busy(app))
+    {
+      report(app, Status::error("the save did not start a job for the window to be drawn under"));
+      break;
+    }
+    animation_window(app);
+    app.sprite.open = false;
+    app.animation.open = false;
+    break;
+  }
   default:
     // Finish through "Save and quit": the editor exits once the save succeeds
     LVL_LOG_INFO() << "Smoke test complete";
@@ -4254,6 +4609,8 @@ void dock_layout(ImGuiID dockspace)
   ImGui::DockBuilderDockWindow("Objects & paths", left_bottom);
   ImGui::DockBuilderDockWindow("Tilesets", right);
   ImGui::DockBuilderDockWindow("Tile groups", right_bottom);
+  ImGui::DockBuilderDockWindow("Sprite sheets", right_bottom);
+  ImGui::DockBuilderDockWindow("Object animations", right_bottom);
   ImGui::DockBuilderDockWindow("Tile metadata", right_bottom);
   ImGui::DockBuilderDockWindow("Catalogs & seasons", right_bottom);
   ImGui::DockBuilderDockWindow("Generate", right_bottom);
@@ -4311,6 +4668,10 @@ void new_level(App& app, const level::Settings& settings)
 {
   // The new level shares nothing with the old one, so its project starts empty too
   project::reset(*app.project);
+  release_sprite_atlases(app);
+  app.sprite.sheet = 0;
+  app.sprite.sequence = 0;
+  app.animation.set = 0;
   level::create_default(*app.level, settings);
   app.undo.clear();
   app.path.clear();
@@ -4492,6 +4853,8 @@ void frame(App& app)
     adjacency_window(app);
   }
   split_window(app);
+  sprite_window(app);
+  animation_window(app);
   if (kWfcUi and app.panels.neighbors)
   {
     neighbors_window(app);
@@ -4656,6 +5019,10 @@ void file_action(App& app, FileAction action, const char* path)
       app.project_path.assign(manifest);
       app.project_modified = false;
       app.tileset = 0;
+      release_sprite_atlases(app);
+      app.sprite.sheet = 0;
+      app.sprite.sequence = 0;
+      app.animation.set = 0;
       remember_recent_file(app, app.project_path.view());
       invalidate_view(app);
       return s;
@@ -4871,6 +5238,70 @@ void file_action(App& app, FileAction action, const char* path)
       }
       return s;
     });
+    break;
+  case FileAction::kLoadSpriteSheet:
+    small_io([&](level::IoContext& ctx) {
+      // The sheet is named after its file, so reading one twice replaces it; either way the window
+      // switches to it, since importing one is how you say which sheet you mean to work on
+      std::size_t index = project::kNoSpriteSheet;
+      const Status s = level::load_sprite_sheet(path, *app.project, ctx, index);
+      if (s.ok)
+      {
+        app.sprite.sheet = index;
+        app.sprite.sequence = 0;
+        // The sheet's atlas path is stored relative to the project it was written in; bring the
+        // image in as a tileset import does, so an import does not leave half the job undone
+        release_sprite_atlases(app);
+        adopt_sprite_atlas(app, path);
+        app.project_modified = true;
+      }
+      return s;
+    });
+    break;
+  case FileAction::kSaveSpriteSheet:
+    small_io([&](level::IoContext& ctx) {
+      if (app.sprite.sheet >= app.project->sprites.size())
+      {
+        return Status::error("no sprite sheet to export");
+      }
+      Status s = level::save_sprite_sheet(path, *app.project, app.sprite.sheet, ctx);
+      if (s.ok)
+      {
+        web::offer_download(path);
+      }
+      return s;
+    });
+    break;
+  case FileAction::kLoadAnimation:
+    small_io([&](level::IoContext& ctx) {
+      std::size_t index = project::kNoAnimationSet;
+      const Status s = level::load_animation_set(path, *app.project, ctx, index);
+      if (s.ok)
+      {
+        app.animation.set = index;
+        app.animation.action = 0;
+        app.animation.direction = 0;
+        app.project_modified = true;
+      }
+      return s;
+    });
+    break;
+  case FileAction::kSaveAnimation:
+    small_io([&](level::IoContext& ctx) {
+      if (app.animation.set >= app.project->animations.size())
+      {
+        return Status::error("no animation set to export");
+      }
+      Status s = level::save_animation_set(path, *app.project, app.animation.set, ctx);
+      if (s.ok)
+      {
+        web::offer_download(path);
+      }
+      return s;
+    });
+    break;
+  case FileAction::kSpriteAtlas:
+    request_import(app, FileAction::kSpriteAtlas, path);
     break;
   case FileAction::kLoadPaths:
     small_io([&](level::IoContext& ctx) {

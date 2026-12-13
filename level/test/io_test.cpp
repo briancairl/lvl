@@ -1167,3 +1167,222 @@ TEST_F(LevelIo, SingleWorkerWorksToo)
   ASSERT_TRUE(load_level(path.c_str(), *pr_b, loaded, ctx).ok);
   expect_equal(*pr_a, original, *pr_b, loaded);
 }
+
+// -------------------------------------------------------------------------------------------------
+// gft's sprite sheets and animation files
+// -------------------------------------------------------------------------------------------------
+
+namespace
+{
+
+/// Writes text straight to a file, for reading one of gft's own files back rather than lvl's
+void put_text(const std::string& path, std::string_view text)
+{
+  ASSERT_TRUE(file::write(path.c_str(), text.data(), text.size()).ok) << path;
+}
+
+}  // namespace
+
+TEST_F(LevelIo, ASpriteSheetRoundTripsInGftsOwnShape)
+{
+  project::reset(*pr_a);
+  const std::size_t sheet = project::add_sprite_sheet(*pr_a, "red");
+  ASSERT_NE(sheet, project::kNoSpriteSheet);
+  pr_a->sprites[sheet].atlas = "assets/atlases/red.png";
+  // A grid with per-frame speeds and a sorting box, and a single frame beside it: between them they
+  // use every field gft's format has
+  const FrameGroup groups[] = {
+    {.layout = FrameLayout::kGrid,
+     .rect = {0, 64, 64, 64},
+     .aabb = {28, 34, 8, 6},
+     .flip_x = true,
+     .sorting = {-32.0F, 32.0F, -64.0F, 32.0F},
+     .has_sorting = true,
+     .rows = 1,
+     .cols = 4,
+     .start = 1,
+     .speeds_first = 0,
+     .speeds_count = 3},
+    {.rect = {0, 0, 64, 64}, .aabb = {0, 0, 64, 64}, .flip_y = true, .speed = 1.0F, .has_speed = true}};
+  const float speeds[] = {0.0F, 0.5F, 0.25F};
+  ASSERT_NE(set_sequence(pr_a->sprites[sheet], "red_walk_down", groups, 2, speeds, 3), kNoSequence);
+
+  const std::string path = temp("sheet.sprite.json");
+  ASSERT_TRUE(save_sprite_sheet(path.c_str(), *pr_a, sheet, ctx).ok);
+
+  project::reset(*pr_b);
+  std::size_t back = project::kNoSpriteSheet;
+  ASSERT_TRUE(load_sprite_sheet(path.c_str(), *pr_b, ctx, back).ok);
+  ASSERT_NE(back, project::kNoSpriteSheet);
+  const SpriteSheet& in = pr_b->sprites[back];
+  // The name is the file's, since gft's format carries none
+  EXPECT_EQ(in.name, std::string_view{"sheet"});
+  EXPECT_EQ(in.atlas, std::string_view{"assets/atlases/red.png"});
+  ASSERT_EQ(in.sequences.size(), 1U);
+  ASSERT_EQ(in.groups.size(), 2U);
+  EXPECT_EQ(in.groups[0].layout, FrameLayout::kGrid);
+  EXPECT_EQ(in.groups[0].start, 1);
+  EXPECT_EQ(in.groups[0].stop, 0);
+  EXPECT_TRUE(in.groups[0].flip_x);
+  EXPECT_TRUE(in.groups[0].has_sorting);
+  EXPECT_FLOAT_EQ(in.groups[0].sorting.y_offset_max, 32.0F);
+  EXPECT_FALSE(in.groups[0].has_speed);
+  ASSERT_EQ(in.groups[0].speeds_count, 3U);
+  EXPECT_FLOAT_EQ(in.speeds[in.groups[0].speeds_first + 1], 0.5F);
+  EXPECT_EQ(in.groups[1].layout, FrameLayout::kSingle);
+  EXPECT_TRUE(in.groups[1].flip_y);
+  EXPECT_TRUE(in.groups[1].has_speed);
+  EXPECT_FALSE(in.groups[1].has_sorting);
+  // start skips one of the four, so the grid is three frames and the single makes four
+  EXPECT_EQ(frame_count(in, in.sequences[0]), 4U);
+
+  // Re-reading it over the sheet of that name replaces it rather than appending to it
+  std::size_t again = project::kNoSpriteSheet;
+  ASSERT_TRUE(load_sprite_sheet(path.c_str(), *pr_b, ctx, again).ok);
+  EXPECT_EQ(again, back);
+  EXPECT_EQ(pr_b->sprites.size(), 1U);
+  EXPECT_EQ(pr_b->sprites[back].groups.size(), 2U);
+}
+
+TEST_F(LevelIo, OneOfGftsOwnSpriteSheetsReadsUnchanged)
+{
+  // Byte for byte one of gft's assets/sprites files: no "format" or "version" key, a "grid" group
+  // with its frames under "data", and the single-frame form with no "type" at all
+  const std::string path = temp("front_movement.json");
+  put_text(path, R"({
+  "atlas": "assets/sprites/red/front_movement.png",
+  "sequences": {
+    "red_idle_down": [
+      {"type": "grid", "layout": {"rows": 1, "cols": 6},
+       "data": {"rect": {"x": 0, "y": 0, "w": 64, "h": 64},
+                "aabb": {"x": 28, "y": 34, "w": 8, "h": 6},
+                "flags": {"flip_x": false, "flip_y": false}}}
+    ],
+    "red_stop_down": [
+      {"rect": {"x": 0, "y": 192, "w": 64, "h": 64}, "aabb": {"x": 28, "y": 34, "w": 8, "h": 6},
+       "flags": {"flip_x": false, "flip_y": false}, "speed": 1.0}
+    ]
+  }
+})");
+  project::reset(*pr_a);
+  std::size_t sheet = project::kNoSpriteSheet;
+  ASSERT_TRUE(load_sprite_sheet(path.c_str(), *pr_a, ctx, sheet).ok);
+  const SpriteSheet& in = pr_a->sprites[sheet];
+  EXPECT_EQ(in.name, std::string_view{"front_movement"});
+  ASSERT_EQ(in.sequences.size(), 2U);
+  const std::size_t idle = find_sequence(in, "red_idle_down");
+  ASSERT_NE(idle, kNoSequence);
+  EXPECT_EQ(frame_count(in, in.sequences[idle]), 6U);
+  // The sixth frame of a 1x6 row sits five frame-widths along, which is the whole of what the grid
+  // layout means and the one thing a wrong reading would get wrong silently
+  SpriteFrame frame;
+  ASSERT_TRUE(sequence_frame(in, in.sequences[idle], 5, frame));
+  EXPECT_EQ(frame.rect, (PixelRect{320, 0, 64, 64}));
+  EXPECT_EQ(frame.aabb, (PixelRect{28, 34, 8, 6}));
+  EXPECT_FALSE(sequence_frame(in, in.sequences[idle], 6, frame));
+
+  const std::size_t stop = find_sequence(in, "red_stop_down");
+  ASSERT_NE(stop, kNoSequence);
+  EXPECT_EQ(frame_count(in, in.sequences[stop]), 1U);
+  ASSERT_TRUE(sequence_frame(in, in.sequences[stop], 0, frame));
+  EXPECT_FLOAT_EQ(frame.speed, 1.0F);
+}
+
+TEST_F(LevelIo, AnAnimationSetRoundTripsAndKeepsAnActionLvlDoesNotKnow)
+{
+  project::reset(*pr_a);
+  const std::size_t set = project::add_animation_set(*pr_a, "red");
+  ASSERT_NE(set, project::kNoAnimationSet);
+  AnimationSet& out = pr_a->animations[set];
+  out.has_preview = true;
+  out.preview.frames = "red_idle_down";
+  ASSERT_TRUE(set_binding(out, "Move", "Down", AnimationEntry{.frames = "red_walk_down"}));
+  ASSERT_TRUE(set_binding(
+    out,
+    "Stopping",
+    "UpRight",
+    AnimationEntry{.frames = "red_stop_up_right", .reversed = true, .frame_multiplier = 2, .frame_tint = 0xFF00FF00U}));
+  // An action a later gft gained: lvl has no row for it, and must still not lose it
+  ASSERT_TRUE(set_binding(out, "Swim", "Left", AnimationEntry{.frames = "red_swim_left"}));
+
+  const std::string path = temp("red.animation.json");
+  ASSERT_TRUE(save_animation_set(path.c_str(), *pr_a, set, ctx).ok);
+
+  project::reset(*pr_b);
+  std::size_t back = project::kNoAnimationSet;
+  ASSERT_TRUE(load_animation_set(path.c_str(), *pr_b, ctx, back).ok);
+  const AnimationSet& in = pr_b->animations[back];
+  EXPECT_EQ(in.name, std::string_view{"red"});
+  EXPECT_EQ(in.kind, AnimationKind::kObject);
+  EXPECT_TRUE(in.has_preview);
+  EXPECT_EQ(in.preview.frames, std::string_view{"red_idle_down"});
+  ASSERT_EQ(in.bindings.size(), 3U);
+
+  const std::size_t move = find_binding(in, "Move", "Down");
+  ASSERT_NE(move, kNoBinding);
+  EXPECT_TRUE(in.bindings[move].entry.terse());
+  EXPECT_TRUE(known_binding(in, in.bindings[move]));
+
+  const std::size_t stopping = find_binding(in, "Stopping", "UpRight");
+  ASSERT_NE(stopping, kNoBinding);
+  EXPECT_TRUE(in.bindings[stopping].entry.reversed);
+  EXPECT_EQ(in.bindings[stopping].entry.frame_multiplier, 2U);
+  EXPECT_EQ(in.bindings[stopping].entry.frame_tint, 0xFF00FF00U);
+
+  const std::size_t swim = find_binding(in, "Swim", "Left");
+  ASSERT_NE(swim, kNoBinding);
+  EXPECT_EQ(in.bindings[swim].entry.frames, std::string_view{"red_swim_left"});
+  EXPECT_FALSE(known_binding(in, in.bindings[swim]));
+}
+
+TEST_F(LevelIo, AStaticAnimationSetIsToldFromAnObjectsByItsOwnKeys)
+{
+  // gft's assets/animation/brown_door.json: activity states holding an entry each, rather than
+  // actions holding a direction each. Which shape a file is follows from its keys, since the two
+  // differ in depth and nothing in the file says which it is.
+  const std::string path = temp("brown_door.json");
+  put_text(path, R"({
+  "preview": {"frames": "poke_brown_door_with_window_closed", "reversed": false},
+  "animations": {
+    "Active": {"frames": "poke_brown_door_with_window_open", "reversed": false},
+    "Inactive": {"frames": "poke_brown_door_with_window_closed", "reversed": false},
+    "TransitionToInactive": {"frames": "poke_brown_door_with_window_opening", "reversed": true}
+  }
+})");
+  project::reset(*pr_a);
+  std::size_t set = project::kNoAnimationSet;
+  ASSERT_TRUE(load_animation_set(path.c_str(), *pr_a, ctx, set).ok);
+  {
+    const AnimationSet& in = pr_a->animations[set];
+    EXPECT_EQ(in.kind, AnimationKind::kStatic);
+    ASSERT_EQ(in.bindings.size(), 3U);
+    const std::size_t off = find_binding(in, "TransitionToInactive", "");
+    ASSERT_NE(off, kNoBinding);
+    EXPECT_TRUE(in.bindings[off].entry.reversed);
+    EXPECT_TRUE(known_binding(in, in.bindings[off]));
+    EXPECT_EQ(in.preview.frames, std::string_view{"poke_brown_door_with_window_closed"});
+  }
+  // It is written back in the same shape, so saving a static set does not turn it into an object's
+  const std::string again = temp("brown_door-again.json");
+  ASSERT_TRUE(save_animation_set(again.c_str(), *pr_a, set, ctx).ok);
+  project::reset(*pr_b);
+  std::size_t back = project::kNoAnimationSet;
+  ASSERT_TRUE(load_animation_set(again.c_str(), *pr_b, ctx, back).ok);
+  EXPECT_EQ(pr_b->animations[back].kind, AnimationKind::kStatic);
+  EXPECT_NE(find_binding(pr_b->animations[back], "Active", ""), kNoBinding);
+}
+
+TEST_F(LevelIo, AFileThatIsNeitherKindIsRefused)
+{
+  const std::string path = temp("not-a-sheet.json");
+  put_text(path, R"({"atlas": "a.png"})");
+  project::reset(*pr_a);
+  std::size_t sheet = project::kNoSpriteSheet;
+  EXPECT_FALSE(load_sprite_sheet(path.c_str(), *pr_a, ctx, sheet).ok);
+  std::size_t set = project::kNoAnimationSet;
+  EXPECT_FALSE(load_animation_set(path.c_str(), *pr_a, ctx, set).ok);
+  // A frame group of a type lvl does not know is frames it would silently drop, so it is refused
+  const std::string odd = temp("odd-type.json");
+  put_text(odd, R"({"atlas":"a.png","sequences":{"a":[{"type":"spiral","rect":{"w":1,"h":1}}]}})");
+  EXPECT_FALSE(load_sprite_sheet(odd.c_str(), *pr_a, ctx, sheet).ok);
+}

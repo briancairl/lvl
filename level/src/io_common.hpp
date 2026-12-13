@@ -301,6 +301,24 @@ inline void progress_advance(IoContext& ctx)
   }
 }
 
+/// Writes a whole JSON document built by <code>build(Json&)</code> using worker 0
+template <typename BuildFn> Status write_document(const char* path, IoContext& ctx, BuildFn&& build)
+{
+  return with_json(ctx.workers[0], [&](IoWorker&) { return json::write_file(path, build, 2); });
+}
+
+/// Reads a whole JSON document with <code>read(json::Reader&, const Json&)</code> using worker 0
+template <typename ReadFn> Status read_document(const char* path, IoContext& ctx, ReadFn&& read)
+{
+  return with_json(ctx.workers[0], [&](IoWorker&) {
+    return json::read_file(path, [&](const Json& j) {
+      json::Reader r;
+      read(r, j);
+      return r.status;
+    });
+  });
+}
+
 // JSON format (io_json.cpp)
 Status save_level_json(
   const char* path,
@@ -316,6 +334,10 @@ Status save_wfc_json(const char* path, const project::Project& project, std::siz
 Status load_wfc_json(const char* path, project::Project& project, IoContext& ctx, std::size_t& index);
 Status save_scatter_json(const char* path, const project::Project& project, std::size_t index, IoContext& ctx);
 Status load_scatter_json(const char* path, project::Project& project, IoContext& ctx, std::size_t& index);
+Status save_sprite_sheet_json(const char* path, const project::Project& project, std::size_t index, IoContext& ctx);
+Status load_sprite_sheet_json(const char* path, project::Project& project, IoContext& ctx, std::size_t& index);
+Status save_animation_set_json(const char* path, const project::Project& project, std::size_t index, IoContext& ctx);
+Status load_animation_set_json(const char* path, project::Project& project, IoContext& ctx, std::size_t& index);
 Status save_paths_json(const char* path, const Level& level, IoContext& ctx);
 Status load_paths_json(const char* path, Level& level, IoContext& ctx);
 

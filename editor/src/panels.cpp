@@ -1001,39 +1001,6 @@ void overlay_tooltip(const App& app, const TileSet& ts, TileIndex tile)
 bool g_group_boxes = true;
 
 /**
- * @brief The colors a group's box is drawn in
- *
- * A fixed set rather than a hue off the hash: eight colors chosen to be told apart at the size of
- * a tile, and **none of them the selection's yellow**, which is drawn over the same tiles.
- */
-constexpr std::array<ImU32, 8> kGroupColors = {
-  IM_COL32(90, 200, 255, 255),
-  IM_COL32(255, 120, 190, 255),
-  IM_COL32(120, 230, 140, 255),
-  IM_COL32(255, 140, 90, 255),
-  IM_COL32(180, 150, 255, 255),
-  IM_COL32(90, 220, 215, 255),
-  IM_COL32(230, 130, 255, 255),
-  IM_COL32(150, 190, 90, 255)};
-
-/**
- * @brief The color group <code>name</code> is boxed in
- *
- * It follows the name rather than the group's index, so a group keeps its color when another is
- * added before it or removed -- which is what makes the box worth reading as an identity.
- */
-ImU32 group_color(std::string_view name)
-{
-  // FNV-1a, as the binary chunks use
-  std::uint32_t hash = 2166136261U;
-  for (const char c : name)
-  {
-    hash = (hash ^ static_cast<std::uint32_t>(static_cast<std::uint8_t>(c))) * 16777619U;
-  }
-  return kGroupColors[hash % kGroupColors.size()];
-}
-
-/**
  * @brief Draws each tile group's tiles as one box in the group's own color, labelled with its name
  *
  * Which tiles a group is made of is otherwise only visible by picking the group in the Tile groups
@@ -1059,7 +1026,7 @@ void group_boxes(
   {
     const TileIndex* cells = group_cells_of(ts, group);
     const std::size_t count = group.size.count();
-    const ImU32 color = group_color(group.name.view());
+    const ImU32 color = name_color(group.name.view());
     const auto member = [&](int tile) {
       if (tile < 0)
       {
@@ -2301,6 +2268,105 @@ void project_panel(App& app)
   {
     project::add_rules(pr, format<64>("rules_%zu", pr.rules.size() + 1));
     app.project_modified = true;
+  }
+
+  // The sprites are the project's for the reason the tilesets are: they are the art the whole world
+  // is drawn from. They are written in gft's own format, so each one is named after its file.
+  ImGui::SeparatorText("Sprite sheets");
+  for (std::size_t i = 0; i < pr.sprites.size(); ++i)
+  {
+    const level::SpriteSheet& sheet = pr.sprites[i];
+    ImGui::PushID("sprites");
+    ImGui::PushID(static_cast<int>(i));
+    if (delete_button("Delete sprite sheet"))
+    {
+      request_delete(
+        app,
+        PendingDelete{
+          .kind = DeleteKind::kSpriteSheet,
+          .index = i,
+          .what = format<128>("sprite sheet '%s'", sheet.name.c_str()),
+          .detail = "Every animation binding naming one of its sequences is left dangling."});
+    }
+    ImGui::SameLine();
+    if (ImGui::SmallButton("Open"))
+    {
+      app.sprite.open = true;
+      app.sprite.sheet = i;
+      app.sprite.sequence = 0;
+    }
+    ImGui::SameLine();
+    ImGui::Text(
+      "%s  %zu sequence(s)  %s",
+      sheet.name.c_str(),
+      sheet.sequences.size(),
+      sheet.atlas.empty() ? "(no atlas)" : sheet.atlas.c_str());
+    const bool outside =
+      !sheet.atlas.empty() and !app.project_path.empty() and !project::is_inside(pr.root.view(), sheet.atlas.view());
+    if (outside)
+    {
+      ImGui::SameLine();
+      ImGui::PushStyleColor(ImGuiCol_Text, ImVec4{0.95F, 0.80F, 0.40F, 1.0F});
+      ImGui::TextUnformatted("outside the project");
+      ImGui::PopStyleColor();
+      ImGui::SameLine();
+      if (ImGui::SmallButton("Copy in"))
+      {
+        app.sprite.sheet = i;
+        copy_asset_into_project(app, FileAction::kSpriteAtlas, sheet.atlas.view());
+      }
+    }
+    ImGui::PopID();
+    ImGui::PopID();
+  }
+  if (pr.sprites.empty())
+  {
+    ImGui::TextDisabled("None; make or import one in Sprite sheets");
+  }
+  else if (std::size_t second = project::kNoSpriteSheet; !project::duplicate_sequence(pr, &second).empty())
+  {
+    // A sequence name is global to the game, so two sheets claiming one is an assert in gft
+    ImGui::TextColored(
+      ImVec4{1.0F, 0.45F, 0.4F, 1.0F},
+      "'%s' is defined by two sheets ('%s' repeats it)",
+      project::duplicate_sequence(pr).c_str(),
+      pr.sprites[second].name.c_str());
+  }
+
+  ImGui::SeparatorText("Animations");
+  for (std::size_t i = 0; i < pr.animations.size(); ++i)
+  {
+    const level::AnimationSet& set = pr.animations[i];
+    ImGui::PushID("animations");
+    ImGui::PushID(static_cast<int>(i));
+    if (delete_button("Delete animation set"))
+    {
+      request_delete(
+        app,
+        PendingDelete{
+          .kind = DeleteKind::kAnimationSet,
+          .index = i,
+          .what = format<128>("animation set '%s'", set.name.c_str()),
+          .detail = "Its file is left on disk; nothing else in the project points at it."});
+    }
+    ImGui::SameLine();
+    if (ImGui::SmallButton("Open"))
+    {
+      app.animation.open = true;
+      app.animation.set = i;
+    }
+    ImGui::SameLine();
+    ImGui::Text(
+      "%s  %zu binding(s)  %s",
+      set.name.c_str(),
+      set.bindings.size(),
+      (set.kind == level::AnimationKind::kStatic) ? "static" : "object");
+    ImGui::PopID();
+    ImGui::PopID();
+  }
+  if (pr.animations.empty())
+  {
+    ImGui::TextDisabled("None; make or import one in Object animations");
   }
   ImGui::End();
 }

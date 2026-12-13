@@ -31,6 +31,7 @@
 #include "lvl/core/status.hpp"
 #include "lvl/level/auto_tile_rules.hpp"
 #include "lvl/level/level.hpp"
+#include "lvl/level/sprite.hpp"
 #include "lvl/level/step_rules.hpp"
 #include "lvl/level/tileset.hpp"
 #include "lvl/level/types.hpp"
@@ -61,6 +62,14 @@ inline constexpr std::size_t kMaxScatterProfiles = 64;
 inline constexpr std::size_t kMaxScatterObjects = 1024;
 
 inline constexpr std::size_t kNoScatterProfile = static_cast<std::size_t>(-1);
+
+/// Most sprite sheets a project may hold
+inline constexpr std::size_t kMaxSpriteSheets = 64;
+/// Most animation sets a project may hold
+inline constexpr std::size_t kMaxAnimationSets = 64;
+
+inline constexpr std::size_t kNoSpriteSheet = static_cast<std::size_t>(-1);
+inline constexpr std::size_t kNoAnimationSet = static_cast<std::size_t>(-1);
 
 /// Returned by <code>find_rules</code> when there is no rule set of that name
 inline constexpr std::size_t kNoRules = static_cast<std::size_t>(-1);
@@ -285,6 +294,9 @@ struct Project
   memory::Vector<Path> rule_files;
   /// Where each scatter profile's own file lives, relative to the root; parallel to <code>scatter</code>
   memory::Vector<Path> scatter_files;
+  /// Where each sprite sheet's and animation set's file lives; parallel to the two below
+  memory::Vector<Path> sprite_files;
+  memory::Vector<Path> animation_files;
 
   /// Member levels, in the order the project lists them
   memory::Vector<LevelEntry> levels;
@@ -295,7 +307,74 @@ struct Project
   memory::Vector<ScatterProfile> scatter;
   /// Every profile's objects, back to back in the order the profiles are listed
   memory::Vector<ScatterObject> scatter_objects;
+
+  /**
+   * @brief The animated sprites its objects are drawn with, in the order the manifest lists them
+   *
+   * Sprites belong to the project for the same reason the tilesets do: they are the art the whole
+   * world is drawn from, not something one level owns. They are gft's own files (see
+   * level/sprite.hpp), so a sheet's and a set's name is its file name's stem rather than a field of
+   * the file -- renaming one is saving it under another name.
+   */
+  level::SpriteSheets sprites;
+  level::AnimationSets animations;
 };
+
+/// Index of the sprite sheet named <code>name</code>, or <code>kNoSpriteSheet</code>
+[[nodiscard]] std::size_t find_sprite_sheet(const Project& project, std::string_view name);
+
+/// Adds an empty sprite sheet named <code>name</code>; returns its index, or <code>kNoSpriteSheet</code>
+std::size_t add_sprite_sheet(Project& project, std::string_view name);
+
+/**
+ * @brief The sheet named <code>name</code>, emptied, or a new one
+ *
+ * What reading a file does: reading the same sheet twice replaces it rather than leaving two, and
+ * the file's sequences are what it has rather than the file's on top of what was there.
+ */
+std::size_t intern_sprite_sheet(Project& project, std::string_view name);
+
+/// Removes sprite sheet <code>index</code> and the file entry parallel to it
+void remove_sprite_sheet(Project& project, std::size_t index);
+
+/// Index of the animation set named <code>name</code>, or <code>kNoAnimationSet</code>
+[[nodiscard]] std::size_t find_animation_set(const Project& project, std::string_view name);
+
+/// Adds an empty animation set named <code>name</code>; returns its index, or <code>kNoAnimationSet</code>
+std::size_t add_animation_set(Project& project, std::string_view name);
+
+/// The set named <code>name</code>, emptied, or a new one (see <code>intern_sprite_sheet</code>)
+std::size_t intern_animation_set(Project& project, std::string_view name);
+
+/// Removes animation set <code>index</code> and the file entry parallel to it
+void remove_animation_set(Project& project, std::size_t index);
+
+/// Where a sequence lives: which sheet holds it and which of that sheet's sequences it is
+struct SequenceRef
+{
+  std::size_t sheet = kNoSpriteSheet;
+  std::size_t sequence = level::kNoSequence;
+
+  [[nodiscard]] bool found() const { return sheet != kNoSpriteSheet; }
+};
+
+/**
+ * @brief The sequence named <code>name</code>, searched across every sheet
+ *
+ * A sequence's name is global to the game -- gft keys one cache on it for the whole scene -- so an
+ * animation binding names a sequence and not a sheet, and this is the only correct way to resolve
+ * one.
+ */
+[[nodiscard]] SequenceRef find_sequence(const Project& project, std::string_view name);
+
+/**
+ * @brief The first sequence name two sheets both define, or an empty name
+ *
+ * gft <i>asserts</i> on a second sheet claiming a name the first already has, so this is reported
+ * in the editor rather than left to crash the game. <code>second</code> is set to the sheet that
+ * repeats it.
+ */
+[[nodiscard]] Name duplicate_sequence(const Project& project, std::size_t* second = nullptr);
 
 /// Index of the scatter profile named <code>name</code>, or <code>kNoScatterProfile</code>
 [[nodiscard]] std::size_t find_scatter(const Project& project, std::string_view name);

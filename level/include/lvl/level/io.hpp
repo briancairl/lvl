@@ -152,6 +152,35 @@ Status save_scatter(const char* path, const project::Project& project, std::size
  */
 Status load_scatter(const char* path, project::Project& project, IoContext& ctx, std::size_t& index);
 
+/**
+ * @brief Saves sprite sheet <code>index</code> in gft's own sprite format
+ *
+ * Unlike every other part of a project this is not an lvl format: it is the file gft already reads,
+ * carrying no "format" or "version" key, so what lvl writes is what a person would have written by
+ * hand. There is therefore no binary counterpart -- gft reads only JSON.
+ */
+Status save_sprite_sheet(const char* path, const project::Project& project, std::size_t index, IoContext& ctx);
+
+/**
+ * @brief Reads a gft sprite sheet into the project, and says which sheet it landed in
+ *
+ * The format has no name field, so the sheet is named after its file: reading the same file twice
+ * replaces the sheet rather than leaving two.
+ */
+Status load_sprite_sheet(const char* path, project::Project& project, IoContext& ctx, std::size_t& index);
+
+/// Saves animation set <code>index</code> in gft's own animation format (see save_sprite_sheet)
+Status save_animation_set(const char* path, const project::Project& project, std::size_t index, IoContext& ctx);
+
+/**
+ * @brief Reads a gft animation file into the project, and says which set it landed in
+ *
+ * Whether it holds an object's actions or a static object's activity states follows from its own
+ * keys, since the two shapes differ in depth. A binding naming an action or direction this build of
+ * lvl does not know is kept as the file had it rather than dropped.
+ */
+Status load_animation_set(const char* path, project::Project& project, IoContext& ctx, std::size_t& index);
+
 /// Saves the level's path graphs (graphs, nodes and edges)
 Status save_paths(const char* path, const Level& level, IoContext& ctx);
 

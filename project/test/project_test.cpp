@@ -1292,3 +1292,180 @@ TEST(Manifest, RefusesToWriteABinaryManifest)
   // The manifest is always JSON (see io.hpp); a .lvlb path is a mistake, not a format choice
   EXPECT_FALSE(project::save_project((root + "/project.lvlb").c_str(), p, f.ctx).ok);
 }
+
+// -------------------------------------------------------------------------------------------------
+// Sprite sheets and animation sets
+// -------------------------------------------------------------------------------------------------
+
+TEST(Sprites, SheetsAreFoundAddedAndInternedByName)
+{
+  Fixture f;
+  project::Project p{f.project_arena};
+  EXPECT_TRUE(p.sprites.empty());
+  const std::size_t red = project::add_sprite_sheet(p, "red");
+  const std::size_t blue = project::add_sprite_sheet(p, "blue");
+  ASSERT_EQ(red, 0U);
+  ASSERT_EQ(blue, 1U);
+  EXPECT_EQ(project::find_sprite_sheet(p, "blue"), blue);
+  EXPECT_EQ(project::find_sprite_sheet(p, "nothing"), project::kNoSpriteSheet);
+  // A name already taken, and no name at all, are both refused
+  EXPECT_EQ(project::add_sprite_sheet(p, "red"), project::kNoSpriteSheet);
+  EXPECT_EQ(project::add_sprite_sheet(p, ""), project::kNoSpriteSheet);
+
+  const level::FrameGroup group{.layout = level::FrameLayout::kGrid, .rect = {0, 0, 64, 64}, .rows = 1, .cols = 6};
+  ASSERT_NE(level::set_sequence(p.sprites[red], "red_walk_down", &group, 1), level::kNoSequence);
+  EXPECT_EQ(p.sprites[red].sequences.size(), 1U);
+
+  // Interning is what reading a file does: the same name comes back emptied, ready to be refilled,
+  // so reading one twice does not leave two sheets or the file's frames on top of what was there
+  EXPECT_EQ(project::intern_sprite_sheet(p, "red"), red);
+  EXPECT_TRUE(p.sprites[red].sequences.empty());
+  EXPECT_TRUE(p.sprites[red].groups.empty());
+  EXPECT_EQ(p.sprites.size(), 2U);
+  EXPECT_EQ(project::intern_sprite_sheet(p, "green"), 2U);
+
+  project::remove_sprite_sheet(p, blue);
+  ASSERT_EQ(p.sprites.size(), 2U);
+  EXPECT_EQ(p.sprites[0].name, std::string_view{"red"});
+  EXPECT_EQ(p.sprites[1].name, std::string_view{"green"});
+}
+
+TEST(Sprites, ASequenceIsFoundAcrossEverySheetAndADuplicateIsReported)
+{
+  Fixture f;
+  project::Project p{f.project_arena};
+  const std::size_t red = project::add_sprite_sheet(p, "red");
+  const std::size_t blue = project::add_sprite_sheet(p, "blue");
+  const level::FrameGroup group{.rect = {0, 0, 32, 32}};
+  ASSERT_NE(level::set_sequence(p.sprites[red], "red_idle_down", &group, 1), level::kNoSequence);
+  ASSERT_NE(level::set_sequence(p.sprites[blue], "blue_idle_down", &group, 1), level::kNoSequence);
+
+  // A binding names a sequence, not a sheet, because gft keys one cache on the name for the whole
+  // scene -- so the lookup has to search every sheet
+  const project::SequenceRef found = project::find_sequence(p, "blue_idle_down");
+  ASSERT_TRUE(found.found());
+  EXPECT_EQ(found.sheet, blue);
+  EXPECT_EQ(found.sequence, 0U);
+  EXPECT_FALSE(project::find_sequence(p, "nothing").found());
+  EXPECT_TRUE(project::duplicate_sequence(p).empty());
+
+  // Two sheets defining one name is an assert in gft, so it is reported here instead
+  ASSERT_NE(level::set_sequence(p.sprites[blue], "red_idle_down", &group, 1), level::kNoSequence);
+  std::size_t second = project::kNoSpriteSheet;
+  EXPECT_EQ(project::duplicate_sequence(p, &second), std::string_view{"red_idle_down"});
+  EXPECT_EQ(second, blue);
+}
+
+TEST(Sprites, AnimationSetsAreFoundAddedAndInternedByName)
+{
+  Fixture f;
+  project::Project p{f.project_arena};
+  const std::size_t red = project::add_animation_set(p, "red");
+  ASSERT_EQ(red, 0U);
+  EXPECT_EQ(project::find_animation_set(p, "red"), red);
+  EXPECT_EQ(project::add_animation_set(p, "red"), project::kNoAnimationSet);
+  EXPECT_EQ(project::add_animation_set(p, ""), project::kNoAnimationSet);
+
+  ASSERT_TRUE(level::set_binding(p.animations[red], "Move", "Down", level::AnimationEntry{.frames = "red_walk_down"}));
+  p.animations[red].has_preview = true;
+  EXPECT_EQ(project::intern_animation_set(p, "red"), red);
+  EXPECT_TRUE(p.animations[red].bindings.empty());
+  EXPECT_FALSE(p.animations[red].has_preview);
+
+  project::remove_animation_set(p, red);
+  EXPECT_TRUE(p.animations.empty());
+}
+
+TEST(Sprites, TheManifestNamesEachSheetsAndSetsOwnFile)
+{
+  const std::string root = temp_dir("lvl-sprite-manifest");
+  const std::string manifest = root + "/project.json";
+  {
+    Fixture f;
+    project::Project p{f.project_arena};
+    project::create_default(p, "world", root);
+    const std::size_t red = project::add_sprite_sheet(p, "red");
+    ASSERT_NE(red, project::kNoSpriteSheet);
+    p.sprites[red].atlas = "assets/atlases/red.png";
+    const level::FrameGroup groups[] = {
+      {.layout = level::FrameLayout::kGrid,
+       .rect = {0, 64, 64, 64},
+       .aabb = {28, 34, 8, 6},
+       .rows = 1,
+       .cols = 6,
+       .speeds_first = 0,
+       .speeds_count = 6},
+      {.rect = {0, 0, 64, 64}, .aabb = {28, 34, 8, 6}, .speed = 1.5F, .has_speed = true}};
+    const float speeds[] = {0.0F, 0.0F, 0.5F, 0.1F, 0.0F, 0.0F};
+    ASSERT_NE(level::set_sequence(p.sprites[red], "red_walk_down", groups, 2, speeds, 6), level::kNoSequence);
+
+    const std::size_t set = project::add_animation_set(p, "red");
+    ASSERT_NE(set, project::kNoAnimationSet);
+    ASSERT_TRUE(
+      level::set_binding(p.animations[set], "Move", "Down", level::AnimationEntry{.frames = "red_walk_down"}));
+    ASSERT_TRUE(level::set_binding(
+      p.animations[set], "Idle", "Up", level::AnimationEntry{.frames = "red_walk_down", .frame_multiplier = 4}));
+    ASSERT_TRUE(project::save_project(manifest.c_str(), p, f.ctx).ok);
+  }
+  // Each part got its own file in the folder its kind belongs in, named after the part
+  EXPECT_TRUE(exists(root + "/sprites/red.sprite.json"));
+  EXPECT_TRUE(exists(root + "/animation/red.animation.json"));
+  {
+    Fixture f;
+    project::Project p{f.project_arena};
+    ASSERT_TRUE(project::load_project(manifest.c_str(), p, f.ctx).ok);
+    ASSERT_EQ(p.sprites.size(), 1U);
+    const level::SpriteSheet& sheet = p.sprites[0];
+    // The sheet's name is its file's, since gft's format carries none
+    EXPECT_EQ(sheet.name, std::string_view{"red"});
+    EXPECT_EQ(sheet.atlas, std::string_view{"assets/atlases/red.png"});
+    ASSERT_EQ(sheet.sequences.size(), 1U);
+    EXPECT_EQ(sheet.sequences[0].name, std::string_view{"red_walk_down"});
+    ASSERT_EQ(sheet.groups.size(), 2U);
+    EXPECT_EQ(sheet.groups[0].layout, level::FrameLayout::kGrid);
+    EXPECT_EQ(sheet.groups[0].cols, 6);
+    EXPECT_EQ(sheet.groups[0].aabb, (level::PixelRect{28, 34, 8, 6}));
+    ASSERT_EQ(sheet.groups[0].speeds_count, 6U);
+    EXPECT_FLOAT_EQ(sheet.speeds[sheet.groups[0].speeds_first + 2], 0.5F);
+    EXPECT_EQ(sheet.groups[1].layout, level::FrameLayout::kSingle);
+    EXPECT_TRUE(sheet.groups[1].has_speed);
+    EXPECT_FLOAT_EQ(sheet.groups[1].speed, 1.5F);
+    // A grid of six and a single is seven frames in all
+    EXPECT_EQ(level::frame_count(sheet, sheet.sequences[0]), 7U);
+
+    ASSERT_EQ(p.animations.size(), 1U);
+    const level::AnimationSet& set = p.animations[0];
+    EXPECT_EQ(set.kind, level::AnimationKind::kObject);
+    ASSERT_EQ(set.bindings.size(), 2U);
+    const std::size_t idle = level::find_binding(set, "Idle", "Up");
+    ASSERT_NE(idle, level::kNoBinding);
+    EXPECT_EQ(set.bindings[idle].entry.frame_multiplier, 4U);
+    EXPECT_NE(level::find_binding(set, "Move", "Down"), level::kNoBinding);
+    EXPECT_EQ(level::find_binding(set, "Move", "Up"), level::kNoBinding);
+    EXPECT_EQ(p.sprite_files[0], std::string_view{"sprites/red.sprite.json"});
+    EXPECT_EQ(p.animation_files[0], std::string_view{"animation/red.animation.json"});
+  }
+}
+
+TEST(Sprites, TwoFilesHoldingASheetOfOneNameRefuseTheProject)
+{
+  const std::string root = temp_dir("lvl-sprite-clash");
+  // Both files are named "red", so both land in one sheet and the manifest's list no longer says
+  // where each sheet lives -- the same refusal two rule files of one name get
+  write_text_file(root + "/sprites/red.sprite.json", R"({"atlas":"a.png","sequences":{"a":[{"rect":{"w":1,"h":1}}]}})");
+  write_text_file(
+    root + "/sprites/other/red.sprite.json", R"({"atlas":"b.png","sequences":{"b":[{"rect":{"w":1,"h":1}}]}})");
+  write_text_file(root + "/project.json", R"({
+    "format": "lvl-project", "version": 100, "name": "world",
+    "semantics": [], "materials": [], "seasons": [{"name": "default"}],
+    "tilesets": [], "rules": [],
+    "sprites": ["sprites/red.sprite.json", "sprites/other/red.sprite.json"],
+    "levels": []
+  })");
+  Fixture f;
+  project::Project p{f.project_arena};
+  const Status status = project::load_project((root + "/project.json").c_str(), p, f.ctx);
+  EXPECT_FALSE(status.ok);
+  EXPECT_NE(std::string_view{status.message.c_str()}.find("same name"), std::string_view::npos)
+    << status.message.c_str();
+}

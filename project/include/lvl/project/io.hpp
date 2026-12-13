@@ -78,6 +78,12 @@ Status rule_set_file(const Project& project, std::size_t index, Path& out);
 /// Where <code>project</code> would write scatter profile <code>index</code>, root-relative
 Status scatter_profile_file(const Project& project, std::size_t index, Path& out);
 
+/// Where sprite sheet <code>index</code> is written, relative to the root (see tileset_file)
+Status sprite_sheet_file(const Project& project, std::size_t index, Path& out);
+
+/// Where animation set <code>index</code> is written, relative to the root (see tileset_file)
+Status animation_set_file(const Project& project, std::size_t index, Path& out);
+
 /**
  * @brief Opens the project rooted at <code>root</code>, i.e. loads <code>root/project.json</code>
  *

@@ -69,6 +69,8 @@ struct Memory
   memory::Arena json;
   /// The split tool's paint mask, which has to survive between frames while it is painted
   memory::Arena split;
+  /// Decoded sprite atlases, kept between frames while a sheet is being edited (see SpriteAssets)
+  memory::Arena sprites;
   memory::Arena jobs;
 };
 
@@ -347,6 +349,91 @@ struct SplitTiles
   }
 };
 
+/**
+ * @brief How many sprite atlases are kept decoded at once
+ *
+ * A sprite atlas is as large as a tileset's (gft's biggest decodes to ~14 MiB) and nothing draws
+ * from one unless a sprite window is open, so they are loaded on demand into an arena of their own.
+ * When the next one will not fit, the arena is cleared and only what is being looked at is read
+ * back: a sprite atlas is never on a hot path, and the alternative to clearing is an assert.
+ */
+inline constexpr std::size_t kResidentSpriteAtlases = 4;
+
+/// A decoded sprite atlas and its texture, for the sprite windows to draw
+struct SpriteAtlas
+{
+  /// Which of the project's sheets this is, or kMaxSpriteSheets for an empty slot
+  std::size_t sheet = static_cast<std::size_t>(-1);
+  image::Image image = {};
+  Texture texture = {};
+  Status status = Status::okay();
+};
+
+/**
+ * @brief The Sprite sheets window: which sheet, sequence and frame are being looked at
+ *
+ * A window of its own rather than a panel section, for the reason the Tile groups window is one:
+ * the atlas, the sequence list, the chosen sequence's frames and the playback together grow taller
+ * than any panel can spare.
+ */
+struct SpriteWindow
+{
+  bool open = false;
+  /// Which of the project's sheets is open
+  std::size_t sheet = 0;
+  /// Which of that sheet's sequences is selected
+  std::size_t sequence = 0;
+  /// Which of that sequence's frames is selected (for the aabb and sorting it draws)
+  std::size_t frame = 0;
+  /// Zoom of the atlas view, in screen pixels per atlas pixel
+  float zoom = 1.0F;
+  /// Box every sequence's frames on the atlas, each in a colour of its own
+  bool show_sequences = true;
+  /// Draw the selected frame's collision box and its sorting baseline
+  bool show_aabb = true;
+  /// Play the selected sequence rather than holding it on the selected frame
+  bool playing = false;
+  /// Frames a second the preview runs at; an approximation of gft's own animation tick
+  float fps = 12.0F;
+  /// Seconds into the preview, carried between frames
+  float elapsed = 0.0F;
+  /// Name the next sequence taken from a dragged rectangle gets
+  Name new_sequence;
+  /// Rows and columns that rectangle is cut into (1x1 is a single frame)
+  int new_rows = 1;
+  int new_cols = 1;
+};
+
+/**
+ * @brief The Object animations window: which set and which cell of its grid are being edited
+ *
+ * The grid is the 15 actions down by the 8 directions across (or the 5 activity states, for a
+ * static object), and the selected cell's own fields sit beside it rather than as more columns.
+ */
+struct AnimationWindow
+{
+  bool open = false;
+  /// Which of the project's animation sets is open
+  std::size_t set = 0;
+  /// Selected cell, as indices into kActionNames/kActivityNames and kDirectionNames
+  std::size_t action = 0;
+  std::size_t direction = 0;
+  /// Play the selected cell's sequence rather than showing its first frame
+  bool playing = false;
+  float fps = 12.0F;
+  float elapsed = 0.0F;
+  /**
+   * @brief The stem a row (or the whole grid) is filled from
+   *
+   * Every animation file in gft names its sequences "<stem>_<direction suffix>", so one stem fills
+   * eight cells -- which is what makes a grid of 120 bearable to author at all.
+   */
+  Name fill_stem;
+  /// What the last fill bound, for the window to report
+  std::size_t filled = 0;
+  std::size_t fill_missing = 0;
+};
+
 /// Atlas images (in the current asset arena) and their GPU textures/average colors
 struct Assets
 {
@@ -529,6 +616,14 @@ enum class DeleteKind : std::uint8_t
   kScatterProfile,
   /// One object of scatter profile <code>owner</code>
   kScatterObject,
+  /// A sprite sheet of the project
+  kSpriteSheet,
+  /// One sequence of sprite sheet <code>owner</code>
+  kSpriteSequence,
+  /// An animation set of the project
+  kAnimationSet,
+  /// One binding of animation set <code>owner</code>
+  kAnimationBinding,
 };
 
 /// A delete waiting for confirmation (or, when confirmed, for the end of the frame)
@@ -636,6 +731,14 @@ enum class FileAction : std::uint8_t
   kSaveWfc,
   kLoadScatter,
   kSaveScatter,
+  /// A gft sprite sheet brought into the project (sprites/)
+  kLoadSpriteSheet,
+  kSaveSpriteSheet,
+  /// A gft animation file brought into the project (animation/)
+  kLoadAnimation,
+  kSaveAnimation,
+  /// A sprite sheet's atlas image (assets/atlases), imported like a tileset's
+  kSpriteAtlas,
   kLoadPaths,
   kSavePaths,
   kExportPng,
@@ -741,6 +844,11 @@ struct App
   level::TileEdit batch;
   /// What the split tool is working on -- see SplitTiles
   SplitTiles split;
+  /// The Sprite sheets window, and the atlases it has decoded
+  SpriteWindow sprite;
+  std::array<SpriteAtlas, kResidentSpriteAtlases> sprite_atlases = {};
+  /// The Object animations window
+  AnimationWindow animation;
   /// The marker type being typed into the Objects panel, to add to the project's list
   Name new_marker_type;
   /// Which animation cycle, and which frame of it, the Tilesets panel's arrows move. The order a

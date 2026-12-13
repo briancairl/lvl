@@ -1,0 +1,373 @@
+/**
+ * @copyright 2026-present Brian Cairl
+ *
+ * @file sprite.hpp
+ *
+ * Animated sprites, in gft's own shape rather than a shape of lvl's own.
+ *
+ * lvl authors the two files gft already reads, so that what the editor writes is what the game
+ * loads with no translation step in between:
+ *
+ * - A <b>sprite sheet</b> is an atlas image plus named <b>sequences</b> of frames cut from it. A
+ *   sequence's name is global to the game (gft keys its sprite cache on it), which is why
+ *   <code>project::find_sequence</code> searches every sheet and why two sheets defining one name
+ *   is reported: in gft it is an assert.
+ * - An <b>animation set</b> binds a sequence to each action an object performs ("Move" facing
+ *   "Down"), or to each activity state of a static object. That is the half nothing could edit
+ *   before: 15 actions x 8 directions is 120 cells of hand-typed sequence names, where a typo is a
+ *   sprite that silently never plays.
+ *
+ * The model carries every field the files do, because a field lvl does not carry is a field a save
+ * would delete. Neither file has a "format" or "version" key -- they are gft's files, not lvl's --
+ * so they are told apart by what they contain, and lvl adds nothing to them.
+ */
+#pragma once
+
+// C++ Standard Library
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <string_view>
+
+// LVL
+#include "lvl/core/fixed_string.hpp"
+#include "lvl/core/memory.hpp"
+
+namespace lvl::level
+{
+
+/// Most sequences one sheet may hold
+inline constexpr std::size_t kMaxSpriteSequences = 256;
+/// Most frame groups one sheet may hold, across all of its sequences
+inline constexpr std::size_t kMaxFrameGroups = 2048;
+/// Most per-frame speeds one sheet may hold, across all of its groups
+inline constexpr std::size_t kMaxFrameSpeeds = 4096;
+/// Most bindings one animation set may hold (120 is the whole action x direction grid)
+inline constexpr std::size_t kMaxAnimationBindings = 256;
+
+/// A pixel rectangle of an atlas: a frame's <code>rect</code>, or its <code>aabb</code>
+struct PixelRect
+{
+  int x = 0;
+  int y = 0;
+  int w = 0;
+  int h = 0;
+
+  [[nodiscard]] bool empty() const { return w <= 0 or h <= 0; }
+};
+
+[[nodiscard]] inline bool operator==(const PixelRect& a, const PixelRect& b)
+{
+  return a.x == b.x and a.y == b.y and a.w == b.w and a.h == b.h;
+}
+
+[[nodiscard]] inline bool operator!=(const PixelRect& a, const PixelRect& b) { return !(a == b); }
+
+/**
+ * @brief How far a frame's drawn object reaches around the point it sits at, for depth sorting
+ *
+ * gft sorts a drawable by <code>position.y + y_offset_max</code>, so this is where the thing meets
+ * the ground relative to the frame's centre -- the sprite counterpart of
+ * <code>TileInfo::y_sort_offset</code>.
+ */
+struct FrameSorting
+{
+  float x_offset_min = 0.0F;
+  float x_offset_max = 0.0F;
+  float y_offset_min = 0.0F;
+  float y_offset_max = 0.0F;
+};
+
+/// How a frame group lays its frames out across the atlas
+enum class FrameLayout : std::uint8_t
+{
+  /// One frame, exactly <code>rect</code>
+  kSingle,
+  /// <code>rows</code> x <code>cols</code> frames, each <code>rect</code>-sized, stepping right then down
+  kGrid,
+};
+
+/**
+ * @brief A run of frames cut from the atlas on one lattice
+ *
+ * A sequence is a list of these rather than a list of frames because that is how the art is cut: a
+ * walk cycle is one row of six, and gft reads exactly that. <code>start</code> skips that many
+ * frames of the lattice and <code>stop</code> caps the run (both 0 means "all of them"), which is
+ * how a sheet takes part of a row.
+ *
+ * The frames of one group share their <code>aabb</code>, flags and sorting, since they are one
+ * motion drawn several times. Only <code>speeds</code> is per frame -- a swing moves the character
+ * on some of its frames and not others.
+ */
+struct FrameGroup
+{
+  FrameLayout layout = FrameLayout::kSingle;
+  /// Frame 0's rectangle; every other frame of a grid is this stepped by its own size
+  PixelRect rect;
+  /// Collision box, in pixels from the frame's own top-left corner
+  PixelRect aabb;
+  bool flip_x = false;
+  bool flip_y = false;
+  /// Written only when <code>has_sorting</code>, so a file that said nothing keeps saying nothing
+  FrameSorting sorting;
+  bool has_sorting = false;
+  /// One linear speed for every frame of the group
+  float speed = 0.0F;
+  bool has_speed = false;
+  /// kGrid only
+  std::uint16_t rows = 1;
+  std::uint16_t cols = 1;
+  std::uint16_t start = 0;
+  std::uint16_t stop = 0;
+  /// Per-frame speeds, spanning <code>SpriteSheet::speeds</code> (kGrid only; empty for none)
+  std::uint32_t speeds_first = 0;
+  std::uint32_t speeds_count = 0;
+};
+
+/// A named run of frames; its groups are <code>count</code> entries of the sheet's <code>groups</code>
+struct SpriteSequence
+{
+  /// Unique across the WHOLE project: this is what an animation binding names
+  Name name;
+  std::uint32_t first = 0;
+  std::uint32_t count = 0;
+};
+
+/**
+ * @brief An atlas image and the sequences cut from it (one gft sprite-sheet file)
+ *
+ * <code>groups</code> and <code>speeds</code> are flat tables the sequences and groups span into,
+ * always packed and in the order they are listed -- the same shape a tileset's tile groups use, so
+ * adding a sequence reuses the block rather than leaving the last one behind in a bump arena.
+ *
+ * The sheet's <code>name</code> is its file name's stem and is not stored in the file, since gft's
+ * format has no name field: renaming a sheet is saving it under another name.
+ */
+struct SpriteSheet
+{
+  explicit SpriteSheet(memory::Arena& arena) :
+      sequences{memory::ArenaAllocator<SpriteSequence>{arena}},
+      groups{memory::ArenaAllocator<FrameGroup>{arena}},
+      speeds{memory::ArenaAllocator<float>{arena}}
+  {}
+
+  Name name;
+  /// Atlas image, relative to the project root (see project::resolve)
+  Path atlas;
+  /// Atlas size in pixels, known once it has been loaded
+  int image_width = 0;
+  int image_height = 0;
+  memory::Vector<SpriteSequence> sequences;
+  memory::Vector<FrameGroup> groups;
+  memory::Vector<float> speeds;
+};
+
+/// A project's sprite sheets, in the order its manifest lists them
+using SpriteSheets = memory::Vector<SpriteSheet>;
+
+/// How many frames <code>group</code> yields (gft's getFrameCount)
+[[nodiscard]] std::size_t frame_count(const FrameGroup& group);
+
+/// One frame of a sequence: where it is on the atlas and how it is drawn
+struct SpriteFrame
+{
+  PixelRect rect;
+  PixelRect aabb;
+  bool flip_x = false;
+  bool flip_y = false;
+  float speed = 0.0F;
+  /// The group it came from, for the editor's "which group is this frame?"
+  std::uint32_t group = 0;
+};
+
+/// How many frames <code>sequence</code> yields in all
+[[nodiscard]] std::size_t frame_count(const SpriteSheet& sheet, const SpriteSequence& sequence);
+
+/**
+ * @brief Frame <code>index</code> of <code>sequence</code>, walking its groups' lattices
+ *
+ * Every consumer goes through this -- the atlas overlay, the playback preview, the animation
+ * window's thumbnail -- so what the editor draws cannot drift from what gft loads. Returns false
+ * for an index past the end.
+ */
+bool sequence_frame(const SpriteSheet& sheet, const SpriteSequence& sequence, std::size_t index, SpriteFrame& out);
+
+/// Index of the sequence named <code>name</code>, or <code>kNoSequence</code>
+inline constexpr std::size_t kNoSequence = static_cast<std::size_t>(-1);
+[[nodiscard]] std::size_t find_sequence(const SpriteSheet& sheet, std::string_view name);
+
+/**
+ * @brief Adds a sequence named <code>name</code> holding <code>groups</code>; returns its index
+ *
+ * Replaces the sequence of that name, so one whose cut changed does not strand its old groups.
+ * <code>kNoSequence</code> when the name is empty, the sheet is full, or the groups will not fit.
+ *
+ * A group's <code>speeds_first</code> indexes <code>speeds</code>, the caller's own flat table; the
+ * values are copied into the sheet's and the spans re-pointed, so a caller never has to know where
+ * in the sheet its frames will land.
+ */
+std::size_t set_sequence(
+  SpriteSheet& sheet,
+  std::string_view name,
+  const FrameGroup* groups,
+  std::size_t count,
+  const float* speeds = nullptr,
+  std::size_t speed_count = 0);
+
+/// Removes sequence <code>index</code>, compacting the tables the later sequences span
+void remove_sequence(SpriteSheet& sheet, std::size_t index);
+
+/**
+ * @brief Drops every sequence unless they span the group and speed tables exactly
+ *
+ * The backstop a file goes through: the tables are always written packed and in the order the
+ * sequences are listed, so a file whose sequences do not span them cannot say which groups are
+ * whose -- and one sequence playing another's frames is worse than a sheet with no sequences.
+ * Returns how many were dropped.
+ */
+std::size_t validate_sequences(SpriteSheet& sheet);
+
+// -------------------------------------------------------------------------------------------------
+// Action vocabulary
+// -------------------------------------------------------------------------------------------------
+
+/**
+ * @brief What an object may be doing, mirroring gft's action::type
+ *
+ * gft/game/include/gft/game/action.hpp is the authority; these are its names verbatim, since they
+ * are the keys of an animation file. lvl cannot depend on the gft repo, so a gft that gains an
+ * action needs a line here to get a row in the grid -- and until it does, a file naming that action
+ * is still kept verbatim (see AnimationBinding), so nothing is lost in the meantime.
+ */
+inline constexpr std::array<std::string_view, 15> kActionNames = {
+  "Idle",
+  "IdleAlt",
+  "Move",
+  "Fast",
+  "Slow",
+  "Dying",
+  "Stopping",
+  "Interact",
+  "TakeDamage",
+  "LoadRangedWeapon1",
+  "HoldRangedWeapon1",
+  "FireRangedWeapon1",
+  "StartMeleeWeapon1",
+  "Swing1MeleeWeapon1",
+  "Swing2MeleeWeapon1"};
+
+/// Which way an object faces, mirroring gft's action::direction (same order)
+inline constexpr std::array<std::string_view, 8> kDirectionNames =
+  {"Up", "Down", "Right", "Left", "UpRight", "UpLeft", "DownRight", "DownLeft"};
+
+/**
+ * @brief The suffix each direction's sequence is usually named with
+ *
+ * Every animation file in gft names its sequences "<stem>_<suffix>" ("red_walk_down_right"), which
+ * is what lets a whole row of the grid be filled from one stem instead of typed eight times.
+ * Parallel to <code>kDirectionNames</code>.
+ */
+inline constexpr std::array<std::string_view, 8> kDirectionSuffixes =
+  {"up", "down", "right", "left", "up_right", "up_left", "down_right", "down_left"};
+
+/// What a static object may be doing, mirroring gft's action::activity (same order)
+inline constexpr std::array<std::string_view, 5> kActivityNames =
+  {"Disabled", "Inactive", "TransitionToActive", "Active", "TransitionToInactive"};
+
+/// Index of <code>name</code> in <code>names</code>, or <code>names.size()</code>
+template <std::size_t N>
+[[nodiscard]] std::size_t name_index(const std::array<std::string_view, N>& names, std::string_view name)
+{
+  for (std::size_t i = 0; i < N; ++i)
+  {
+    if (names[i] == name)
+    {
+      return i;
+    }
+  }
+  return N;
+}
+
+/// What one bound animation plays and how, mirroring gft's data::Animation (defaults included)
+struct AnimationEntry
+{
+  /// The sequence it plays, by name (empty for none)
+  Name frames;
+  bool reversed = false;
+  float frame_scaling = 1.0F;
+  /// Frames per animation tick of the game's; 1 is the game's own rate
+  std::uint32_t frame_multiplier = 1;
+  /// 0xAARRGGBB as gft stores it; 0xFFFFFFFF is untinted
+  std::uint32_t frame_tint = 0xFFFFFFFFU;
+
+  /// True when nothing but <code>frames</code> is set, which is written as a bare string
+  [[nodiscard]] bool terse() const
+  {
+    return !reversed and frame_scaling == 1.0F and frame_multiplier == 1 and frame_tint == 0xFFFFFFFFU;
+  }
+};
+
+/**
+ * @brief One cell of an animation set: an action (and direction) and what it plays
+ *
+ * The action and direction are held as NAMES rather than as indices into the tables above, which is
+ * what makes a file lossless: one naming an action this build of lvl does not know is kept and
+ * shown rather than dropped on the next save. An empty <code>direction</code> is an activity
+ * binding (a static object's).
+ */
+struct AnimationBinding
+{
+  Name action;
+  Name direction;
+  AnimationEntry entry;
+};
+
+/// Which vocabulary an animation set's bindings are keyed on
+enum class AnimationKind : std::uint8_t
+{
+  /// Action x direction: a character, a creature, anything that faces a way (gft's ObjectAnimationData)
+  kObject,
+  /// Activity states: a door, a waterfall, anything with no facing (gft's StaticAnimationData)
+  kStatic,
+};
+
+/**
+ * @brief An object's animations (one gft animation file)
+ *
+ * Its <code>name</code> is its file name's stem, as a sheet's is.
+ */
+struct AnimationSet
+{
+  explicit AnimationSet(memory::Arena& arena) : bindings{memory::ArenaAllocator<AnimationBinding>{arena}} {}
+
+  Name name;
+  AnimationKind kind = AnimationKind::kObject;
+  /// Drawn where the object is previewed rather than played; written only when it has one
+  AnimationEntry preview;
+  bool has_preview = false;
+  memory::Vector<AnimationBinding> bindings;
+};
+
+/// A project's animation sets, in the order its manifest lists them
+using AnimationSets = memory::Vector<AnimationSet>;
+
+inline constexpr std::size_t kNoBinding = static_cast<std::size_t>(-1);
+
+/// Index of the binding for <code>action</code> facing <code>direction</code>, or <code>kNoBinding</code>
+[[nodiscard]] std::size_t find_binding(const AnimationSet& set, std::string_view action, std::string_view direction);
+
+/**
+ * @brief Binds <code>entry</code> to <code>action</code> facing <code>direction</code>
+ *
+ * Replaces the binding of that cell, or adds one. False when the action is unnamed or the set is
+ * full.
+ */
+bool set_binding(AnimationSet& set, std::string_view action, std::string_view direction, const AnimationEntry& entry);
+
+/// Removes the binding of that cell, if there is one
+void clear_binding(AnimationSet& set, std::string_view action, std::string_view direction);
+
+/// True when the binding's action (and direction) are ones this build of lvl knows
+[[nodiscard]] bool known_binding(const AnimationSet& set, const AnimationBinding& binding);
+
+}  // namespace lvl::level

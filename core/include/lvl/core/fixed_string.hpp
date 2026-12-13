@@ -41,7 +41,13 @@ template <std::size_t N> struct FixedString
   bool assign(std::string_view sv)
   {
     const std::size_t n = std::min(sv.size(), kMaxLength);
-    std::memcpy(data, sv.data(), n);
+    // A default-constructed string_view has a null data(), and memcpy's second argument may not be
+    // null even for a length of 0 -- which ubsan reports. An empty view is an ordinary value here
+    // (a static animation set's bindings carry no direction), so it is guarded rather than refused.
+    if (n > 0)
+    {
+      std::memcpy(data, sv.data(), n);
+    }
     std::memset(data + n, 0, N - n);
     return n == sv.size();
   }

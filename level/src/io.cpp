@@ -140,6 +140,31 @@ Status load_scatter(const char* path, project::Project& project, IoContext& ctx,
                                            : io::load_scatter_json(path, project, ctx, index));
 }
 
+Status save_sprite_sheet(const char* path, const project::Project& project, std::size_t index, IoContext& ctx)
+{
+  check_context(ctx);
+  // gft's own format, so JSON whatever the extension says: there is no binary counterpart
+  return logged("Saved sprite sheet", path, io::save_sprite_sheet_json(path, project, index, ctx));
+}
+
+Status load_sprite_sheet(const char* path, project::Project& project, IoContext& ctx, std::size_t& index)
+{
+  check_context(ctx);
+  return logged("Loaded sprite sheet", path, io::load_sprite_sheet_json(path, project, ctx, index));
+}
+
+Status save_animation_set(const char* path, const project::Project& project, std::size_t index, IoContext& ctx)
+{
+  check_context(ctx);
+  return logged("Saved animations", path, io::save_animation_set_json(path, project, index, ctx));
+}
+
+Status load_animation_set(const char* path, project::Project& project, IoContext& ctx, std::size_t& index)
+{
+  check_context(ctx);
+  return logged("Loaded animations", path, io::load_animation_set_json(path, project, ctx, index));
+}
+
 Status save_paths(const char* path, const Level& level, IoContext& ctx)
 {
   check_context(ctx);

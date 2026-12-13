@@ -286,6 +286,46 @@ void paint_split_mask(App& app, std::size_t tile, int x, int y, bool add);
 /// Starts the job that writes the split atlas
 void split_tiles(App& app);
 
+/// The Sprite sheets window (View > Sprite sheets) -- see sprites.cpp
+void sprite_window(App& app);
+
+/// The Object animations window (View > Object animations) -- see animation.cpp
+void animation_window(App& app);
+
+/**
+ * @brief Binds a row of the animation grid (or every row) from <code>App::animation.fill_stem</code>
+ *
+ * Every animation file in gft names its sequences "&lt;stem&gt;_&lt;direction suffix&gt;", so one
+ * stem answers a whole row -- which is what makes a grid of 120 cells bearable to author. Only
+ * where the sequence really exists: a stem that names nothing for a direction leaves that cell as
+ * it was and is counted in <code>fill_missing</code>, rather than filling the grid with names that
+ * resolve to nothing.
+ */
+void fill_animation_row(App& app, level::AnimationSet& set, std::size_t row, bool whole_grid);
+
+/**
+ * @brief The decoded atlas of sprite sheet <code>sheet</code>, read in if it is not resident
+ *
+ * nullptr only when there is no such sheet; a slot whose <code>status</code> is an error is the
+ * report that the image would not load, which the windows draw in red rather than logging.
+ */
+SpriteAtlas* sprite_atlas(App& app, std::size_t sheet);
+
+/// Drops every decoded sprite atlas and rewinds the arena they live in
+void release_sprite_atlases(App& app);
+
+/// Draws one frame of a sequence as an ImGui image <code>height</code> pixels tall, tinted
+void sprite_frame_image(const SpriteAtlas& atlas, const level::SpriteFrame& frame, float height, std::uint32_t tint);
+
+/**
+ * @brief The colour a name is drawn and boxed in, from a fixed set
+ *
+ * Follows the name rather than an index, so a thing keeps its colour when another is added before
+ * it or removed -- which is what makes the colour worth reading as an identity. None of them is
+ * the selection's yellow, since both are drawn over the same art.
+ */
+ImU32 name_color(std::string_view name);
+
 /// The selected tiles, in index order, in <code>arena</code>
 memory::Vector<level::TileIndex> selected_tiles(const App& app, memory::Arena& arena);
 

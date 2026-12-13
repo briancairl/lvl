@@ -184,6 +184,54 @@ void apply(App& app, const PendingDelete& d)
     project::remove_scatter_object(pr, d.owner, d.index);
     app.project_modified = true;
     break;
+  case DeleteKind::kSpriteSheet:
+    if (d.index >= pr.sprites.size())
+    {
+      return;
+    }
+    project::remove_sprite_sheet(pr, d.index);
+    // Whichever sheet the window was on has moved, or has gone
+    app.sprite.sheet = (app.sprite.sheet > d.index)
+      ? app.sprite.sheet - 1
+      : std::min(app.sprite.sheet, pr.sprites.empty() ? 0 : pr.sprites.size() - 1);
+    app.sprite.sequence = 0;
+    release_sprite_atlases(app);
+    app.project_modified = true;
+    break;
+  case DeleteKind::kSpriteSequence:
+    if (d.owner >= pr.sprites.size() or d.index >= pr.sprites[d.owner].sequences.size())
+    {
+      return;
+    }
+    // Every binding naming it is left dangling rather than cleared: a sequence deleted by mistake
+    // is put back, and a binding that quietly emptied itself would not say what it used to play
+    level::remove_sequence(pr.sprites[d.owner], d.index);
+    if (app.sprite.sheet == d.owner and app.sprite.sequence >= pr.sprites[d.owner].sequences.size())
+    {
+      app.sprite.sequence = pr.sprites[d.owner].sequences.empty() ? 0 : pr.sprites[d.owner].sequences.size() - 1;
+    }
+    app.project_modified = true;
+    break;
+  case DeleteKind::kAnimationSet:
+    if (d.index >= pr.animations.size())
+    {
+      return;
+    }
+    project::remove_animation_set(pr, d.index);
+    app.animation.set = (app.animation.set > d.index)
+      ? app.animation.set - 1
+      : std::min(app.animation.set, pr.animations.empty() ? 0 : pr.animations.size() - 1);
+    app.project_modified = true;
+    break;
+  case DeleteKind::kAnimationBinding:
+    if (d.owner >= pr.animations.size() or d.index >= pr.animations[d.owner].bindings.size())
+    {
+      return;
+    }
+    pr.animations[d.owner].bindings.erase(
+      pr.animations[d.owner].bindings.begin() + static_cast<std::ptrdiff_t>(d.index));
+    app.project_modified = true;
+    break;
   case DeleteKind::kProperty:
     if (d.owner >= pr.tilesets.size() or d.index >= pr.tilesets[d.owner].properties.size())
     {

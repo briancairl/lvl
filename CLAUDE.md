@@ -54,6 +54,7 @@ The editor's layout (`editor/src/app.cpp`, `reserve_memory`):
 | `assets[2]` | decoded atlas images and average tile colors. Reloads decode into the other arena, then swap |
 | `undo` | the undo ring (`editor::UndoStack`) |
 | `frame` | per-frame scratch, cleared every frame (overlay rebuilds, file listings, mini-preview) |
+| `sprites` | decoded sprite atlases, up to `kResidentSpriteAtlases` of them, read in on demand while a sprite window is open |
 | `json` | the UI thread's JSON arena |
 | `jobs` | split per job by `editor::partition()` into one general arena plus a JSON and a scratch arena per worker; cleared after the job's result is applied. The general arena doubles as level I/O's shared arena (`IoContext::shared`), which is safe because a job's I/O and its other uses of that arena are separate phases |
 
@@ -105,11 +106,11 @@ allocations, GL/GLFW, `std::thread` bookkeeping, and `std::filesystem` in the fi
 | package | contents |
 |---|---|
 | `//core` | `logging` (`LVL_LOG_*`, `LVL_ASSERT*`, thread-safe line buffering, log history for the UI), `types` (`FixedString`, `overloaded`), `memory`, `file` (atomic `file::Writer`), `json`, `binary`, `jobs` (`parallel_for`, `Background<Job>`, `Progress`, seeded `random`), `image` |
-| `//level` | `model`: `Level`, `Grid<T>`, `Layer` (`LayerKind` → plane type, plus `z_sorted`), tileset slicing and metadata (`TileInfo`, properties, `SeasonalVariant`, `TileGroup` multi-tile stamps), `WfcRules` (side adjacency, plus corner adjacency when `diagonals` is set), `AutoTileRules` (terrains keyed on a neighbor pattern), `StepRules` (terrains keyed on the difference in height level), EnTT objects (portals, regions and their ambient tracks, markers, path nodes/edges). A `Level` is now its settings, layers, path graphs and objects: the tilesets its cells name, the catalogs they index, the seasons it follows and all three kinds of tile rules belong to its `//project`. `for_each_id_cell`/`count_id_cells` and the four `clear_tileset_refs` overloads (one per `Level`/`WfcRules`/`AutoTileRules`/`StepRules`) are the primitives the project drives them through, and `derive_collision`/`derive_materials`/`derive_semantics` take the `TileSets` they read. `io`: level/tileset/rules/path files in JSON and binary |
-| `//project` | `paths`: the folder tree a project owns (`Folder`, `subfolder`/`resolve`/`relativize`, `ensure_tree`, `plan_copy`/`apply_copy` for copying an asset in). `model`: `Project` (the tilesets its levels draw from, the `RuleSet`s they auto-tile with (`find_rules`/`add_rules`/`intern_rules`/`rules_of`/`remove_rules`), the seasons they follow and the semantic/material catalogs their cells index, the tileset/rule-set files it owns, the `ScatterProfile`s its levels are populated from (`find_scatter`/`add_scatter`/`remove_scatter`/`add_scatter_object`/`remove_scatter_object`/`validate_scatter`), and a `LevelEntry` index of its member levels), `portal_link`. `io`: the `project.json` manifest |
+| `//level` | `model`: `Level`, `Grid<T>`, `Layer` (`LayerKind` → plane type, plus `z_sorted`), tileset slicing and metadata (`TileInfo`, properties, `SeasonalVariant`, `TileGroup` multi-tile stamps), `WfcRules` (side adjacency, plus corner adjacency when `diagonals` is set), `AutoTileRules` (terrains keyed on a neighbor pattern), `StepRules` (terrains keyed on the difference in height level), EnTT objects (portals, regions and their ambient tracks, markers, path nodes/edges). A `Level` is now its settings, layers, path graphs and objects: the tilesets its cells name, the catalogs they index, the seasons it follows and all three kinds of tile rules belong to its `//project`. `for_each_id_cell`/`count_id_cells` and the four `clear_tileset_refs` overloads (one per `Level`/`WfcRules`/`AutoTileRules`/`StepRules`) are the primitives the project drives them through, and `derive_collision`/`derive_materials`/`derive_semantics` take the `TileSets` they read. `sprite`: `SpriteSheet` (named frame sequences cut out of an atlas) and `AnimationSet` (which sequence a gft object plays for each action it performs), in gft's own shapes. `io`: level/tileset/rules/path files in JSON and binary, and sprite sheets / animation sets in gft's own JSON |
+| `//project` | `paths`: the folder tree a project owns (`Folder`, `subfolder`/`resolve`/`relativize`, `ensure_tree`, `plan_copy`/`apply_copy` for copying an asset in). `model`: `Project` (the tilesets its levels draw from, the `RuleSet`s they auto-tile with (`find_rules`/`add_rules`/`intern_rules`/`rules_of`/`remove_rules`), the seasons they follow and the semantic/material catalogs their cells index, the tileset/rule-set files it owns, the `ScatterProfile`s its levels are populated from (`find_scatter`/`add_scatter`/`remove_scatter`/`add_scatter_object`/`remove_scatter_object`/`validate_scatter`), the `SpriteSheet`s its objects are drawn from and the `AnimationSet`s that bind their actions to sequences (`find_sprite_sheet`/`add_sprite_sheet`/`intern_sprite_sheet`/`remove_sprite_sheet` and the four for sets, plus `find_sequence`/`duplicate_sequence`), and a `LevelEntry` index of its member levels), `portal_link`. `io`: the `project.json` manifest |
 | `//procgen` | `noise` (heightmaps), `watershed` (erosion, flow routing, rivers/lakes/tunnels; a river's bed widens with the flow it gathers past the threshold and tapers into the terrain over its banks), `wfc` (solver), `autotile` (`paint_terrain`: a terrain and its border; `autotile`: the WFC-scored fallback), `fill` (`fill_masked`: a whole-map fill masked by the other layers), `scatter` (`scatter_groups`: tile groups placed over an area, whole and clear of each other), `steps` (`terrace`: a heightmap cut into whole levels; `tidy_levels`: squaring them into shapes the tiles can draw; `tile_steps`: the cliffs between them), `shape` (`apply_pyramid`: a mound stamped over a rectangle; `smooth_scalar`/`blurred_at`: a heightmap box-blurred) |
 | `//render` | `preview` (`colorize`: a layer as one RGBA pixel per cell, used by the editor's overlays, the layer export and the mini-preview; a tile's pixel is its atlas tile's alpha-weighted mean color with its mean *coverage* as the alpha, so a part-transparent tile lets the layers under it through there as it does when drawn from the atlas), `compose` (full map PNG, mini-preview, `export_layer_png`) |
-| `//editor` | `undo`, `jobs` (background jobs, incl. `RescanProjectJob` and `CompactCatalogsJob`), `style` (ImGui style profiles <-> JSON), `editor` (UI: `app.cpp` menus/jobs/dialogs/demo level, `viewport.cpp` canvas and tools, `panels.cpp`, `generate.cpp` the Generate panel's tabs (heightmap, water-shedding, WFC, fill, scatter, height steps), `panels.cpp` (including the Project panel: members, tilesets, rule sets), `adjacency.cpp` the Tile adjacency rules window, `neighbors.cpp` the pop-out drag-and-drop neighbor editor, `platform.cpp` window/GL/ImGui, `file_dialog.cpp` file dialogs, `recent.cpp` the recent levels, `deletion.cpp` delete buttons, `split.cpp` the Split tiles window, `web.cpp` browser file upload/download), `config` (`config_path`/`write_config`: per-user settings files), `lvl` binary, `web` (wasm) |
+| `//editor` | `undo`, `jobs` (background jobs, incl. `RescanProjectJob` and `CompactCatalogsJob`), `style` (ImGui style profiles <-> JSON), `editor` (UI: `app.cpp` menus/jobs/dialogs/demo level, `viewport.cpp` canvas and tools, `panels.cpp`, `generate.cpp` the Generate panel's tabs (heightmap, water-shedding, WFC, fill, scatter, height steps), `panels.cpp` (including the Project panel: members, tilesets, rule sets), `adjacency.cpp` the Tile adjacency rules window, `neighbors.cpp` the pop-out drag-and-drop neighbor editor, `platform.cpp` window/GL/ImGui, `file_dialog.cpp` file dialogs, `recent.cpp` the recent levels, `deletion.cpp` delete buttons, `split.cpp` the Split tiles window, `sprites.cpp` the Sprite sheets window, `animation.cpp` the Object animations window, `web.cpp` browser file upload/download), `config` (`config_path`/`write_config`: per-user settings files), `lvl` binary, `web` (wasm) |
 | `//tools` | `lvl_convert` |
 | `//platform/web` | HTML shell, browser smoke test |
 | `//third_party` | BUILD files and patches for `http_archive` dependencies |
@@ -223,6 +224,8 @@ shoreline/                 the project root; its name is the project's default n
   tilesets/                one file per tileset ("lvl-tileset")
   rules/                   one file per rule set ("lvl-wfc": WFC + auto-tiling + height steps)
   scatter/                 one file per scatter profile ("lvl-scatter")
+  sprites/                 one file per sprite sheet, in gft's own shape
+  animation/               one file per animation set, in gft's own shape
   paths/                   exported/imported path graphs ("lvl-paths")
   assets/
     atlases/               tileset atlas images, copied in on import
@@ -1186,6 +1189,98 @@ it is read from the tile's metadata exactly as the baseline is. The Tile metadat
 checkbox, and the **batch edit** carries it, since what gets marked is usually a whole row of
 tiles at once.
 
+### Sprites, in gft's own files
+
+A tile layer says what the *ground* looks like. What stands on it -- a character walking, a sword
+swinging -- is a **sprite**, and gft reads two files for one: a **sheet** of named frame sequences
+cut out of an atlas, and an **animation set** binding each thing an object does to one of those
+sequences. lvl authors both, and this is the one part of lvl that writes **somebody else's format**.
+
+**The files are gft's, byte for byte.** A sheet is `{"atlas": "...", "sequences": {"<name>": [frame
+groups]}}`; a set is `{"preview": ..., "animations": {"<Action>": {"<Direction>": entry}}}`, or
+activity states instead for a static object. Neither carries a `format` or `version` key, and lvl
+does not add one -- a file lvl writes has to be indistinguishable from one a person wrote, and one
+gft already has has to read unchanged. So they are told apart by **content**: a sheet has
+`"sequences"`, a set has `"animations"`, and a set's own keys say whether it is an object's or a
+static object's (`is_static_file`). That is the second deliberate exception to "binary is a
+translation of the same data" -- there is **no binary counterpart at all**, because gft reads only
+JSON and a `.lvlb` sprite would be a file nothing could load.
+
+**A sheet's name is its file name's stem** (`red.sprite.json` -> `red`, and gft's own
+`front_movement.json` -> `front_movement`), because the format carries no name field and adding one
+would break the first rule. The consequence is worth stating: **renaming a sheet is saving it under
+another name**, so there is no in-place rename, and reading a file twice interns over the sheet of
+that name rather than beside it.
+
+**`level::FrameGroup` is one lattice of frames**, not one frame, which is how gft writes a walk
+cycle: `kSingle` carries one `rect`/`aabb`/`flags`, `kGrid` carries `rows`/`cols`/`start`/`stop` and
+steps right then down from its `rect`. `frame_count` ports gft's `getFrameCount` exactly, and
+**`sequence_frame(sheet, sequence, i, out)` is the one function every consumer goes through** -- the
+atlas boxes, the sequence preview, the animation window's thumbnail -- so what the editor draws
+cannot drift from what the game loads. The stored `aabb` is frame-local from the frame's own
+top-left (gft re-centres it: `collider.top -= rect.height / 2`), so it is drawn straight over the
+rect.
+
+The sequences span the sheet's flat `groups` table and a group's per-frame speeds span its flat
+`speeds` table -- the same shape a tileset's groups and the level index's object names use, always
+packed and in listing order, with `validate_sequences` the backstop that drops all of them rather
+than let one sequence read another's frames. A **per-frame speed** is the one thing about a group
+that is not uniform: a swing moves the character on some of its frames and not others.
+
+**An `AnimationBinding` names its action and direction as strings, not indices.** lvl mirrors gft's
+vocabulary as built-in tables (`kActionNames`, `kDirectionNames`, `kActivityNames`, with
+`gft/game/include/gft/game/action.hpp` named in the header as the authority), because lvl must not
+depend on the gft repo -- and names are what make a binding **lossless**: one naming an action this
+build has no row for is kept exactly as the file had it and listed under **Other** in the window,
+rather than dropped. A gft that gains an action still round-trips through an lvl that has not heard
+of it.
+
+**The manifest names the files**, `"sprites"` and `"animations"`, exactly as it names the tilesets'
+and rule sets' -- so a project is still a folder of files a person can read, per-sheet diffs stay
+small, and `project.json` stays a few kilobytes of names. `Project::sprite_files`/`animation_files`
+are parallel to the parts, rebuilt from where the parts actually landed, and two files holding a
+part of one name refuse the project.
+
+**A sequence name is global to the game.** gft keys `Scene::sprite_data_cache` on it for the whole
+scene and *asserts* when a second sheet claims one, so `project::duplicate_sequence` is checked and
+reported -- in the Sprite sheets window, in the Project panel, and as a warning when the manifest
+loads. Reporting it is the point: lvl is where it can still be fixed.
+
+**An atlas is adopted on import.** A gft sprite file stores its atlas as the run directory sees it
+(`assets/sprites/red/front_movement.png`), which names nothing under this project's root, so
+`editor::adopt_sprite_atlas` looks for it nearest first -- its bare name beside the file, then as
+stored beside the file, then against the project that file came out of -- and the first that exists
+goes through the same `request_import` an atlas chosen by hand does. That is
+`adopt_tileset_atlas`'s problem and its answer, for the same reason: the file does say which image it
+wants, so an import that left the atlas red would be leaving half the job undone.
+
+**The Sprite sheets window** (View > Sprite sheets, or Open in the Project panel) is the atlas with
+**every sequence's frames boxed**, each in a colour keyed off its name (`name_color`, the fixed set
+the palette's group boxes use, which deliberately leaves out the selection's yellow) -- which part of
+a sheet is spoken for is otherwise invisible. The selected sequence is boxed in yellow, and the
+selected frame also draws its `aabb` and a line at `sorting.y_offset_max`, which are the two things
+otherwise visible only by running the game. Below it: the sequence list with a `delete_button` per
+row, the per-group fields, and playback at an editor fps, labelled as an approximation of gft's tick
+rather than a promise of it.
+
+**The Object animations window** (View > Object animations) is the half nothing could edit before: a
+grid of 15 action rows x 8 direction columns, each cell a **combo over the sequences the project's
+sheets define** rather than a text box -- the same bargain the portal destination fields made, and
+the whole point, since a typo there is not an error but a sprite that silently never plays. A cell
+naming a sequence that is not there is drawn red and **kept**, with the reason as its tooltip.
+
+**One stem fills a row**, which is what makes 120 cells bearable: every animation file in gft names
+its sequences `<stem>_<direction suffix>` (`red_walk_down`, `red_walk_down_right`), so
+`fill_animation_row` binds every direction whose sequence really exists and says how many it found
+and how many named nothing -- the data already holds the answer, exactly as a tile group's footprint
+already holds each row's baseline. A binding is never written for a sequence that is not there.
+
+**Deleting a sequence leaves every binding naming it dangling**, rather than clearing them: a
+sequence deleted by mistake is put back, and a binding that quietly emptied itself would not say
+what it used to play. Sprites are the project's, so adding, editing or deleting one marks the
+**project** modified rather than the level, and none of it is undoable -- as with the rest of the
+tile and project metadata.
+
 ### Layers that animate
 
 A layer of waves, of flowers moving in wind, of a torch: **a tile layer whose tiles are drawn
@@ -1386,7 +1481,18 @@ cell once rather than clearing the layer and ORing layer by layer.
 
 Two visible items of one id in one window is an ImGui programmer error: it draws the "conflicting
 ID" tooltip, and the two items share one activation state, so pressing one makes the other look
-pressed. Two habits keep it out, and both are load-bearing rather than cosmetic:
+pressed. **`skip_while_busy` ends the window itself**, so a panel using it must *not* call `ImGui::End()` in
+that branch -- unlike the `if (!ImGui::Begin(...))` branch right above it, which must. The two look
+alike and the mistake is invisible until a job is in flight *and* the window is really on screen,
+which is why it got as far as Ctrl+S with the Sprite sheets window open aborting on ImGui's
+"Calling End() too many times". The scripted session covers it now (steps 78-79), and covering it
+took two things worth knowing: a docked window whose **tab is not selected draws no body at all**,
+so `ImGui::SetWindowFocus` has to run a frame earlier and `WasActive` is what says it worked; and a
+save of the demo level finishes before the next frame draws, so the window is drawn **from the step
+itself**, in the same frame the job was started in -- ImGui allows a second `Begin`/`End` on a
+window within one frame, so that is the real call in the real state.
+
+Two further habits keep id conflicts out, and both are load-bearing rather than cosmetic:
 
 - **A helper that labels its own items takes an id from its caller**, since the same window may draw
   it twice: `collision_edit` (the Tile metadata panel draws one for the tile and one for the batch
@@ -1574,7 +1680,15 @@ one check to mark required:
 - `//core`: logging (incl. no interleaving across threads, death tests on `cond:`), memory, JSON/binary
   serialization and file errors (including a file written before a field existed still reading, via
   the header version in the serializer's context), JSON zero-heap check, jobs/random, images.
-- `//level`: a tile's `y_sort_offset` and its `beneath` flag travelling through both formats, and
+- `//level`: a sprite sheet round-tripping in gft's own shape (a grid group with per-frame speeds
+  beside a single group, the grid's frames stepping right then down, `start`/`stop` picking part of
+  a row), one of gft's own sheets reading unchanged, sequences spanning one packed frame table
+  (removed with the table and the speeds compacted, and ones that do not pack it all dropped), an
+  animation set round-tripping with a bare-string entry beside a full one and **keeping an action
+  lvl does not know**, a static set told from an object's by its own keys and still written static,
+  a file that is neither kind refused, a binding keyed on its action and direction by name, and the
+  action vocabulary matching gft's;
+  a tile's `y_sort_offset` and its `beneath` flag travelling through both formats, and
   `apply_group_baselines` giving each row of a group's footprint the baseline of its bottom row
   (holes skipped, another group's tiles untouched), and a batch edit marking a row of tiles
   `beneath` while leaving the tiles it does not name alone and an edit that does not carry the
@@ -1630,7 +1744,11 @@ one check to mark required:
   Regions round-trip in both formats with their biome, acoustics and ambient tracks (one naming a
   season, one naming none, and a region with no tracks at all), and a region deleted between two
   others still leaves each remaining region exactly its own tracks.
-- `//project`: path composition (the folder names, joins that refuse to truncate, resolve/relativize
+- `//project`: sprite sheets and animation sets added, found and interned by name, a sequence found
+  across every sheet with a duplicate reported (gft asserts on one), the manifest naming each
+  sheet's and set's own file and round-tripping their frames and bindings, and two files holding a
+  sheet of one name refusing the project;
+  path composition (the folder names, joins that refuse to truncate, resolve/relativize
   round trips, a path outside the root staying absolute, and a part's file name made from any name
   the user might give it), `ensure_tree` being idempotent, copying
   an asset in (a plain copy, a rename around a name clash, identical bytes reused, a file already
@@ -1773,6 +1891,15 @@ a layer written to the project's artifacts folder as a PNG; an atlas chosen from
   that it is not what a click in the middle of the map selects while `pick_region` does find it),
   then deleted through the panel's own confirmed `PendingDelete`, which takes its tracks with it and
   drops the selection;
+  a sprite sheet cut over the demo atlas (a grid of four frames plus a single one coming to
+  five, the grid's frames stepping across the atlas, the sequence found across the project, and the
+  atlas really decoding through the editor's own arena, `project::resolve` and texture upload), an
+  object animation set whose Move row is filled from one naming stem (two of the eight directions
+  bound and the six naming nothing left alone, a binding naming nothing kept, and an action lvl does
+  not know bound and reported as unknown), the project written to disk with each in its own folder
+  and the sheet read back over itself rather than beside it with its layout and collision box
+  intact, and then a sequence deleted through the panel's own confirmed `PendingDelete`, leaving the
+  binding naming it dangling rather than dropped;
   the unsaved-changes prompt (cancelled), a dragged layer row landing on the row under the mouse and
   the drop moving it there and keeping it selected, and a row picked up with no button held put
   back rather than dropped, and the topmost tile layer at a cell following a tile copied up onto

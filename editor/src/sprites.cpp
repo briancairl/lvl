@@ -1,0 +1,689 @@
+/**
+ * @copyright 2026-present Brian Cairl
+ *
+ * @file sprites.cpp
+ *
+ * The Sprite sheets window: cutting named frame sequences out of a sprite atlas.
+ *
+ * It writes gft's own sprite file (level/sprite.hpp), so what is authored here is what the game
+ * loads with nothing in between. A sequence's name is global to the game, which is why the window
+ * says when two sheets claim one.
+ *
+ * It is a window of its own, as the Tile groups window is, because the atlas view, the sequence
+ * list, the selected sequence's frame groups and the playback together grow taller than a panel
+ * can spare -- and because an atlas is looked at zoomed and scrolled, which wants the whole width.
+ *
+ * The atlas is kept decoded in an arena of its own (Memory::sprites), loaded on demand: a sprite
+ * atlas is as big as a tileset's and nothing draws from one unless this window or the animation
+ * window is open.
+ */
+
+// C++ Standard Library
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+
+// ImGui
+#include <imgui.h>
+
+// LVL
+#include "internal.hpp"
+#include "lvl/core/logging.hpp"
+#include "lvl/project/paths.hpp"
+
+namespace lvl::editor
+{
+namespace
+{
+
+using namespace level;
+
+constexpr ImVec4 kBad{1.0F, 0.45F, 0.4F, 1.0F};
+
+/**
+ * @brief The colours a named thing is drawn and boxed in
+ *
+ * A fixed set rather than a hue off the hash: eight chosen to be told apart at the size of a tile,
+ * and none of them the selection's yellow, which is drawn over the same art.
+ */
+constexpr std::array<ImU32, 8> kNameColors = {
+  IM_COL32(90, 200, 255, 255),
+  IM_COL32(255, 120, 190, 255),
+  IM_COL32(120, 230, 140, 255),
+  IM_COL32(255, 140, 90, 255),
+  IM_COL32(180, 150, 255, 255),
+  IM_COL32(90, 220, 215, 255),
+  IM_COL32(230, 130, 255, 255),
+  IM_COL32(150, 190, 90, 255)};
+
+/// A checkerboard under the art, so what is transparent reads as transparent rather than as the window
+void checkerboard(ImDrawList* draw, const ImVec2& p0, const ImVec2& p1)
+{
+  for (float y = p0.y; y < p1.y; y += 8.0F)
+  {
+    for (float x = p0.x; x < p1.x; x += 8.0F)
+    {
+      const bool even = (static_cast<int>((x - p0.x) / 8.0F) + static_cast<int>((y - p0.y) / 8.0F)) % 2 == 0;
+      draw->AddRectFilled(
+        ImVec2{x, y},
+        ImVec2{std::min(x + 8.0F, p1.x), std::min(y + 8.0F, p1.y)},
+        even ? IM_COL32(60, 60, 66, 255) : IM_COL32(44, 44, 50, 255));
+    }
+  }
+}
+
+/// Which frame of <code>sequence</code> the preview is showing, from the clock the window keeps
+std::size_t preview_frame(const SpriteWindow& w, std::size_t total)
+{
+  if (total == 0)
+  {
+    return 0;
+  }
+  if (!w.playing)
+  {
+    return std::min(w.frame, total - 1);
+  }
+  return static_cast<std::size_t>(w.elapsed * std::max(w.fps, 0.1F)) % total;
+}
+
+/// Draws one frame of a sequence at <code>size</code> pixels tall, keeping its aspect
+void draw_frame(const SpriteAtlas& atlas, const SpriteFrame& frame, float height, std::uint32_t tint = 0xFFFFFFFFU)
+{
+  if (!atlas.texture.valid() or frame.rect.empty())
+  {
+    ImGui::Dummy(ImVec2{height, height});
+    return;
+  }
+  const float scale = height / static_cast<float>(frame.rect.h);
+  const ImVec2 size{static_cast<float>(frame.rect.w) * scale, height};
+  const ImVec2 p0 = ImGui::GetCursorScreenPos();
+  checkerboard(ImGui::GetWindowDrawList(), p0, ImVec2{p0.x + size.x, p0.y + size.y});
+  const float tw = static_cast<float>(atlas.texture.width);
+  const float th = static_cast<float>(atlas.texture.height);
+  ImVec2 uv0{static_cast<float>(frame.rect.x) / tw, static_cast<float>(frame.rect.y) / th};
+  ImVec2 uv1{
+    static_cast<float>(frame.rect.x + frame.rect.w) / tw, static_cast<float>(frame.rect.y + frame.rect.h) / th};
+  if (frame.flip_x)
+  {
+    std::swap(uv0.x, uv1.x);
+  }
+  if (frame.flip_y)
+  {
+    std::swap(uv0.y, uv1.y);
+  }
+  // gft's tint is 0xAARRGGBB; ImGui's is ABGR, so the red and blue channels swap
+  const ImU32 color = IM_COL32((tint >> 16) & 0xFFU, (tint >> 8) & 0xFFU, tint & 0xFFU, (tint >> 24) & 0xFFU);
+  ImGui::ImageWithBg(
+    texture_id(atlas.texture), size, uv0, uv1, ImVec4{0, 0, 0, 0}, ImGui::ColorConvertU32ToFloat4(color));
+}
+
+/// The sheet the window is on, or nullptr when the project has none
+SpriteSheet* open_sheet(App& app)
+{
+  project::Project& pr = *app.project;
+  if (pr.sprites.empty())
+  {
+    return nullptr;
+  }
+  app.sprite.sheet = std::min(app.sprite.sheet, pr.sprites.size() - 1);
+  return &pr.sprites[app.sprite.sheet];
+}
+
+/// The sheet combo, shared by this window and the animation window's thumbnails
+void sheet_combo(App& app)
+{
+  project::Project& pr = *app.project;
+  const char* current = pr.sprites.empty() ? "(none)" : pr.sprites[app.sprite.sheet].name.c_str();
+  ImGui::SetNextItemWidth(200.0F);
+  if (ImGui::BeginCombo("Sheet", current))
+  {
+    for (std::size_t i = 0; i < pr.sprites.size(); ++i)
+    {
+      if (ImGui::Selectable(pr.sprites[i].name.c_str(), i == app.sprite.sheet))
+      {
+        app.sprite.sheet = i;
+        app.sprite.sequence = 0;
+        app.sprite.frame = 0;
+      }
+    }
+    ImGui::EndCombo();
+  }
+}
+
+/// The frame groups of the selected sequence, one collapsible row each
+void sequence_groups(App& app, SpriteSheet& sheet, std::size_t index)
+{
+  SpriteSequence& sequence = sheet.sequences[index];
+  const std::size_t last = std::min<std::size_t>(sequence.first + sequence.count, sheet.groups.size());
+  for (std::size_t g = std::min<std::size_t>(sequence.first, sheet.groups.size()); g < last; ++g)
+  {
+    FrameGroup& group = sheet.groups[g];
+    ImGui::PushID(static_cast<int>(g));
+    const std::size_t n = frame_count(group);
+    const char* kind = (group.layout == FrameLayout::kGrid) ? "grid" : "single";
+    if (ImGui::TreeNodeEx(
+          format<64>("Group %zu: %s, %zu frame(s)", g - sequence.first, kind, n),
+          (g == sequence.first) ? ImGuiTreeNodeFlags_DefaultOpen : 0))
+    {
+      bool changed = false;
+      int layout = (group.layout == FrameLayout::kGrid) ? 1 : 0;
+      ImGui::SetNextItemWidth(120.0F);
+      if (ImGui::Combo("Layout", &layout, "single\0grid\0"))
+      {
+        group.layout = (layout == 1) ? FrameLayout::kGrid : FrameLayout::kSingle;
+        changed = true;
+      }
+      ImGui::SetItemTooltip("A grid is one lattice of same-sized frames stepping right then down\n"
+                            "from the rectangle below -- which is how a walk cycle is cut.");
+      int rect[4] = {group.rect.x, group.rect.y, group.rect.w, group.rect.h};
+      ImGui::SetNextItemWidth(220.0F);
+      if (ImGui::DragInt4("Frame (x, y, w, h)", rect, 1.0F, 0, 1 << 15))
+      {
+        group.rect = PixelRect{rect[0], rect[1], rect[2], rect[3]};
+        changed = true;
+      }
+      int aabb[4] = {group.aabb.x, group.aabb.y, group.aabb.w, group.aabb.h};
+      ImGui::SetNextItemWidth(220.0F);
+      if (ImGui::DragInt4("Box (x, y, w, h)", aabb, 1.0F, -(1 << 15), 1 << 15))
+      {
+        group.aabb = PixelRect{aabb[0], aabb[1], aabb[2], aabb[3]};
+        changed = true;
+      }
+      ImGui::SetItemTooltip("The collision box, in pixels from the frame's own top-left corner.\n"
+                            "gft re-centres it on the frame when it loads.");
+      changed = ImGui::Checkbox("Flip X", &group.flip_x) or changed;
+      ImGui::SameLine();
+      changed = ImGui::Checkbox("Flip Y", &group.flip_y) or changed;
+      if (group.layout == FrameLayout::kGrid)
+      {
+        int grid[2] = {group.rows, group.cols};
+        ImGui::SetNextItemWidth(140.0F);
+        if (ImGui::DragInt2("Rows, columns", grid, 0.2F, 1, 256))
+        {
+          group.rows = static_cast<std::uint16_t>(std::clamp(grid[0], 1, 256));
+          group.cols = static_cast<std::uint16_t>(std::clamp(grid[1], 1, 256));
+          changed = true;
+        }
+        int span[2] = {group.start, group.stop};
+        ImGui::SetNextItemWidth(140.0F);
+        if (ImGui::DragInt2("Start, stop", span, 0.2F, 0, 1024))
+        {
+          group.start = static_cast<std::uint16_t>(std::max(span[0], 0));
+          group.stop = static_cast<std::uint16_t>(std::max(span[1], 0));
+          changed = true;
+        }
+        ImGui::SetItemTooltip("Skip this many frames of the lattice, and stop at this one.\n"
+                              "Both zero takes the whole lattice.");
+      }
+      changed = ImGui::Checkbox("Speed", &group.has_speed) or changed;
+      ImGui::SetItemTooltip("The linear speed gft moves the object at on every frame of this group.");
+      if (group.has_speed)
+      {
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(100.0F);
+        changed = ImGui::DragFloat("##speed", &group.speed, 0.01F) or changed;
+      }
+      changed = ImGui::Checkbox("Sorting", &group.has_sorting) or changed;
+      ImGui::SetItemTooltip("How far the drawn thing reaches around the point it stands at.\n"
+                            "gft sorts it against the other objects by y + y_offset_max, so this\n"
+                            "is where it meets the ground -- the sprite's y_sort_offset.");
+      if (group.has_sorting)
+      {
+        float sorting[4] = {
+          group.sorting.x_offset_min,
+          group.sorting.x_offset_max,
+          group.sorting.y_offset_min,
+          group.sorting.y_offset_max};
+        ImGui::SetNextItemWidth(220.0F);
+        if (ImGui::DragFloat4("x min/max, y min/max", sorting, 0.5F))
+        {
+          group.sorting = FrameSorting{sorting[0], sorting[1], sorting[2], sorting[3]};
+          changed = true;
+        }
+      }
+      if (group.speeds_count > 0 and group.speeds_first + group.speeds_count <= sheet.speeds.size())
+      {
+        // A swing moves the character on some of its frames and not others, which is the one thing
+        // about a group that is per frame
+        ImGui::TextDisabled("Per-frame speeds");
+        for (std::size_t s = 0; s < group.speeds_count; ++s)
+        {
+          if (s % 6 != 0)
+          {
+            ImGui::SameLine();
+          }
+          ImGui::SetNextItemWidth(60.0F);
+          changed = ImGui::DragFloat(format<16>("##s%zu", s), &sheet.speeds[group.speeds_first + s], 0.01F) or changed;
+        }
+      }
+      if (changed)
+      {
+        app.project_modified = true;
+      }
+      ImGui::TreePop();
+    }
+    ImGui::PopID();
+  }
+}
+
+}  // namespace
+
+ImU32 name_color(std::string_view name)
+{
+  // FNV-1a, as the binary chunks use
+  std::uint32_t hash = 2166136261U;
+  for (const char c : name)
+  {
+    hash = (hash ^ static_cast<std::uint32_t>(static_cast<std::uint8_t>(c))) * 16777619U;
+  }
+  return kNameColors[hash % kNameColors.size()];
+}
+
+void sprite_frame_image(const SpriteAtlas& atlas, const SpriteFrame& frame, float height, std::uint32_t tint)
+{
+  draw_frame(atlas, frame, height, tint);
+}
+
+SpriteAtlas* sprite_atlas(App& app, std::size_t sheet)
+{
+  project::Project& pr = *app.project;
+  if (sheet >= pr.sprites.size())
+  {
+    return nullptr;
+  }
+  for (SpriteAtlas& slot : app.sprite_atlases)
+  {
+    if (slot.sheet == sheet)
+    {
+      return &slot;
+    }
+  }
+  SpriteAtlas* free_slot = nullptr;
+  for (SpriteAtlas& slot : app.sprite_atlases)
+  {
+    if (slot.sheet == static_cast<std::size_t>(-1))
+    {
+      free_slot = &slot;
+      break;
+    }
+  }
+  if (free_slot == nullptr)
+  {
+    // Every slot taken: start again with only what is being looked at. A bump arena cannot free one
+    // atlas out of the middle, and a sprite atlas is never on a hot path.
+    release_sprite_atlases(app);
+    free_slot = &app.sprite_atlases[0];
+  }
+  SpriteSheet& s = pr.sprites[sheet];
+  free_slot->sheet = sheet;
+  free_slot->image = image::Image{};
+  if (s.atlas.empty())
+  {
+    free_slot->status = Status::error("the sheet names no atlas image");
+    return free_slot;
+  }
+  Path absolute;
+  Status status = project::resolve(pr.root.view(), s.atlas.view(), absolute);
+  if (status.ok)
+  {
+    status = image::load(absolute.c_str(), app.memory.sprites, free_slot->image);
+  }
+  if (!status.ok and app.memory.sprites.utilized > 0)
+  {
+    // It may simply not fit beside the atlases already there; clearing costs only a re-decode
+    release_sprite_atlases(app);
+    free_slot = &app.sprite_atlases[0];
+    free_slot->sheet = sheet;
+    status = image::load(absolute.c_str(), app.memory.sprites, free_slot->image);
+  }
+  free_slot->status = status;
+  if (status.ok)
+  {
+    upload(free_slot->texture, free_slot->image);
+    s.image_width = free_slot->image.width;
+    s.image_height = free_slot->image.height;
+  }
+  else
+  {
+    free_slot->image = image::Image{};
+    LVL_LOG_WARN() << "Sprite atlas '" << s.atlas.c_str() << "': " << status.message.c_str();
+  }
+  return free_slot;
+}
+
+void release_sprite_atlases(App& app)
+{
+  for (SpriteAtlas& slot : app.sprite_atlases)
+  {
+    slot.sheet = static_cast<std::size_t>(-1);
+    slot.image = image::Image{};
+    slot.status = Status::okay();
+  }
+  memory::clear(app.memory.sprites);
+}
+
+void sprite_window(App& app)
+{
+  if (!app.sprite.open)
+  {
+    return;
+  }
+  if (!ImGui::Begin("Sprite sheets", &app.sprite.open))
+  {
+    ImGui::End();
+    return;
+  }
+  // skip_while_busy ends the window itself, so this must not end it again
+  if (skip_while_busy(app))
+  {
+    return;
+  }
+  project::Project& pr = *app.project;
+  SpriteWindow& w = app.sprite;
+
+  sheet_combo(app);
+  ImGui::SameLine();
+  if (ImGui::Button("New sheet..."))
+  {
+    ImGui::OpenPopup("New sprite sheet");
+  }
+  ImGui::SameLine();
+  if (ImGui::Button("Import..."))
+  {
+    open_file_dialog(app, FileAction::kLoadSpriteSheet);
+  }
+  ImGui::SetItemTooltip("Read a gft sprite file into the project.");
+  ImGui::SameLine();
+  ImGui::BeginDisabled(pr.sprites.empty());
+  if (ImGui::Button("Export..."))
+  {
+    open_file_dialog(app, FileAction::kSaveSpriteSheet);
+  }
+  ImGui::EndDisabled();
+
+  if (ImGui::BeginPopupModal("New sprite sheet", nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+  {
+    ImGui::TextDisabled("Named after the file it will be written to.");
+    input_text("Name", w.new_sequence);
+    const bool taken = project::find_sprite_sheet(pr, w.new_sequence.view()) != project::kNoSpriteSheet;
+    if (taken)
+    {
+      ImGui::TextColored(kBad, "The project already has a sheet of that name.");
+    }
+    ImGui::BeginDisabled(w.new_sequence.empty() or taken);
+    if (ImGui::Button("Add") or (!w.new_sequence.empty() and !taken and ImGui::IsKeyPressed(ImGuiKey_Enter)))
+    {
+      const std::size_t added = project::add_sprite_sheet(pr, w.new_sequence.view());
+      if (added == project::kNoSpriteSheet)
+      {
+        report(app, Status::error("the project already holds %zu sprite sheets", project::kMaxSpriteSheets));
+      }
+      else
+      {
+        w.sheet = added;
+        w.sequence = 0;
+        app.project_modified = true;
+      }
+      w.new_sequence.clear();
+      ImGui::CloseCurrentPopup();
+    }
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    if (ImGui::Button("Cancel") or ImGui::IsKeyPressed(ImGuiKey_Escape))
+    {
+      ImGui::CloseCurrentPopup();
+    }
+    ImGui::EndPopup();
+  }
+
+  SpriteSheet* sheet_ptr = open_sheet(app);
+  if (sheet_ptr == nullptr)
+  {
+    ImGui::TextDisabled("The project has no sprite sheets yet. Make one, or import a gft sprite file.");
+    ImGui::End();
+    return;
+  }
+  SpriteSheet& sheet = *sheet_ptr;
+
+  // A sequence name is global to the game -- gft keys one cache on it for the whole scene -- so two
+  // sheets claiming one is an assert there rather than a warning
+  if (std::size_t second = project::kNoSpriteSheet; !project::duplicate_sequence(pr, &second).empty())
+  {
+    ImGui::TextColored(
+      kBad,
+      "'%s' is defined by two sheets ('%s' repeats it). The game will refuse to load them.",
+      project::duplicate_sequence(pr).c_str(),
+      pr.sprites[second].name.c_str());
+  }
+
+  ImGui::SetNextItemWidth(-120.0F);
+  if (input_text("Atlas", sheet.atlas))
+  {
+    app.project_modified = true;
+  }
+  ImGui::SameLine();
+  if (ImGui::Button("..."))
+  {
+    app.sprite.sheet = w.sheet;
+    open_file_dialog(app, FileAction::kSpriteAtlas);
+  }
+  ImGui::SetItemTooltip("Choose the atlas image. One from outside the project is copied in.");
+
+  SpriteAtlas* atlas = sprite_atlas(app, w.sheet);
+  if (atlas == nullptr or !atlas->status.ok)
+  {
+    ImGui::TextColored(kBad, "%s", (atlas == nullptr) ? "no atlas" : atlas->status.message.c_str());
+  }
+
+  ImGui::SetNextItemWidth(120.0F);
+  ImGui::SliderFloat("Zoom", &w.zoom, 0.25F, 8.0F, "%.2fx");
+  ImGui::SameLine();
+  ImGui::Checkbox("Box the sequences", &w.show_sequences);
+  ImGui::SetItemTooltip("Outline every sequence's frames on the atlas, each in a colour of its own,\n"
+                        "so which of the sheet is spoken for can be read at a glance.");
+  ImGui::SameLine();
+  ImGui::Checkbox("Box and baseline", &w.show_aabb);
+  ImGui::SetItemTooltip("Draw the selected frame's collision box, and a line where its sorting\n"
+                        "says it meets the ground.");
+
+  // ----------------------------------------------------------------------------------------------
+  // The atlas
+  // ----------------------------------------------------------------------------------------------
+  const float atlas_height = std::max(160.0F, ImGui::GetContentRegionAvail().y * 0.45F);
+  ImGui::BeginChild("##atlas", ImVec2{0, atlas_height}, ImGuiChildFlags_Borders | ImGuiChildFlags_ResizeY);
+  if (atlas != nullptr and atlas->texture.valid())
+  {
+    const float iw = static_cast<float>(atlas->texture.width) * w.zoom;
+    const float ih = static_cast<float>(atlas->texture.height) * w.zoom;
+    const ImVec2 p0 = ImGui::GetCursorScreenPos();
+    ImGui::InvisibleButton("##canvas", ImVec2{iw, ih});
+    const bool hovered = ImGui::IsItemHovered();
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    checkerboard(draw, p0, ImVec2{p0.x + iw, p0.y + ih});
+    draw->AddImage(texture_id(atlas->texture), p0, ImVec2{p0.x + iw, p0.y + ih});
+
+    const auto box = [&](const PixelRect& r, ImU32 color, float thickness) {
+      draw->AddRect(
+        ImVec2{p0.x + static_cast<float>(r.x) * w.zoom, p0.y + static_cast<float>(r.y) * w.zoom},
+        ImVec2{p0.x + static_cast<float>(r.x + r.w) * w.zoom, p0.y + static_cast<float>(r.y + r.h) * w.zoom},
+        color,
+        0.0F,
+        0,
+        thickness);
+    };
+
+    if (w.show_sequences)
+    {
+      for (std::size_t i = 0; i < sheet.sequences.size(); ++i)
+      {
+        const ImU32 color = name_color(sheet.sequences[i].name.view());
+        const std::size_t total = frame_count(sheet, sheet.sequences[i]);
+        for (std::size_t f = 0; f < total; ++f)
+        {
+          SpriteFrame frame;
+          if (sequence_frame(sheet, sheet.sequences[i], f, frame))
+          {
+            box(frame.rect, color, (i == w.sequence) ? 2.0F : 1.0F);
+          }
+        }
+      }
+    }
+    // The selected frame on top of the rest, with the two things only the game would otherwise show
+    if (w.sequence < sheet.sequences.size())
+    {
+      const std::size_t total = frame_count(sheet, sheet.sequences[w.sequence]);
+      SpriteFrame frame;
+      if (sequence_frame(sheet, sheet.sequences[w.sequence], preview_frame(w, total), frame))
+      {
+        box(frame.rect, IM_COL32(255, 225, 90, 255), 2.0F);
+        if (w.show_aabb)
+        {
+          if (!frame.aabb.empty())
+          {
+            box(
+              PixelRect{frame.rect.x + frame.aabb.x, frame.rect.y + frame.aabb.y, frame.aabb.w, frame.aabb.h},
+              IM_COL32(255, 90, 90, 255),
+              1.0F);
+          }
+          const FrameGroup& group = sheet.groups[std::min<std::size_t>(frame.group, sheet.groups.size() - 1)];
+          if (group.has_sorting)
+          {
+            // gft sorts by the object's y plus y_offset_max, measured from the frame's centre
+            const float baseline =
+              static_cast<float>(frame.rect.y) + static_cast<float>(frame.rect.h) * 0.5F + group.sorting.y_offset_max;
+            draw->AddLine(
+              ImVec2{p0.x + static_cast<float>(frame.rect.x) * w.zoom, p0.y + baseline * w.zoom},
+              ImVec2{p0.x + static_cast<float>(frame.rect.x + frame.rect.w) * w.zoom, p0.y + baseline * w.zoom},
+              IM_COL32(120, 220, 255, 255),
+              1.0F);
+          }
+        }
+      }
+    }
+    if (hovered)
+    {
+      const ImVec2 mouse = ImGui::GetIO().MousePos;
+      ImGui::SetTooltip(
+        "%d, %d", static_cast<int>((mouse.x - p0.x) / w.zoom), static_cast<int>((mouse.y - p0.y) / w.zoom));
+    }
+  }
+  else
+  {
+    ImGui::TextDisabled("No atlas to draw.");
+  }
+  ImGui::EndChild();
+
+  // ----------------------------------------------------------------------------------------------
+  // The sequences
+  // ----------------------------------------------------------------------------------------------
+  ImGui::TextDisabled("%zu sequence(s), %zu frame group(s)", sheet.sequences.size(), sheet.groups.size());
+  ImGui::SetNextItemWidth(160.0F);
+  input_text("New sequence", w.new_sequence);
+  ImGui::SameLine();
+  ImGui::SetNextItemWidth(60.0F);
+  ImGui::DragInt("##rows", &w.new_rows, 0.2F, 1, 64, "%d rows");
+  ImGui::SameLine();
+  ImGui::SetNextItemWidth(60.0F);
+  ImGui::DragInt("##cols", &w.new_cols, 0.2F, 1, 64, "%d cols");
+  ImGui::SameLine();
+  ImGui::BeginDisabled(w.new_sequence.empty() or atlas == nullptr or !atlas->status.ok);
+  if (ImGui::Button("Cut"))
+  {
+    // A new sequence starts as one lattice over the whole atlas; its rectangle is then dragged into
+    // place in the group's own fields, which is where every other number of a frame is edited too
+    const int cols = std::max(w.new_cols, 1);
+    const int rows = std::max(w.new_rows, 1);
+    FrameGroup group;
+    group.layout = (rows * cols > 1) ? FrameLayout::kGrid : FrameLayout::kSingle;
+    group.rows = static_cast<std::uint16_t>(rows);
+    group.cols = static_cast<std::uint16_t>(cols);
+    const int fw = (atlas != nullptr and atlas->image.width > 0) ? atlas->image.width / cols : 16;
+    const int fh = (atlas != nullptr and atlas->image.height > 0) ? atlas->image.height / rows : 16;
+    group.rect = PixelRect{0, 0, std::max(fw, 1), std::max(fh, 1)};
+    group.aabb = group.rect;
+    const std::size_t added = set_sequence(sheet, w.new_sequence.view(), &group, 1);
+    if (added == kNoSequence)
+    {
+      report(app, Status::error("'%s' could not be added to the sheet", w.new_sequence.c_str()));
+    }
+    else
+    {
+      w.sequence = added;
+      w.frame = 0;
+      app.project_modified = true;
+    }
+    w.new_sequence.clear();
+  }
+  ImGui::EndDisabled();
+  ImGui::SetItemTooltip("Add a sequence of rows x columns frames spanning the atlas, then drag its\n"
+                        "frame rectangle to where the art is.");
+
+  ImGui::BeginChild("##sequences", ImVec2{0, 0}, ImGuiChildFlags_Borders);
+  ImGui::PushID("sequences");
+  for (std::size_t i = 0; i < sheet.sequences.size(); ++i)
+  {
+    ImGui::PushID(static_cast<int>(i));
+    if (delete_button("Delete this sequence"))
+    {
+      PendingDelete d{.kind = DeleteKind::kSpriteSequence, .index = i, .owner = w.sheet};
+      d.what.assign(format<128>("sequence '%s'", sheet.sequences[i].name.c_str()));
+      d.detail.assign("Every animation binding naming it is left dangling, so it can be put back.");
+      request_delete(app, d);
+    }
+    ImGui::SameLine();
+    const std::size_t total = frame_count(sheet, sheet.sequences[i]);
+    ImGui::PushStyleColor(ImGuiCol_Text, name_color(sheet.sequences[i].name.view()));
+    const bool picked =
+      ImGui::Selectable(format<96>("%s (%zu)##row", sheet.sequences[i].name.c_str(), total), i == w.sequence);
+    ImGui::PopStyleColor();
+    if (picked)
+    {
+      w.sequence = i;
+      w.frame = 0;
+    }
+    ImGui::PopID();
+  }
+  ImGui::PopID();
+  ImGui::EndChild();
+
+  if (w.sequence < sheet.sequences.size())
+  {
+    ImGui::SeparatorText(sheet.sequences[w.sequence].name.c_str());
+    const std::size_t total = frame_count(sheet, sheet.sequences[w.sequence]);
+    w.frame = (total == 0) ? 0 : std::min(w.frame, total - 1);
+    ImGui::Checkbox("Play", &w.playing);
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(120.0F);
+    ImGui::SliderFloat("fps", &w.fps, 1.0F, 60.0F, "%.0f");
+    ImGui::SetItemTooltip("How fast the preview runs. gft's own rate comes from its animation tick\n"
+                          "and the binding's frame multiplier, so this is an approximation of it.");
+    if (w.playing)
+    {
+      w.elapsed += ImGui::GetIO().DeltaTime;
+    }
+    else if (total > 0)
+    {
+      ImGui::SameLine();
+      int frame = static_cast<int>(w.frame);
+      ImGui::SetNextItemWidth(140.0F);
+      if (ImGui::SliderInt("Frame", &frame, 0, static_cast<int>(total) - 1))
+      {
+        w.frame = static_cast<std::size_t>(frame);
+      }
+    }
+    if (atlas != nullptr)
+    {
+      SpriteFrame frame;
+      if (sequence_frame(sheet, sheet.sequences[w.sequence], preview_frame(w, total), frame))
+      {
+        draw_frame(*atlas, frame, 96.0F);
+      }
+    }
+    sequence_groups(app, sheet, w.sequence);
+  }
+
+  ImGui::End();
+}
+
+}  // namespace lvl::editor
