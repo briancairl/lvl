@@ -1351,14 +1351,113 @@ void tilesets_panel(App& app)
       ImGui::PopID();
       ImGui::PopID();
       // Drawn rather than listed by index: which tiles a cycle runs through is the thing worth
-      // seeing, and a row of numbers says nothing about whether the frames belong together
+      // seeing, and a row of numbers says nothing about whether the frames belong together.
+      // Clicking one picks it, which is what the arrows underneath then move -- the order a
+      // cycle runs in is not the order its frames sit in the atlas, and the palette can only
+      // offer the second.
       for (std::size_t f = 0; f < a.count; ++f)
       {
         ImGui::SameLine();
-        tile_image(app, TileRef{static_cast<TileSetId>(app.tileset), a.frames[f]}, 24.0F);
+        ImGui::PushID(static_cast<int>(f));
+        const bool picked = (app.animation_cycle == i and app.animation_frame == f);
+        if (picked)
+        {
+          ImGui::PushStyleColor(ImGuiCol_Button, ImVec4{0.95F, 0.80F, 0.25F, 0.75F});
+        }
+        ImTextureID texture{};
+        ImVec2 uv0;
+        ImVec2 uv1;
+        const bool drawable =
+          tile_uv(app, TileRef{static_cast<TileSetId>(app.tileset), a.frames[f]}, texture, uv0, uv1);
+        const bool clicked = drawable ? ImGui::ImageButton("##frame", texture, ImVec2{24.0F, 24.0F}, uv0, uv1)
+                                      : ImGui::Button("##frame", ImVec2{30.0F, 30.0F});
+        if (clicked)
+        {
+          app.animation_cycle = i;
+          app.animation_frame = f;
+        }
+        if (picked)
+        {
+          ImGui::PopStyleColor();
+        }
+        ImGui::SetItemTooltip(
+          "frame %zu: tile %u%s",
+          f,
+          static_cast<unsigned>(a.frames[f]),
+          f == 0 ? "\n(frame 0 -- what the cells hold, and what finds the cycle)" : "");
+        ImGui::PopID();
       }
       ImGui::SameLine();
       ImGui::TextDisabled("tile %u", static_cast<unsigned>(a.tile));
+
+      if (app.animation_cycle == i and app.animation_frame < a.count)
+      {
+        ImGui::PushID("frameops");
+        ImGui::PushID(static_cast<int>(i));
+        const std::size_t f = app.animation_frame;
+        ImGui::BeginDisabled(f == 0);
+        if (ImGui::SmallButton("<"))
+        {
+          if (move_animation_frame(ts, i, f, f - 1))
+          {
+            app.animation_frame = f - 1;
+            app.project_modified = true;
+          }
+          else
+          {
+            report(app, Status::error("another cycle is already found by that tile"));
+          }
+        }
+        ImGui::EndDisabled();
+        ImGui::SetItemTooltip("Move it one earlier. Into first place re-keys the cycle: frame 0 is\n"
+                              "what the cells hold, so the tiles painted with the old one stop\n"
+                              "animating and the ones painted with this start.");
+        ImGui::SameLine();
+        ImGui::BeginDisabled(f + 1 >= a.count);
+        if (ImGui::SmallButton(">"))
+        {
+          if (move_animation_frame(ts, i, f, f + 1))
+          {
+            app.animation_frame = f + 1;
+            app.project_modified = true;
+          }
+          else
+          {
+            report(app, Status::error("another cycle is already found by that tile"));
+          }
+        }
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        // A frame twice is how a ping-pong is said (1 2 3 2), and nothing else can say it
+        if (ImGui::SmallButton("Duplicate"))
+        {
+          if (insert_animation_frame(ts, i, f + 1, a.frames[f]))
+          {
+            app.animation_frame = f + 1;
+            app.project_modified = true;
+          }
+          else
+          {
+            report(app, Status::error("a cycle holds at most %zu frames", kMaxAnimationFrames));
+          }
+        }
+        ImGui::SetItemTooltip("Repeat this frame after itself -- a cycle that goes 1 2 3 2 rather\n"
+                              "than straight back to the start is said by listing 2 twice.");
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Remove"))
+        {
+          erase_animation_frame(ts, i, f);
+          app.animation_frame = 0;
+          app.project_modified = true;
+          ImGui::PopID();
+          ImGui::PopID();
+          break;
+        }
+        ImGui::SetItemTooltip("Take this frame out. Down to one frame removes the cycle, since a\n"
+                              "cycle of one is a still.");
+        ImGui::PopID();
+        ImGui::PopID();
+      }
     }
   }
   // Shift+G asks for a group out of the palette selection without leaving this panel, which is

@@ -344,6 +344,109 @@ void set_animation(TileSet& tileset, const TileIndex* frames, const std::size_t 
   tileset.animations.push_back(added);
 }
 
+namespace
+{
+
+/// True where some OTHER cycle is keyed on <code>tile</code>
+bool keyed_elsewhere(const TileSet& tileset, const std::size_t index, const TileIndex tile)
+{
+  for (std::size_t i = 0; i < tileset.animations.size(); ++i)
+  {
+    if (i != index and tileset.animations[i].tile == tile)
+    {
+      return true;
+    }
+  }
+  return false;
+}
+
+}  // namespace
+
+bool move_animation_frame(TileSet& tileset, const std::size_t index, const std::size_t from, const std::size_t to)
+{
+  if (index >= tileset.animations.size())
+  {
+    return false;
+  }
+  TileAnimation& a = tileset.animations[index];
+  if (from >= a.count or to >= a.count or from == to)
+  {
+    return false;
+  }
+  // Moving a frame into first place re-keys the cycle, since frame 0 is what the cells hold and
+  // what it is found by. Two cycles keyed on one tile is a coin toss over which a cell runs, so
+  // the move is refused rather than making one.
+  const TileIndex moved = a.frames[from];
+  const TileIndex new_first = (to == 0) ? moved : ((from == 0) ? a.frames[1] : a.frames[0]);
+  if (new_first != a.tile and keyed_elsewhere(tileset, index, new_first))
+  {
+    return false;
+  }
+  if (from < to)
+  {
+    std::rotate(a.frames.begin() + from, a.frames.begin() + from + 1, a.frames.begin() + to + 1);
+  }
+  else
+  {
+    std::rotate(a.frames.begin() + to, a.frames.begin() + from, a.frames.begin() + from + 1);
+  }
+  a.tile = a.frames[0];
+  return true;
+}
+
+bool insert_animation_frame(TileSet& tileset, const std::size_t index, const std::size_t at, const TileIndex frame)
+{
+  if (index >= tileset.animations.size())
+  {
+    return false;
+  }
+  TileAnimation& a = tileset.animations[index];
+  if (a.count >= kMaxAnimationFrames)
+  {
+    return false;
+  }
+  const std::size_t where = std::min(at, static_cast<std::size_t>(a.count));
+  if (where == 0 and frame != a.tile and keyed_elsewhere(tileset, index, frame))
+  {
+    return false;
+  }
+  for (std::size_t i = a.count; i > where; --i)
+  {
+    a.frames[i] = a.frames[i - 1];
+  }
+  a.frames[where] = frame;
+  ++a.count;
+  a.tile = a.frames[0];
+  return true;
+}
+
+void erase_animation_frame(TileSet& tileset, const std::size_t index, const std::size_t at)
+{
+  if (index >= tileset.animations.size())
+  {
+    return;
+  }
+  TileAnimation& a = tileset.animations[index];
+  if (at >= a.count)
+  {
+    return;
+  }
+  // Down to one frame is a still, and a still is the absence of an entry rather than one saying
+  // nothing -- the same rule set_animation keeps
+  if (a.count <= 2)
+  {
+    tileset.animations.erase(tileset.animations.begin() + static_cast<std::ptrdiff_t>(index));
+    return;
+  }
+  for (std::size_t i = at; i + 1 < a.count; ++i)
+  {
+    a.frames[i] = a.frames[i + 1];
+  }
+  --a.count;
+  a.frames[a.count] = 0;
+  a.tile = a.frames[0];
+}
+
 void remove_animation(TileSet& tileset, const TileIndex tile)
 {
   std::erase_if(tileset.animations, [tile](const TileAnimation& a) { return a.tile == tile; });

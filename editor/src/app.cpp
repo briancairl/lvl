@@ -4148,6 +4148,40 @@ void smoke(App& app)
     }
     lv.layers[tiles].animation_fps = 4.0F;
     plane<level::TileGrid>(lv.layers[tiles]).at(0, 0) = level::TileRef{static_cast<level::TileSetId>(app.tileset), 1};
+    // The palette selects by tile index, so a cycle comes out in atlas order and the real order
+    // is put in afterwards one frame at a time. Checked here because the arrows are the only way
+    // to say an order the atlas does not already have, and a ping-pong at all.
+    {
+      const std::size_t cycle = 0;
+      if (!level::move_animation_frame(ts, cycle, 2, 1))
+      {
+        report(app, Status::error("a frame could not be moved within its cycle"));
+      }
+      if (level::animation_frame(ts, 1, 1) != 3 or level::animation_frame(ts, 1, 2) != 2)
+      {
+        report(app, Status::error("moving a frame did not change the order the cycle runs in"));
+      }
+      if (ts.animations[cycle].tile != 1)
+      {
+        report(app, Status::error("moving a later frame re-keyed the cycle"));
+      }
+      // A frame twice is a ping-pong, which no order of distinct frames can say
+      if (!level::insert_animation_frame(ts, cycle, 3, 3) or level::animation_frame(ts, 1, 3) != 3)
+      {
+        report(app, Status::error("a frame could not be repeated"));
+      }
+      level::erase_animation_frame(ts, cycle, 3);
+      if (ts.animations[cycle].count != 3)
+      {
+        report(app, Status::error("removing a frame did not shorten the cycle"));
+      }
+      // Put it back the way the rest of the step expects
+      if (!level::move_animation_frame(ts, cycle, 2, 1))
+      {
+        report(app, Status::error("a frame could not be moved back"));
+      }
+    }
+
     // Alt+click in the palette takes the whole cycle, which is what "Cycle from the palette
     // selection" re-cuts from -- so taking one and re-cutting it must give the same cycle back
     app.selection.retarget(app.tileset);
