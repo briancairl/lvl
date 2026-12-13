@@ -43,10 +43,14 @@ Project::Project(memory::Arena& arena) :
     tileset_files{memory::ArenaAllocator<Path>{arena}},
     rule_files{memory::ArenaAllocator<Path>{arena}},
     scatter_files{memory::ArenaAllocator<Path>{arena}},
+    sprite_files{memory::ArenaAllocator<Path>{arena}},
+    animation_files{memory::ArenaAllocator<Path>{arena}},
     levels{memory::ArenaAllocator<LevelEntry>{arena}},
     object_names{memory::ArenaAllocator<Name>{arena}},
     scatter{memory::ArenaAllocator<ScatterProfile>{arena}},
-    scatter_objects{memory::ArenaAllocator<ScatterObject>{arena}}
+    scatter_objects{memory::ArenaAllocator<ScatterObject>{arena}},
+    sprites{memory::ArenaAllocator<level::SpriteSheet>{arena}},
+    animations{memory::ArenaAllocator<level::AnimationSet>{arena}}
 {
   semantics.push_back(level::SemanticType{.name = "none", .color = {0, 0, 0, 0}});
   materials.push_back(level::Material{.name = "none", .color = {0, 0, 0, 0}});
@@ -362,6 +366,147 @@ std::size_t validate_scatter(Project& project)
   project.scatter.clear();
   project.scatter_objects.clear();
   return dropped;
+}
+
+std::size_t find_sprite_sheet(const Project& project, std::string_view name)
+{
+  for (std::size_t i = 0; i < project.sprites.size(); ++i)
+  {
+    if (project.sprites[i].name == name)
+    {
+      return i;
+    }
+  }
+  return kNoSpriteSheet;
+}
+
+std::size_t add_sprite_sheet(Project& project, std::string_view name)
+{
+  if (name.empty() or project.sprites.size() >= kMaxSpriteSheets or find_sprite_sheet(project, name) != kNoSpriteSheet)
+  {
+    return kNoSpriteSheet;
+  }
+  project.sprites.emplace_back(*project.arena);
+  project.sprites.back().name.assign(name);
+  return project.sprites.size() - 1;
+}
+
+std::size_t intern_sprite_sheet(Project& project, std::string_view name)
+{
+  const std::string_view named = name.empty() ? std::string_view{"sprites"} : name;
+  if (const std::size_t found = find_sprite_sheet(project, named); found != kNoSpriteSheet)
+  {
+    // The file is about to fill it, so what it held does not linger alongside what the file says
+    level::SpriteSheet& sheet = project.sprites[found];
+    sheet.sequences.clear();
+    sheet.groups.clear();
+    sheet.speeds.clear();
+    return found;
+  }
+  return add_sprite_sheet(project, named);
+}
+
+void remove_sprite_sheet(Project& project, std::size_t index)
+{
+  if (index >= project.sprites.size())
+  {
+    return;
+  }
+  project.sprites.erase(project.sprites.begin() + static_cast<std::ptrdiff_t>(index));
+  if (index < project.sprite_files.size())
+  {
+    project.sprite_files.erase(project.sprite_files.begin() + static_cast<std::ptrdiff_t>(index));
+  }
+}
+
+std::size_t find_animation_set(const Project& project, std::string_view name)
+{
+  for (std::size_t i = 0; i < project.animations.size(); ++i)
+  {
+    if (project.animations[i].name == name)
+    {
+      return i;
+    }
+  }
+  return kNoAnimationSet;
+}
+
+std::size_t add_animation_set(Project& project, std::string_view name)
+{
+  if (
+    name.empty() or project.animations.size() >= kMaxAnimationSets or
+    find_animation_set(project, name) != kNoAnimationSet)
+  {
+    return kNoAnimationSet;
+  }
+  project.animations.emplace_back(*project.arena);
+  project.animations.back().name.assign(name);
+  return project.animations.size() - 1;
+}
+
+std::size_t intern_animation_set(Project& project, std::string_view name)
+{
+  const std::string_view named = name.empty() ? std::string_view{"animation"} : name;
+  if (const std::size_t found = find_animation_set(project, named); found != kNoAnimationSet)
+  {
+    level::AnimationSet& set = project.animations[found];
+    set.bindings.clear();
+    set.has_preview = false;
+    set.preview = level::AnimationEntry{};
+    return found;
+  }
+  return add_animation_set(project, named);
+}
+
+void remove_animation_set(Project& project, std::size_t index)
+{
+  if (index >= project.animations.size())
+  {
+    return;
+  }
+  project.animations.erase(project.animations.begin() + static_cast<std::ptrdiff_t>(index));
+  if (index < project.animation_files.size())
+  {
+    project.animation_files.erase(project.animation_files.begin() + static_cast<std::ptrdiff_t>(index));
+  }
+}
+
+SequenceRef find_sequence(const Project& project, std::string_view name)
+{
+  if (name.empty())
+  {
+    return SequenceRef{};
+  }
+  for (std::size_t i = 0; i < project.sprites.size(); ++i)
+  {
+    if (const std::size_t at = level::find_sequence(project.sprites[i], name); at != level::kNoSequence)
+    {
+      return SequenceRef{.sheet = i, .sequence = at};
+    }
+  }
+  return SequenceRef{};
+}
+
+Name duplicate_sequence(const Project& project, std::size_t* second)
+{
+  for (std::size_t i = 0; i < project.sprites.size(); ++i)
+  {
+    for (const level::SpriteSequence& sequence : project.sprites[i].sequences)
+    {
+      for (std::size_t j = 0; j < i; ++j)
+      {
+        if (level::find_sequence(project.sprites[j], sequence.name.view()) != level::kNoSequence)
+        {
+          if (second != nullptr)
+          {
+            *second = i;
+          }
+          return sequence.name;
+        }
+      }
+    }
+  }
+  return Name{};
 }
 
 void check_level_files(Project& project)

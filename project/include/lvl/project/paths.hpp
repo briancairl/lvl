@@ -12,6 +12,8 @@
  *     levels/                  one file per level ("lvl-level")
  *     tilesets/                one file per tileset ("lvl-tileset")
  *     rules/                   one file per rule set ("lvl-wfc": WFC + auto-tiling + height steps)
+ *     sprites/                 one file per sprite sheet (gft's own sprite format)
+ *     animation/               one file per animation set (gft's own action-binding format)
  *     paths/                   exported/imported path graphs ("lvl-paths")
  *     assets/
  *       atlases/               tileset atlas images, copied in on import
@@ -50,6 +52,14 @@ inline constexpr std::string_view kManifestName = "project.json";
 inline constexpr std::string_view kTileSetSuffix = ".tileset.json";
 inline constexpr std::string_view kRuleSetSuffix = ".rules.json";
 inline constexpr std::string_view kScatterSuffix = ".scatter.json";
+/**
+ * @brief What a project names its sprite-sheet and animation files
+ *
+ * Unlike the others these hold gft's own format rather than an lvl one, so the suffix is only how a
+ * project names a new file: a sheet or set brought in from gft keeps the name it had.
+ */
+inline constexpr std::string_view kSpriteSheetSuffix = ".sprite.json";
+inline constexpr std::string_view kAnimationSuffix = ".animation.json";
 
 /// One of the folders a project owns
 enum class Folder : std::uint8_t
@@ -61,6 +71,10 @@ enum class Folder : std::uint8_t
   kRules,
   /// Scatter profiles: one file per profile ("lvl-scatter")
   kScatter,
+  /// Sprite sheets: one file per sheet, in gft's own format
+  kSprites,
+  /// Animation sets: one file per set, in gft's own format
+  kAnimations,
   kPaths,
   kAtlases,
   kImages,
@@ -69,7 +83,7 @@ enum class Folder : std::uint8_t
   kArtifacts,
 };
 
-inline constexpr std::size_t kFolderCount = 10;
+inline constexpr std::size_t kFolderCount = 12;
 
 /// Path of <code>folder</code> relative to the root ("levels", "assets/atlases", ... ; "" for kRoot)
 [[nodiscard]] std::string_view folder_path(Folder folder);

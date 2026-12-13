@@ -3,6 +3,7 @@
 
 // LVL
 #include "lvl/level/level.hpp"
+#include "lvl/level/sprite.hpp"
 
 using namespace lvl;
 using namespace lvl::level;
@@ -1202,4 +1203,144 @@ TEST_F(LevelModel, AutoTileAnswersAMissingPatternWithTheRightEdge)
   learn_from_layout(terrain, inner);
   EXPECT_EQ(
     resolve(terrain, static_cast<NeighborMask>(kAllNeighbors & ~mask_of(Direction::kNorthWest))), (TileRef{0, 9}));
+}
+
+// -------------------------------------------------------------------------------------------------
+// Sprite sheets
+// -------------------------------------------------------------------------------------------------
+
+TEST_F(LevelModel, SequencesSpanOnePackedFrameTable)
+{
+  SpriteSheet sheet{arena};
+  const FrameGroup walk{.layout = FrameLayout::kGrid, .rect = {0, 0, 64, 64}, .rows = 1, .cols = 6};
+  const FrameGroup idle{.rect = {0, 64, 64, 64}};
+  ASSERT_EQ(set_sequence(sheet, "walk", &walk, 1), 0U);
+  ASSERT_EQ(set_sequence(sheet, "idle", &idle, 1), 1U);
+  EXPECT_EQ(find_sequence(sheet, "idle"), 1U);
+  EXPECT_EQ(find_sequence(sheet, "nothing"), kNoSequence);
+  EXPECT_EQ(sheet.groups.size(), 2U);
+  EXPECT_EQ(sheet.sequences[1].first, 1U);
+  // An unnamed sequence, and one with no frames, are both refused
+  EXPECT_EQ(set_sequence(sheet, "", &walk, 1), kNoSequence);
+  EXPECT_EQ(set_sequence(sheet, "empty", &walk, 0), kNoSequence);
+  EXPECT_EQ(validate_sequences(sheet), 0U);
+
+  // Re-taking a sequence replaces it: a cut that changed size must not strand its old frames, and
+  // the one after it closes up
+  const FrameGroup wider[] = {{.layout = FrameLayout::kGrid, .rect = {0, 0, 32, 32}, .rows = 2, .cols = 4}};
+  ASSERT_NE(set_sequence(sheet, "walk", wider, 1), kNoSequence);
+  EXPECT_EQ(sheet.sequences.size(), 2U);
+  EXPECT_EQ(sheet.groups.size(), 2U);
+  EXPECT_EQ(validate_sequences(sheet), 0U);
+  const std::size_t walk_at = find_sequence(sheet, "walk");
+  ASSERT_NE(walk_at, kNoSequence);
+  EXPECT_EQ(frame_count(sheet, sheet.sequences[walk_at]), 8U);
+
+  remove_sequence(sheet, find_sequence(sheet, "idle"));
+  ASSERT_EQ(sheet.sequences.size(), 1U);
+  EXPECT_EQ(sheet.groups.size(), 1U);
+  EXPECT_EQ(sheet.sequences[0].first, 0U);
+  EXPECT_EQ(validate_sequences(sheet), 0U);
+}
+
+TEST_F(LevelModel, RemovingASequenceTakesItsFrameSpeedsWithIt)
+{
+  SpriteSheet sheet{arena};
+  const FrameGroup swing{
+    .layout = FrameLayout::kGrid, .rect = {0, 0, 64, 64}, .rows = 1, .cols = 3, .speeds_first = 0, .speeds_count = 3};
+  const float first[] = {0.0F, 0.5F, 0.0F};
+  const float second[] = {1.0F, 2.0F, 3.0F};
+  ASSERT_NE(set_sequence(sheet, "swing_a", &swing, 1, first, 3), kNoSequence);
+  ASSERT_NE(set_sequence(sheet, "swing_b", &swing, 1, second, 3), kNoSequence);
+  ASSERT_EQ(sheet.speeds.size(), 6U);
+  EXPECT_EQ(sheet.groups[1].speeds_first, 3U);
+
+  // The later sequence's span closes up over the dropped one's, so the table stays packed and
+  // nothing ends up reading another sequence's speeds
+  remove_sequence(sheet, 0);
+  ASSERT_EQ(sheet.sequences.size(), 1U);
+  ASSERT_EQ(sheet.speeds.size(), 3U);
+  EXPECT_EQ(sheet.groups[0].speeds_first, 0U);
+  EXPECT_EQ(validate_sequences(sheet), 0U);
+  SpriteFrame frame;
+  ASSERT_TRUE(sequence_frame(sheet, sheet.sequences[0], 1, frame));
+  EXPECT_FLOAT_EQ(frame.speed, 2.0F);
+}
+
+TEST_F(LevelModel, SequencesThatDoNotPackTheTableAreAllDropped)
+{
+  SpriteSheet sheet{arena};
+  const FrameGroup group{.rect = {0, 0, 16, 16}};
+  ASSERT_NE(set_sequence(sheet, "a", &group, 1), kNoSequence);
+  ASSERT_NE(set_sequence(sheet, "b", &group, 1), kNoSequence);
+  // A file whose sequences overlap cannot say which frames are whose, and one sequence playing
+  // another's frames is worse than a sheet with no sequences at all
+  sheet.sequences[1].first = 0;
+  EXPECT_EQ(validate_sequences(sheet), 2U);
+  EXPECT_TRUE(sheet.sequences.empty());
+  EXPECT_TRUE(sheet.groups.empty());
+}
+
+TEST_F(LevelModel, AGridsStartAndStopPickPartOfARow)
+{
+  SpriteSheet sheet{arena};
+  // Six frames in two rows of three, taking frames 2..4 of the lattice: the third, fourth and fifth
+  const FrameGroup group{
+    .layout = FrameLayout::kGrid, .rect = {10, 20, 8, 8}, .rows = 2, .cols = 3, .start = 2, .stop = 4};
+  ASSERT_NE(set_sequence(sheet, "part", &group, 1), kNoSequence);
+  EXPECT_EQ(frame_count(group), 3U);
+  SpriteFrame frame;
+  ASSERT_TRUE(sequence_frame(sheet, sheet.sequences[0], 0, frame));
+  // Lattice index 2 is the last of the first row
+  EXPECT_EQ(frame.rect, (PixelRect{10 + 16, 20, 8, 8}));
+  ASSERT_TRUE(sequence_frame(sheet, sheet.sequences[0], 1, frame));
+  EXPECT_EQ(frame.rect, (PixelRect{10, 20 + 8, 8, 8}));
+  EXPECT_FALSE(sequence_frame(sheet, sheet.sequences[0], 3, frame));
+}
+
+// -------------------------------------------------------------------------------------------------
+// Animation sets
+// -------------------------------------------------------------------------------------------------
+
+TEST_F(LevelModel, ABindingIsKeyedOnItsActionAndDirectionByName)
+{
+  AnimationSet set{arena};
+  EXPECT_TRUE(set_binding(set, "Move", "Down", AnimationEntry{.frames = "red_walk_down"}));
+  EXPECT_TRUE(set_binding(set, "Move", "Up", AnimationEntry{.frames = "red_walk_up"}));
+  EXPECT_EQ(set.bindings.size(), 2U);
+  // Binding a cell twice replaces it rather than adding a second answer for it
+  EXPECT_TRUE(set_binding(set, "Move", "Down", AnimationEntry{.frames = "red_run_down"}));
+  ASSERT_EQ(set.bindings.size(), 2U);
+  const std::size_t down = find_binding(set, "Move", "Down");
+  ASSERT_NE(down, kNoBinding);
+  EXPECT_EQ(set.bindings[down].entry.frames, std::string_view{"red_run_down"});
+  EXPECT_FALSE(set_binding(set, "", "Down", AnimationEntry{}));
+
+  clear_binding(set, "Move", "Down");
+  EXPECT_EQ(find_binding(set, "Move", "Down"), kNoBinding);
+  EXPECT_NE(find_binding(set, "Move", "Up"), kNoBinding);
+}
+
+TEST_F(LevelModel, TheActionVocabularyMatchesGfts)
+{
+  // These are the keys of a gft animation file, so they are gft's names verbatim; a build of lvl
+  // that drifts from gft/game/include/gft/game/action.hpp writes a file gft reads nothing from
+  EXPECT_EQ(kActionNames.front(), "Idle");
+  EXPECT_EQ(kActionNames.back(), "Swing2MeleeWeapon1");
+  EXPECT_EQ(name_index(kActionNames, "Move"), 2U);
+  EXPECT_EQ(name_index(kActionNames, "Swim"), kActionNames.size());
+  EXPECT_EQ(name_index(kDirectionNames, "DownLeft"), 7U);
+  EXPECT_EQ(kDirectionSuffixes[name_index(kDirectionNames, "DownLeft")], "down_left");
+  EXPECT_EQ(name_index(kActivityNames, "TransitionToActive"), 2U);
+
+  AnimationSet set{arena};
+  ASSERT_TRUE(set_binding(set, "Move", "Down", AnimationEntry{}));
+  ASSERT_TRUE(set_binding(set, "Swim", "Down", AnimationEntry{}));
+  EXPECT_TRUE(known_binding(set, set.bindings[0]));
+  EXPECT_FALSE(known_binding(set, set.bindings[1]));
+  // A static set is keyed on the activity states instead, with no direction at all
+  set.kind = AnimationKind::kStatic;
+  ASSERT_TRUE(set_binding(set, "Active", "", AnimationEntry{}));
+  EXPECT_TRUE(known_binding(set, set.bindings[2]));
+  EXPECT_FALSE(known_binding(set, set.bindings[0]));
 }

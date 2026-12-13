@@ -12,6 +12,7 @@
  *   "semantics": [...], "materials": [...], "seasons": [...], "marker_types": [...],
  *   "tilesets": ["tilesets/forest.tileset.json"],
  *   "rules": ["rules/forest.rules.json"],
+ *   "sprites": [...], "animations": [...],
  *   "scatter": [
  *     {"name": "forest", "count": 40, "spacing": 1, "attempts": 64, "low": 0.3, "high": 0.6,
  *      "semantic": "grass", "blocked": ["nw", "ne", "sw", "se"], "only_empty": true,
@@ -374,6 +375,32 @@ Status scatter_profile_file(const Project& project, std::size_t index, Path& out
   return project_file(Folder::kScatter, name, kScatterSuffix, out);
 }
 
+Status sprite_sheet_file(const Project& project, std::size_t index, Path& out)
+{
+  LVL_ASSERT_LT(index, project.sprites.size());
+  if (index < project.sprite_files.size() and !project.sprite_files[index].empty())
+  {
+    out = project.sprite_files[index];
+    return Status::okay();
+  }
+  const Name& named = project.sprites[index].name;
+  const std::string_view name = named.empty() ? project.name.view() : named.view();
+  return project_file(Folder::kSprites, name, kSpriteSheetSuffix, out);
+}
+
+Status animation_set_file(const Project& project, std::size_t index, Path& out)
+{
+  LVL_ASSERT_LT(index, project.animations.size());
+  if (index < project.animation_files.size() and !project.animation_files[index].empty())
+  {
+    out = project.animation_files[index];
+    return Status::okay();
+  }
+  const Name& named = project.animations[index].name;
+  const std::string_view name = named.empty() ? project.name.view() : named.view();
+  return project_file(Folder::kAnimations, name, kAnimationSuffix, out);
+}
+
 Status save_project(const char* path, Project& project, level::IoContext& ctx)
 {
   if (level::format_of(path) == level::FileFormat::kBinary)
@@ -421,6 +448,28 @@ Status save_project(const char* path, Project& project, level::IoContext& ctx)
     project.scatter_files[i] = file;
   }
 
+  // The sprite sheets and animation sets, in gft's own format rather than an lvl one
+  project.sprite_files.resize(project.sprites.size());
+  for (std::size_t i = 0; i < project.sprites.size(); ++i)
+  {
+    Path file;
+    LVL_RETURN_IF_ERROR(sprite_sheet_file(project, i, file));
+    Path absolute;
+    LVL_RETURN_IF_ERROR(resolve(project.root.view(), file.view(), absolute));
+    LVL_RETURN_IF_ERROR(level::save_sprite_sheet(absolute.c_str(), project, i, ctx));
+    project.sprite_files[i] = file;
+  }
+  project.animation_files.resize(project.animations.size());
+  for (std::size_t i = 0; i < project.animations.size(); ++i)
+  {
+    Path file;
+    LVL_RETURN_IF_ERROR(animation_set_file(project, i, file));
+    Path absolute;
+    LVL_RETURN_IF_ERROR(resolve(project.root.view(), file.view(), absolute));
+    LVL_RETURN_IF_ERROR(level::save_animation_set(absolute.c_str(), project, i, ctx));
+    project.animation_files[i] = file;
+  }
+
   LVL_RETURN_IF_ERROR(with_json(ctx, [&] {
     return json::write_file(
       path,
@@ -445,6 +494,8 @@ Status save_project(const char* path, Project& project, level::IoContext& ctx)
         save_files(j, "tilesets", project.tileset_files);
         save_files(j, "rules", project.rule_files);
         save_files(j, "scatter", project.scatter_files);
+        save_files(j, "sprites", project.sprite_files);
+        save_files(j, "animations", project.animation_files);
         save_levels(j, project);
       },
       2);
@@ -518,6 +569,8 @@ Status load_project(const char* path, Project& project, level::IoContext& ctx)
       if (r.ok())
       {
         load_files(r, j, "scatter", project.scatter_files);
+        load_files(r, j, "sprites", project.sprite_files);
+        load_files(r, j, "animations", project.animation_files);
       }
       if (r.ok())
       {
@@ -606,6 +659,66 @@ Status load_project(const char* path, Project& project, level::IoContext& ctx)
         listed.size(),
         project.scatter.size());
     }
+  }
+
+  // The sprite sheets and animation sets, each named after its own file, so -- as with the rule
+  // sets -- the list is rebuilt from where they actually landed rather than assumed to come back in
+  // the order the manifest lists them
+  if (!project.sprite_files.empty())
+  {
+    memory::Vector<Path> listed = memory::make_vector<Path>(*project.arena);
+    listed.assign(project.sprite_files.begin(), project.sprite_files.end());
+    project.sprites.clear();
+    project.sprite_files.clear();
+    project.sprite_files.resize(listed.size());
+    for (std::size_t i = 0; i < listed.size(); ++i)
+    {
+      Path absolute;
+      LVL_RETURN_IF_ERROR(resolve(project.root.view(), listed[i].view(), absolute));
+      std::size_t index = kNoSpriteSheet;
+      LVL_RETURN_IF_ERROR(level::load_sprite_sheet(absolute.c_str(), project, ctx, index));
+      LVL_ASSERT_LT(index, project.sprites.size());
+      project.sprite_files[index] = listed[i];
+    }
+    if (project.sprites.size() != listed.size())
+    {
+      return Status::error(
+        "'%s' names %zu sprite files but they hold only %zu sheets; two of them have the same name",
+        path,
+        listed.size(),
+        project.sprites.size());
+    }
+  }
+  if (!project.animation_files.empty())
+  {
+    memory::Vector<Path> listed = memory::make_vector<Path>(*project.arena);
+    listed.assign(project.animation_files.begin(), project.animation_files.end());
+    project.animations.clear();
+    project.animation_files.clear();
+    project.animation_files.resize(listed.size());
+    for (std::size_t i = 0; i < listed.size(); ++i)
+    {
+      Path absolute;
+      LVL_RETURN_IF_ERROR(resolve(project.root.view(), listed[i].view(), absolute));
+      std::size_t index = kNoAnimationSet;
+      LVL_RETURN_IF_ERROR(level::load_animation_set(absolute.c_str(), project, ctx, index));
+      LVL_ASSERT_LT(index, project.animations.size());
+      project.animation_files[index] = listed[i];
+    }
+    if (project.animations.size() != listed.size())
+    {
+      return Status::error(
+        "'%s' names %zu animation files but they hold only %zu sets; two of them have the same name",
+        path,
+        listed.size(),
+        project.animations.size());
+    }
+  }
+  // A sequence's name is global to the game, so two sheets claiming one is an assert there
+  if (std::size_t second = kNoSpriteSheet; !duplicate_sequence(project, &second).empty())
+  {
+    LVL_LOG_WARN() << path << ": '" << duplicate_sequence(project).c_str() << "' is defined by two sprite sheets ('"
+                   << project.sprites[second].name.c_str() << "' repeats it); the game will refuse to load them";
   }
 
   check_level_files(project);

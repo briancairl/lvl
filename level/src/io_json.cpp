@@ -1691,24 +1691,6 @@ void write_format(Json& j, std::string_view format)
   json::write(j, "version", kVersion);
 }
 
-/// Writes a whole JSON document built by <code>build(Json&)</code> using worker 0
-template <typename BuildFn> Status write_document(const char* path, IoContext& ctx, BuildFn&& build)
-{
-  return with_json(ctx.workers[0], [&](IoWorker&) { return json::write_file(path, build, 2); });
-}
-
-/// Reads a whole JSON document with <code>read(json::Reader&, const Json&)</code> using worker 0
-template <typename ReadFn> Status read_document(const char* path, IoContext& ctx, ReadFn&& read)
-{
-  return with_json(ctx.workers[0], [&](IoWorker&) {
-    return json::read_file(path, [&](const Json& j) {
-      json::Reader r;
-      read(r, j);
-      return r.status;
-    });
-  });
-}
-
 }  // namespace
 
 // -------------------------------------------------------------------------------------------------

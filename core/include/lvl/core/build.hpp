@@ -17,6 +17,13 @@ namespace lvl
  * rather than beside the other objects, because the block is positional and putting them where they
  * belong by kind would move every byte after them -- so a 0.4 file simply has none.
  *
+ * 0.11 is the version sprites came in: a project carries sprite sheets (named frame sequences cut
+ * out of an atlas) and animation sets (which sequence an object plays for each thing it does).
+ * Both are written in gft's own file shapes rather than lvl's, so what is authored here is what
+ * the game loads with nothing in between -- which is also why neither has a binary counterpart and
+ * why no binary block changed: a 0.10 file simply has no sprites, and the manifest's "sprites" and
+ * "animations" keys are absent from one written before now.
+ *
  * 0.10 gives a tile a cycle of frames (level::TileAnimation, in the tileset beside the seasonal
  * variants) and a tile layer a rate to run them at (Layer::animation_fps): waves on water, flowers
  * in wind. Both are appended -- the frames to the tileset block, the rate to the layer header --
@@ -56,7 +63,7 @@ namespace lvl
  * happening quietly. Every 0.1 file still loads: it carries them, as they all did.
  */
 inline constexpr int kVersionMajor = 0;
-inline constexpr int kVersionMinor = 10;
+inline constexpr int kVersionMinor = 11;
 inline constexpr int kVersionPatch = 0;
 
 /// Packed version number: <code>major * 10000 + minor * 100 + patch</code>
