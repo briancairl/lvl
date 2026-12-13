@@ -10,6 +10,7 @@
  *   "format": "lvl-project", "version": 100,
  *   "name": "shoreline",
  *   "semantics": [...], "materials": [...], "seasons": [...], "marker_types": [...],
+ *   "weather_effects": [...], "weather_patterns": [{"name": ..., "tiers": [...]}],
  *   "tilesets": ["tilesets/forest.tileset.json"],
  *   "rules": ["rules/forest.rules.json"],
  *   "sprites": [...], "animations": [...],
@@ -113,6 +114,218 @@ void save_list(Json& j, std::string_view key, const memory::Vector<T>& values, s
     array.push_back(std::move(element));
   }
   j[JsonString{key}] = std::move(array);
+}
+
+/**
+ * @brief Writes the project's weather: the effects, then the patterns with their tiers nested
+ *
+ * The tiers are nested under their pattern rather than listed flat with indices into the patterns,
+ * exactly as a region's ambient tracks are nested under it and for the same reason: the one flat
+ * table is an in-memory detail, and writing the indices would let a renumbering on save hand the
+ * wrong pattern's weather over.
+ *
+ * Every optional field is omitted at its default, so a drizzle that only names an overlay is one
+ * short object rather than a dozen zeroes -- and a manifest whose world never rains gains neither
+ * key, so one written before 0.12 reads back unchanged.
+ */
+void save_weather(Json& j, const Project& project)
+{
+  if (!project.weather_effects.empty())
+  {
+    Json effects = Json::array();
+    for (const level::WeatherEffect& e : project.weather_effects)
+    {
+      Json o = Json::object();
+      json::write(o, "name", e.name);
+      if (!e.sequence.empty())
+      {
+        json::write(o, "sequence", e.sequence);
+      }
+      o["layer"] = Json(enum_name(e.layer));
+      o["repeat"] = Json(enum_name(e.repeat));
+      if (e.fps != 12.0F)
+      {
+        json::write(o, "fps", e.fps);
+      }
+      if (e.drift_x != 0.0F or e.drift_y != 0.0F)
+      {
+        json::write(o, "drift_x", e.drift_x);
+        json::write(o, "drift_y", e.drift_y);
+      }
+      if (e.opacity != 1.0F)
+      {
+        json::write(o, "opacity", e.opacity);
+      }
+      if (e.tint != 0xFFFFFFFFU)
+      {
+        o["tint"] = Json(e.tint);
+      }
+      if (e.spacing_x != 0 or e.spacing_y != 0)
+      {
+        o["spacing_x"] = Json(e.spacing_x);
+        o["spacing_y"] = Json(e.spacing_y);
+      }
+      effects.push_back(std::move(o));
+    }
+    j["weather_effects"] = std::move(effects);
+  }
+  if (project.weather_patterns.empty())
+  {
+    return;
+  }
+  Json patterns = Json::array();
+  for (const level::WeatherPattern& p : project.weather_patterns)
+  {
+    Json o = Json::object();
+    json::write(o, "name", p.name);
+    Json tiers = Json::array();
+    const std::size_t first = std::min<std::size_t>(p.first, project.weather_tiers.size());
+    const std::size_t last = std::min<std::size_t>(first + p.count, project.weather_tiers.size());
+    for (std::size_t i = first; i < last; ++i)
+    {
+      const level::WeatherTier& t = project.weather_tiers[i];
+      Json e = Json::object();
+      // An empty season means every season and an empty slot draws nothing, so both are omitted
+      // rather than written as "" -- the absence is the value
+      if (!t.season.empty())
+      {
+        json::write(e, "season", t.season);
+      }
+      e["level"] = Json(t.level);
+      if (!t.overlay.empty())
+      {
+        json::write(e, "overlay", t.overlay);
+      }
+      if (!t.underlay.empty())
+      {
+        json::write(e, "underlay", t.underlay);
+      }
+      if (t.statuses.any())
+      {
+        Json st = Json::object();
+        st["cold"] = Json(t.statuses.cold);
+        st["wet"] = Json(t.statuses.wet);
+        st["slowed"] = Json(t.statuses.slowed);
+        st["burning"] = Json(t.statuses.burning);
+        st["poisoned"] = Json(t.statuses.poisoned);
+        e["applied_statuses"] = std::move(st);
+      }
+      tiers.push_back(std::move(e));
+    }
+    o["tiers"] = std::move(tiers);
+    patterns.push_back(std::move(o));
+  }
+  j["weather_patterns"] = std::move(patterns);
+}
+
+/// Reads one weather effect; every field but the name is optional
+bool load_weather_effect(json::Reader& r, const Json& o, level::WeatherEffect& e)
+{
+  if (!r.object(o, "weather effect") or !r.get(o, "name", e.name))
+  {
+    return false;
+  }
+  r.get_optional(o, "sequence", e.sequence);
+  if (const auto it = o.find("layer"); it != o.end() and !r.convert(*it, e.layer, "weather effect layer"))
+  {
+    return false;
+  }
+  if (const auto it = o.find("repeat"); it != o.end() and !r.convert(*it, e.repeat, "weather effect repeat"))
+  {
+    return false;
+  }
+  r.get_optional(o, "fps", e.fps);
+  r.get_optional(o, "drift_x", e.drift_x);
+  r.get_optional(o, "drift_y", e.drift_y);
+  r.get_optional(o, "opacity", e.opacity);
+  r.get_optional(o, "tint", e.tint);
+  r.get_optional(o, "spacing_x", e.spacing_x);
+  r.get_optional(o, "spacing_y", e.spacing_y);
+  return r.ok();
+}
+
+/// Reads one tier of a pattern
+bool load_weather_tier(json::Reader& r, const Json& o, level::WeatherTier& t)
+{
+  if (!r.object(o, "weather tier"))
+  {
+    return false;
+  }
+  r.get_optional(o, "season", t.season);
+  r.get_optional(o, "level", t.level);
+  r.get_optional(o, "overlay", t.overlay);
+  r.get_optional(o, "underlay", t.underlay);
+  if (const auto st = o.find("applied_statuses"); st != o.end() and r.object(*st, "applied_statuses"))
+  {
+    r.get_optional(*st, "cold", t.statuses.cold);
+    r.get_optional(*st, "wet", t.statuses.wet);
+    r.get_optional(*st, "slowed", t.statuses.slowed);
+    r.get_optional(*st, "burning", t.statuses.burning);
+    r.get_optional(*st, "poisoned", t.statuses.poisoned);
+  }
+  return r.ok();
+}
+
+/**
+ * @brief Reads the project's weather back
+ *
+ * Both keys are optional, so a manifest written before 0.12 reads unchanged. The tiers go in
+ * through <code>add_weather_tier</code>, so the flat table is packed and sorted by the same code
+ * that builds it in the editor rather than by the file's say-so: a file cannot hand one pattern
+ * another's tiers.
+ */
+bool load_weather(json::Reader& r, const Json& j, Project& project)
+{
+  project.weather_effects.clear();
+  project.weather_patterns.clear();
+  project.weather_tiers.clear();
+  if (const auto effects = j.find("weather_effects"); effects != j.end() and r.array(*effects, "weather_effects"))
+  {
+    for (const Json& o : *effects)
+    {
+      level::WeatherEffect e;
+      if (!load_weather_effect(r, o, e))
+      {
+        return false;
+      }
+      if (add_weather_effect(project, e.name.view()) == level::kNoWeatherEffect)
+      {
+        return r.fail("two weather effects are called '%s'", e.name.c_str());
+      }
+      const Name kept = e.name;
+      project.weather_effects.back() = e;
+      project.weather_effects.back().name = kept;
+    }
+  }
+  if (const auto patterns = j.find("weather_patterns"); patterns != j.end() and r.array(*patterns, "weather_patterns"))
+  {
+    for (const Json& o : *patterns)
+    {
+      Name name;
+      if (!r.object(o, "weather pattern") or !r.get(o, "name", name))
+      {
+        return false;
+      }
+      const std::size_t at = add_weather_pattern(project, name.view());
+      if (at == level::kNoWeatherPattern)
+      {
+        return r.fail("two weather patterns are called '%s'", name.c_str());
+      }
+      if (const auto tiers = o.find("tiers"); tiers != o.end() and r.array(*tiers, "tiers"))
+      {
+        for (const Json& e : *tiers)
+        {
+          level::WeatherTier t;
+          if (!load_weather_tier(r, e, t))
+          {
+            return false;
+          }
+          add_weather_tier(project, at, t);
+        }
+      }
+    }
+  }
+  return r.ok();
 }
 
 /**
@@ -496,6 +709,7 @@ Status save_project(const char* path, Project& project, level::IoContext& ctx)
         save_files(j, "scatter", project.scatter_files);
         save_files(j, "sprites", project.sprite_files);
         save_files(j, "animations", project.animation_files);
+        save_weather(j, project);
         save_levels(j, project);
       },
       2);
@@ -571,6 +785,10 @@ Status load_project(const char* path, Project& project, level::IoContext& ctx)
         load_files(r, j, "scatter", project.scatter_files);
         load_files(r, j, "sprites", project.sprite_files);
         load_files(r, j, "animations", project.animation_files);
+      }
+      if (r.ok())
+      {
+        load_weather(r, j, project);
       }
       if (r.ok())
       {

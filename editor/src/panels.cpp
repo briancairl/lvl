@@ -2648,11 +2648,68 @@ bool marker_type_field(App& app, Marker& marker)
   return changed;
 }
 
+/**
+ * @brief The weather pattern a region follows, as a combo over the project's patterns
+ *
+ * A combo and not a text box, for the reason the portal destination fields are: a typed name is
+ * indistinguishable from a working one, and a pattern that names nothing is not an error but
+ * weather that silently never falls -- which is exactly how gft's own four underlay names have
+ * been drawing nothing. A value naming no pattern is still listed, red and disabled, so it can be
+ * seen and replaced rather than quietly dropped.
+ */
+bool region_weather_combo(App& app, Region& region)
+{
+  bool changed = false;
+  const project::Project& p = *app.project;
+  const bool dangling =
+    !region.weather.empty() and project::find_weather_pattern(p, region.weather.view()) == level::kNoWeatherPattern;
+  if (dangling)
+  {
+    ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(230, 90, 90, 255));
+  }
+  const char* preview = region.weather.empty() ? "(none)" : region.weather.c_str();
+  if (ImGui::BeginCombo("Weather", preview))
+  {
+    if (ImGui::Selectable("(none)", region.weather.empty()))
+    {
+      region.weather.clear();
+      changed = true;
+    }
+    for (const level::WeatherPattern& pattern : p.weather_patterns)
+    {
+      const bool chosen = region.weather == pattern.name;
+      if (ImGui::Selectable(pattern.name.c_str(), chosen))
+      {
+        region.weather = pattern.name;
+        changed = true;
+      }
+    }
+    if (dangling)
+    {
+      ImGui::BeginDisabled();
+      ImGui::Selectable(region.weather.c_str(), true);
+      ImGui::EndDisabled();
+    }
+    ImGui::EndCombo();
+  }
+  if (dangling)
+  {
+    ImGui::PopStyleColor();
+    ImGui::SetItemTooltip("No weather pattern is called '%s', so nothing falls here", region.weather.c_str());
+  }
+  else if (region.weather.empty())
+  {
+    ImGui::SetItemTooltip("No weather falls in this region, which is the ordinary case");
+  }
+  return changed;
+}
+
 bool region_fields(App& app, Entity e, Region& region)
 {
   bool changed = false;
   // A name, not a combo: it names a biome the game defines, which this editor does not know
   changed |= input_text("Biome", region.biome);
+  changed |= region_weather_combo(app, region);
   ImGui::SeparatorText("Acoustics");
   changed |= ImGui::SliderFloat("Delay wet", &region.delay.wet, 0.0F, 1.0F, "%.2f");
   changed |= ImGui::SliderFloat("Delay time (s)", &region.delay.time_s, 0.0F, 2.0F, "%.3f");

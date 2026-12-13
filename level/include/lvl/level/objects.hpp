@@ -132,6 +132,14 @@ struct Region
 {
   /// Names a game-side biome ("tundra", "temple"); empty = none, so the region follows the world
   Name biome;
+  /**
+   * @brief The weather pattern this region follows, by name; empty = none
+   *
+   * Named rather than indexed, as a portal names its level, so a pattern removed or reordered does
+   * not quietly start raining something else. There is deliberately no fallback to the project's
+   * first pattern: a region with no weather has none, which is the ordinary case.
+   */
+  Name weather;
   DelayParams delay;
   ReverbParams reverb;
 };

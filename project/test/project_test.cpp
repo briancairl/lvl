@@ -9,6 +9,7 @@
 // C++ Standard Library
 #include <cstddef>
 #include <filesystem>
+#include <fstream>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -1468,4 +1469,201 @@ TEST(Sprites, TwoFilesHoldingASheetOfOneNameRefuseTheProject)
   EXPECT_FALSE(status.ok);
   EXPECT_NE(std::string_view{status.message.c_str()}.find("same name"), std::string_view::npos)
     << status.message.c_str();
+}
+
+// -------------------------------------------------------------------------------------------------
+// Weather
+// -------------------------------------------------------------------------------------------------
+
+TEST(Weather, EffectsAndPatternsAreFoundAndAddedByName)
+{
+  Fixture f;
+  project::Project p{f.project_arena};
+  project::create_default(p, "world", "");
+
+  EXPECT_EQ(project::find_weather_effect(p, "rain"), level::kNoWeatherEffect);
+  const std::size_t rain = project::add_weather_effect(p, "rain");
+  ASSERT_NE(rain, level::kNoWeatherEffect);
+  EXPECT_EQ(project::find_weather_effect(p, "rain"), rain);
+  // A second of that name is refused rather than added beside it
+  EXPECT_EQ(project::add_weather_effect(p, "rain"), level::kNoWeatherEffect);
+  EXPECT_EQ(project::add_weather_effect(p, ""), level::kNoWeatherEffect);
+
+  const std::size_t storm = project::add_weather_pattern(p, "storm");
+  ASSERT_NE(storm, level::kNoWeatherPattern);
+  EXPECT_EQ(project::find_weather_pattern(p, "storm"), storm);
+  EXPECT_EQ(project::add_weather_pattern(p, "storm"), level::kNoWeatherPattern);
+}
+
+TEST(Weather, TiersSpanOnePackedTableAcrossSeveralPatterns)
+{
+  Fixture f;
+  project::Project p{f.project_arena};
+  project::create_default(p, "world", "");
+
+  const std::size_t a = project::add_weather_pattern(p, "coast");
+  const std::size_t b = project::add_weather_pattern(p, "inland");
+  ASSERT_NE(a, level::kNoWeatherPattern);
+  ASSERT_NE(b, level::kNoWeatherPattern);
+  // Deliberately out of order: the tiers of a pattern are kept sorted by level, so "the heaviest
+  // the shed reaches" never has to search
+  ASSERT_TRUE(project::add_weather_tier(p, a, {.level = 20, .overlay = "heavy_rain"}));
+  ASSERT_TRUE(project::add_weather_tier(p, a, {.level = 3, .overlay = "light_rain"}));
+  ASSERT_TRUE(project::add_weather_tier(p, b, {.level = 5, .overlay = "mist"}));
+
+  EXPECT_EQ(p.weather_tiers.size(), 3U);
+  EXPECT_EQ(p.weather_patterns[a].first, 0U);
+  EXPECT_EQ(p.weather_patterns[a].count, 2U);
+  EXPECT_EQ(p.weather_patterns[b].first, 2U);
+  EXPECT_EQ(p.weather_patterns[b].count, 1U);
+  EXPECT_EQ(p.weather_tiers[0].level, 3);
+  EXPECT_EQ(p.weather_tiers[1].level, 20);
+  // Adding to the FIRST pattern moves the second's span along, which is the whole of the flat table
+  ASSERT_TRUE(project::add_weather_tier(p, a, {.level = 40, .overlay = "downpour"}));
+  EXPECT_EQ(p.weather_patterns[b].first, 3U);
+  EXPECT_EQ(p.weather_tiers[3].overlay, std::string_view{"mist"});
+  EXPECT_EQ(level::validate_patterns(p.weather_patterns, p.weather_tiers), 0U);
+
+  // Removing one takes its tiers and compacts the table the other spans
+  project::remove_weather_pattern(p, a);
+  EXPECT_EQ(p.weather_patterns.size(), 1U);
+  EXPECT_EQ(p.weather_tiers.size(), 1U);
+  EXPECT_EQ(p.weather_patterns[0].first, 0U);
+  EXPECT_EQ(p.weather_tiers[0].overlay, std::string_view{"mist"});
+  EXPECT_EQ(level::validate_patterns(p.weather_patterns, p.weather_tiers), 0U);
+}
+
+TEST(Weather, TheHeaviestTierTheShedReachesDrawsAndASeasonBeatsAllYear)
+{
+  Fixture f;
+  project::Project p{f.project_arena};
+  project::create_default(p, "world", "");
+  const std::size_t at = project::add_weather_pattern(p, "temperate");
+  ASSERT_NE(at, level::kNoWeatherPattern);
+  // Rain all year, snow in winter at the same thresholds
+  ASSERT_TRUE(project::add_weather_tier(p, at, {.level = 3, .overlay = "light_rain"}));
+  ASSERT_TRUE(project::add_weather_tier(p, at, {.level = 20, .overlay = "heavy_rain"}));
+  ASSERT_TRUE(project::add_weather_tier(p, at, {.season = "winter", .level = 3, .overlay = "light_snow"}));
+
+  const auto overlay_at = [&](std::string_view season, std::int32_t shed) -> std::string_view {
+    const std::size_t t = level::tier_at(p.weather_patterns, p.weather_tiers, at, season, shed);
+    return (t == level::kNoWeatherTier) ? std::string_view{"(none)"} : p.weather_tiers[t].overlay.view();
+  };
+
+  // Below the lightest threshold nothing draws at all -- dry weather is the ordinary case
+  EXPECT_EQ(overlay_at("spring", 0), std::string_view{"(none)"});
+  EXPECT_EQ(overlay_at("spring", 2), std::string_view{"(none)"});
+  EXPECT_EQ(overlay_at("spring", 3), std::string_view{"light_rain"});
+  EXPECT_EQ(overlay_at("spring", 19), std::string_view{"light_rain"});
+  EXPECT_EQ(overlay_at("spring", 20), std::string_view{"heavy_rain"});
+  EXPECT_EQ(overlay_at("spring", 999), std::string_view{"heavy_rain"});
+  // In winter the tier that names the season wins at the level they share...
+  EXPECT_EQ(overlay_at("winter", 3), std::string_view{"light_snow"});
+  // ...but the all-year tier still answers above it, so naming one season does not switch the rest off
+  EXPECT_EQ(overlay_at("winter", 20), std::string_view{"heavy_rain"});
+}
+
+TEST(Weather, PatternsThatDoNotPackTheTableAreAllDropped)
+{
+  Fixture f;
+  project::Project p{f.project_arena};
+  project::create_default(p, "world", "");
+  const std::size_t at = project::add_weather_pattern(p, "storm");
+  ASSERT_TRUE(project::add_weather_tier(p, at, {.level = 1, .overlay = "rain"}));
+  // A pattern reading another's tiers is worse than a project with no weather, so all of them go
+  p.weather_patterns[0].first = 7;
+  EXPECT_EQ(level::validate_patterns(p.weather_patterns, p.weather_tiers), 1U);
+  EXPECT_TRUE(p.weather_patterns.empty());
+  EXPECT_TRUE(p.weather_tiers.empty());
+}
+
+TEST(Weather, TheManifestCarriesTheEffectsAndThePatternsTiers)
+{
+  const std::string root = temp_dir("lvl-weather-manifest");
+  const std::string manifest = root + "/project.json";
+  {
+    Fixture f;
+    project::Project p{f.project_arena};
+    project::create_default(p, "world", root);
+    const std::size_t rain = project::add_weather_effect(p, "heavy_rain");
+    ASSERT_NE(rain, level::kNoWeatherEffect);
+    p.weather_effects[rain].sequence = "heavy_rain";
+    p.weather_effects[rain].repeat = level::WeatherRepeat::kBoth;
+    p.weather_effects[rain].drift_y = 420.0F;
+    p.weather_effects[rain].opacity = 0.75F;
+    p.weather_effects[rain].fps = 10.0F;
+    // An underlay, which is what gft has never managed to draw: its four underlay names name nothing
+    const std::size_t splash = project::add_weather_effect(p, "rain_impact");
+    ASSERT_NE(splash, level::kNoWeatherEffect);
+    p.weather_effects[splash].sequence = "rain_impact";
+    p.weather_effects[splash].layer = level::WeatherLayer::kUnderlay;
+
+    const std::size_t at = project::add_weather_pattern(p, "forest");
+    ASSERT_NE(at, level::kNoWeatherPattern);
+    ASSERT_TRUE(project::add_weather_tier(
+      p,
+      at,
+      {.level = 20,
+       .overlay = "heavy_rain",
+       .underlay = "rain_impact",
+       .statuses = {.cold = 0, .wet = 30, .slowed = 10}}));
+    ASSERT_TRUE(project::add_weather_tier(p, at, {.season = "winter", .level = 3, .overlay = "light_snow"}));
+    ASSERT_TRUE(project::save_project(manifest.c_str(), p, f.ctx).ok);
+  }
+  {
+    Fixture f;
+    project::Project p{f.project_arena};
+    ASSERT_TRUE(project::load_project(manifest.c_str(), p, f.ctx).ok);
+    ASSERT_EQ(p.weather_effects.size(), 2U);
+    const std::size_t rain = project::find_weather_effect(p, "heavy_rain");
+    ASSERT_NE(rain, level::kNoWeatherEffect);
+    EXPECT_EQ(p.weather_effects[rain].sequence, std::string_view{"heavy_rain"});
+    EXPECT_EQ(p.weather_effects[rain].layer, level::WeatherLayer::kOverlay);
+    EXPECT_EQ(p.weather_effects[rain].repeat, level::WeatherRepeat::kBoth);
+    EXPECT_FLOAT_EQ(p.weather_effects[rain].drift_y, 420.0F);
+    EXPECT_FLOAT_EQ(p.weather_effects[rain].opacity, 0.75F);
+    EXPECT_FLOAT_EQ(p.weather_effects[rain].fps, 10.0F);
+    const std::size_t splash = project::find_weather_effect(p, "rain_impact");
+    ASSERT_NE(splash, level::kNoWeatherEffect);
+    EXPECT_EQ(p.weather_effects[splash].layer, level::WeatherLayer::kUnderlay);
+
+    ASSERT_EQ(p.weather_patterns.size(), 1U);
+    ASSERT_EQ(p.weather_tiers.size(), 2U);
+    EXPECT_EQ(level::validate_patterns(p.weather_patterns, p.weather_tiers), 0U);
+    // Sorted by level, so the winter drizzle comes first
+    EXPECT_EQ(p.weather_tiers[0].level, 3);
+    EXPECT_EQ(p.weather_tiers[0].season, std::string_view{"winter"});
+    EXPECT_EQ(p.weather_tiers[1].level, 20);
+    EXPECT_EQ(p.weather_tiers[1].underlay, std::string_view{"rain_impact"});
+    EXPECT_EQ(p.weather_tiers[1].statuses.wet, 30);
+    EXPECT_EQ(p.weather_tiers[1].statuses.slowed, 10);
+    EXPECT_EQ(p.weather_tiers[1].statuses.cold, 0);
+    // The all-year tier carries no season, which is how "every season" is said once
+    EXPECT_TRUE(p.weather_tiers[1].season.empty());
+  }
+}
+
+TEST(Weather, AManifestWithNoWeatherReadsBackWithNone)
+{
+  const std::string root = temp_dir("lvl-weather-absent");
+  const std::string manifest = root + "/project.json";
+  {
+    Fixture f;
+    project::Project p{f.project_arena};
+    project::create_default(p, "world", root);
+    ASSERT_TRUE(project::save_project(manifest.c_str(), p, f.ctx).ok);
+  }
+  // A project whose world never rains gains neither key, so one written before 0.12 reads unchanged
+  std::ifstream in{manifest};
+  const std::string text{std::istreambuf_iterator<char>{in}, std::istreambuf_iterator<char>{}};
+  EXPECT_EQ(text.find("weather_effects"), std::string::npos);
+  EXPECT_EQ(text.find("weather_patterns"), std::string::npos);
+  {
+    Fixture f;
+    project::Project p{f.project_arena};
+    ASSERT_TRUE(project::load_project(manifest.c_str(), p, f.ctx).ok);
+    EXPECT_TRUE(p.weather_effects.empty());
+    EXPECT_TRUE(p.weather_patterns.empty());
+    EXPECT_TRUE(p.weather_tiers.empty());
+  }
 }

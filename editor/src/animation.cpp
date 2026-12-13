@@ -73,57 +73,6 @@ std::size_t preview_frame(const AnimationWindow& w, const AnimationEntry& entry,
   return entry.reversed ? (total - 1 - at) : at;
 }
 
-/// The combo over every sequence the project defines, plus "(none)" and whatever is already named
-bool sequence_combo(App& app, const char* label, Name& frames)
-{
-  const project::Project& pr = *app.project;
-  bool changed = false;
-  const bool dangling = !frames.empty() and !project::find_sequence(pr, frames.view()).found();
-  if (dangling)
-  {
-    ImGui::PushStyleColor(ImGuiCol_Text, kBad);
-  }
-  if (ImGui::BeginCombo(label, frames.empty() ? "(none)" : frames.c_str()))
-  {
-    if (ImGui::Selectable("(none)", frames.empty()))
-    {
-      frames.clear();
-      changed = true;
-    }
-    for (const SpriteSheet& sheet : pr.sprites)
-    {
-      if (sheet.sequences.empty())
-      {
-        continue;
-      }
-      ImGui::SeparatorText(sheet.name.c_str());
-      for (const SpriteSequence& sequence : sheet.sequences)
-      {
-        if (ImGui::Selectable(sequence.name.c_str(), frames == sequence.name))
-        {
-          frames = sequence.name;
-          changed = true;
-        }
-      }
-    }
-    if (dangling)
-    {
-      // Kept and listed, never silently dropped: it says what the object used to play, which is
-      // what makes it a thing to fix rather than a thing to wonder about
-      ImGui::SeparatorText("not in this project");
-      ImGui::BeginDisabled(true);
-      ImGui::Selectable(frames.c_str(), true);
-      ImGui::EndDisabled();
-    }
-    ImGui::EndCombo();
-  }
-  if (dangling)
-  {
-    ImGui::PopStyleColor();
-    ImGui::SetItemTooltip("No sprite sheet of this project defines '%s'.", frames.c_str());
-  }
-  return changed;
-}
 
 /// The selected cell's own fields, beside the grid rather than as more columns of it
 void entry_fields(App& app, AnimationSet& set, AnimationEntry& entry)
@@ -189,6 +138,58 @@ void entry_preview(App& app, const AnimationWindow& w, const AnimationEntry& ent
 }
 
 }  // namespace
+
+/// The combo over every sequence the project defines, plus "(none)" and whatever is already named
+bool sequence_combo(App& app, const char* label, Name& frames)
+{
+  const project::Project& pr = *app.project;
+  bool changed = false;
+  const bool dangling = !frames.empty() and !project::find_sequence(pr, frames.view()).found();
+  if (dangling)
+  {
+    ImGui::PushStyleColor(ImGuiCol_Text, kBad);
+  }
+  if (ImGui::BeginCombo(label, frames.empty() ? "(none)" : frames.c_str()))
+  {
+    if (ImGui::Selectable("(none)", frames.empty()))
+    {
+      frames.clear();
+      changed = true;
+    }
+    for (const SpriteSheet& sheet : pr.sprites)
+    {
+      if (sheet.sequences.empty())
+      {
+        continue;
+      }
+      ImGui::SeparatorText(sheet.name.c_str());
+      for (const SpriteSequence& sequence : sheet.sequences)
+      {
+        if (ImGui::Selectable(sequence.name.c_str(), frames == sequence.name))
+        {
+          frames = sequence.name;
+          changed = true;
+        }
+      }
+    }
+    if (dangling)
+    {
+      // Kept and listed, never silently dropped: it says what the object used to play, which is
+      // what makes it a thing to fix rather than a thing to wonder about
+      ImGui::SeparatorText("not in this project");
+      ImGui::BeginDisabled(true);
+      ImGui::Selectable(frames.c_str(), true);
+      ImGui::EndDisabled();
+    }
+    ImGui::EndCombo();
+  }
+  if (dangling)
+  {
+    ImGui::PopStyleColor();
+    ImGui::SetItemTooltip("No sprite sheet of this project defines '%s'.", frames.c_str());
+  }
+  return changed;
+}
 
 void fill_animation_row(App& app, AnimationSet& set, std::size_t row, bool whole_grid)
 {

@@ -35,6 +35,7 @@
 #include "lvl/level/step_rules.hpp"
 #include "lvl/level/tileset.hpp"
 #include "lvl/level/types.hpp"
+#include "lvl/level/weather.hpp"
 #include "lvl/level/wfc_rules.hpp"
 
 namespace lvl::project
@@ -318,6 +319,22 @@ struct Project
    */
   level::SpriteSheets sprites;
   level::AnimationSets animations;
+
+  /**
+   * @brief The full-screen weather its regions draw, and the patterns that say when
+   *
+   * Weather belongs to the project rather than to a level for the reason the sprites do: a world
+   * that rains the same way everywhere should say so once. The tiers of every pattern span the one
+   * flat `weather_tiers` table (see level/weather.hpp), always packed and in the order the patterns
+   * are listed.
+   *
+   * It is written inline in the manifest rather than in files of its own -- unlike the tilesets,
+   * rule sets and scatter profiles -- because the whole of it is a handful of names and numbers
+   * and nothing outside this project would want one pattern on its own.
+   */
+  level::WeatherEffects weather_effects;
+  level::WeatherPatterns weather_patterns;
+  memory::Vector<level::WeatherTier> weather_tiers;
 };
 
 /// Index of the sprite sheet named <code>name</code>, or <code>kNoSpriteSheet</code>
@@ -350,6 +367,39 @@ std::size_t intern_animation_set(Project& project, std::string_view name);
 void remove_animation_set(Project& project, std::size_t index);
 
 /// Where a sequence lives: which sheet holds it and which of that sheet's sequences it is
+/// The weather effect of that name in <code>project</code>, or `level::kNoWeatherEffect`
+std::size_t find_weather_effect(const Project& project, std::string_view name);
+
+/// Adds an effect; `level::kNoWeatherEffect` if one of that name is there or the project is full
+std::size_t add_weather_effect(Project& project, std::string_view name);
+
+/// Drops an effect. Tiers naming it are left dangling, so one removed by mistake can be put back
+void remove_weather_effect(Project& project, std::size_t index);
+
+/// The pattern of that name, or `level::kNoWeatherPattern`
+std::size_t find_weather_pattern(const Project& project, std::string_view name);
+
+/// Adds an empty pattern; `level::kNoWeatherPattern` if one of that name is there or it is full
+std::size_t add_weather_pattern(Project& project, std::string_view name);
+
+/// Drops a pattern and its tiers, compacting the table the later patterns span
+void remove_weather_pattern(Project& project, std::size_t index);
+
+/// Adds a tier to a pattern, keeping its span packed and its tiers sorted by level
+bool add_weather_tier(Project& project, std::size_t pattern, const level::WeatherTier& tier);
+
+/// Drops one tier of a pattern (an index within the pattern, not into the whole table)
+void remove_weather_tier(Project& project, std::size_t pattern, std::size_t at);
+
+/**
+ * @brief The pattern <code>region</code> follows, or `level::kNoWeatherPattern`
+ *
+ * The one its <code>weather</code> names. Unlike the rule sets there is no fallback to the first:
+ * a region with no weather has none, which is the ordinary case -- most of a map is indoors or
+ * simply not raining, and defaulting it would make every region weather by accident.
+ */
+std::size_t weather_of(const Project& project, const level::Region& region);
+
 struct SequenceRef
 {
   std::size_t sheet = kNoSpriteSheet;

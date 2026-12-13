@@ -50,7 +50,10 @@ Project::Project(memory::Arena& arena) :
     scatter{memory::ArenaAllocator<ScatterProfile>{arena}},
     scatter_objects{memory::ArenaAllocator<ScatterObject>{arena}},
     sprites{memory::ArenaAllocator<level::SpriteSheet>{arena}},
-    animations{memory::ArenaAllocator<level::AnimationSet>{arena}}
+    animations{memory::ArenaAllocator<level::AnimationSet>{arena}},
+    weather_effects{memory::ArenaAllocator<level::WeatherEffect>{arena}},
+    weather_patterns{memory::ArenaAllocator<level::WeatherPattern>{arena}},
+    weather_tiers{memory::ArenaAllocator<level::WeatherTier>{arena}}
 {
   semantics.push_back(level::SemanticType{.name = "none", .color = {0, 0, 0, 0}});
   materials.push_back(level::Material{.name = "none", .color = {0, 0, 0, 0}});
@@ -929,6 +932,117 @@ level::SeasonId find_season(const Project& project, std::string_view name)
     }
   }
   return static_cast<level::SeasonId>(project.seasons.size());
+}
+
+std::size_t find_weather_effect(const Project& project, std::string_view name)
+{
+  return level::find_effect(project.weather_effects, name);
+}
+
+std::size_t add_weather_effect(Project& project, std::string_view name)
+{
+  if (name.empty() or project.weather_effects.size() >= level::kMaxWeatherEffects)
+  {
+    return level::kNoWeatherEffect;
+  }
+  if (level::find_effect(project.weather_effects, name) != level::kNoWeatherEffect)
+  {
+    return level::kNoWeatherEffect;
+  }
+  level::WeatherEffect added;
+  added.name.assign(name);
+  project.weather_effects.push_back(added);
+  return project.weather_effects.size() - 1;
+}
+
+void remove_weather_effect(Project& project, std::size_t index)
+{
+  if (index >= project.weather_effects.size())
+  {
+    return;
+  }
+  // Tiers naming it are deliberately left as they are: an effect removed by mistake is put back,
+  // and a tier that quietly emptied itself would not say what it used to draw
+  project.weather_effects.erase(project.weather_effects.begin() + static_cast<std::ptrdiff_t>(index));
+}
+
+std::size_t find_weather_pattern(const Project& project, std::string_view name)
+{
+  return level::find_pattern(project.weather_patterns, name);
+}
+
+std::size_t add_weather_pattern(Project& project, std::string_view name)
+{
+  if (name.empty() or project.weather_patterns.size() >= level::kMaxWeatherPatterns)
+  {
+    return level::kNoWeatherPattern;
+  }
+  if (level::find_pattern(project.weather_patterns, name) != level::kNoWeatherPattern)
+  {
+    return level::kNoWeatherPattern;
+  }
+  level::WeatherPattern added;
+  added.name.assign(name);
+  added.first = static_cast<std::uint32_t>(project.weather_tiers.size());
+  added.count = 0;
+  project.weather_patterns.push_back(added);
+  return project.weather_patterns.size() - 1;
+}
+
+void remove_weather_pattern(Project& project, std::size_t index)
+{
+  level::remove_pattern(project.weather_patterns, project.weather_tiers, index);
+}
+
+bool add_weather_tier(Project& project, std::size_t pattern, const level::WeatherTier& tier)
+{
+  if (pattern >= project.weather_patterns.size() or project.weather_tiers.size() >= level::kMaxWeatherTiers)
+  {
+    return false;
+  }
+  level::WeatherPattern& p = project.weather_patterns[pattern];
+  const std::size_t at = std::min<std::size_t>(p.first + p.count, project.weather_tiers.size());
+  project.weather_tiers.insert(project.weather_tiers.begin() + static_cast<std::ptrdiff_t>(at), tier);
+  p.count += 1;
+  // Everything after this pattern in the one flat table has moved up by the tier that went in
+  for (std::size_t i = pattern + 1; i < project.weather_patterns.size(); ++i)
+  {
+    project.weather_patterns[i].first += 1;
+  }
+  // Kept sorted by level, so "the heaviest tier the shed reaches" never has to search
+  std::stable_sort(
+    project.weather_tiers.begin() + static_cast<std::ptrdiff_t>(p.first),
+    project.weather_tiers.begin() + static_cast<std::ptrdiff_t>(p.first + p.count),
+    [](const level::WeatherTier& a, const level::WeatherTier& b) { return a.level < b.level; });
+  return true;
+}
+
+void remove_weather_tier(Project& project, std::size_t pattern, std::size_t at)
+{
+  if (pattern >= project.weather_patterns.size())
+  {
+    return;
+  }
+  level::WeatherPattern& p = project.weather_patterns[pattern];
+  if (at >= p.count or p.first + at >= project.weather_tiers.size())
+  {
+    return;
+  }
+  project.weather_tiers.erase(project.weather_tiers.begin() + static_cast<std::ptrdiff_t>(p.first + at));
+  p.count -= 1;
+  for (std::size_t i = pattern + 1; i < project.weather_patterns.size(); ++i)
+  {
+    project.weather_patterns[i].first -= 1;
+  }
+}
+
+std::size_t weather_of(const Project& project, const level::Region& region)
+{
+  if (region.weather.empty())
+  {
+    return level::kNoWeatherPattern;
+  }
+  return level::find_pattern(project.weather_patterns, region.weather.view());
 }
 
 }  // namespace lvl::project

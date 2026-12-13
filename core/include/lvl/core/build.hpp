@@ -17,6 +17,13 @@ namespace lvl
  * rather than beside the other objects, because the block is positional and putting them where they
  * belong by kind would move every byte after them -- so a 0.4 file simply has none.
  *
+ * 0.12 gives a region full-screen weather: the project carries named WeatherEffects (a sprite
+ * sequence tiled across the view, drifting, at an opacity and a rate) and WeatherPatterns (per
+ * season, the `rain_shed` tiers that say which effects draw and what standing in them does), and a
+ * region names the pattern it follows. The pattern name is appended to the region's binary record,
+ * which is positional, so a 0.11 file's regions all read as having no weather -- which they had.
+ * The effects and patterns themselves are the manifest's, so no level file carries them.
+ *
  * 0.11 is the version sprites came in: a project carries sprite sheets (named frame sequences cut
  * out of an atlas) and animation sets (which sequence an object plays for each thing it does).
  * Both are written in gft's own file shapes rather than lvl's, so what is authored here is what
@@ -63,7 +70,7 @@ namespace lvl
  * happening quietly. Every 0.1 file still loads: it carries them, as they all did.
  */
 inline constexpr int kVersionMajor = 0;
-inline constexpr int kVersionMinor = 11;
+inline constexpr int kVersionMinor = 12;
 inline constexpr int kVersionPatch = 0;
 
 /// Packed version number: <code>major * 10000 + minor * 100 + patch</code>

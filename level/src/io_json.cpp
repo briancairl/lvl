@@ -1031,6 +1031,7 @@ void save_objects(Json& j, const ObjectRecords& records)
     write_position(e, "position", region.position);
     json::write(e, "extent", std::array<float, 2>{region.extent.width, region.extent.height});
     json::write(e, "biome", region.region.biome);
+    json::write(e, "weather", region.region.weather);
     Json delay = Json::object();
     json::write(delay, "wet", region.region.delay.wet);
     json::write(delay, "time_s", region.region.delay.time_s);
@@ -1102,6 +1103,7 @@ bool load_objects(json::Reader& r, const Json& j, ObjectRecords& records)
       read_position(r, e, "position", region.position);
       r.get_optional(e, "extent", extent);
       r.get_optional(e, "biome", region.region.biome);
+      r.get_optional(e, "weather", region.region.weather);
       if (const auto delay = e.find("delay"); delay != e.end() and r.object(*delay, "delay"))
       {
         r.get_optional(*delay, "wet", region.region.delay.wet);

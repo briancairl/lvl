@@ -232,6 +232,40 @@ void apply(App& app, const PendingDelete& d)
       pr.animations[d.owner].bindings.begin() + static_cast<std::ptrdiff_t>(d.index));
     app.project_modified = true;
     break;
+  case DeleteKind::kWeatherEffect:
+    if (d.index >= pr.weather_effects.size())
+    {
+      return;
+    }
+    // Tiers naming it are left dangling rather than cleared: one removed by mistake is put back,
+    // and a tier that quietly emptied itself would not say what it used to draw
+    project::remove_weather_effect(pr, d.index);
+    app.weather.effect = (app.weather.effect > d.index)
+      ? app.weather.effect - 1
+      : std::min(app.weather.effect, pr.weather_effects.empty() ? 0 : pr.weather_effects.size() - 1);
+    app.project_modified = true;
+    break;
+  case DeleteKind::kWeatherPattern:
+    if (d.index >= pr.weather_patterns.size())
+    {
+      return;
+    }
+    project::remove_weather_pattern(pr, d.index);
+    app.weather.pattern = (app.weather.pattern > d.index)
+      ? app.weather.pattern - 1
+      : std::min(app.weather.pattern, pr.weather_patterns.empty() ? 0 : pr.weather_patterns.size() - 1);
+    app.weather.tier = 0;
+    app.project_modified = true;
+    break;
+  case DeleteKind::kWeatherTier:
+    if (d.owner >= pr.weather_patterns.size() or d.index >= pr.weather_patterns[d.owner].count)
+    {
+      return;
+    }
+    project::remove_weather_tier(pr, d.owner, d.index);
+    app.weather.tier = 0;
+    app.project_modified = true;
+    break;
   case DeleteKind::kProperty:
     if (d.owner >= pr.tilesets.size() or d.index >= pr.tilesets[d.owner].properties.size())
     {

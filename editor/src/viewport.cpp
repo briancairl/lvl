@@ -511,6 +511,115 @@ void draw_layers(App& app, const Canvas& cv)
   cv.draw->AddRect(map_min, map_max, IM_COL32(255, 255, 255, 90));
 }
 
+/**
+ * @brief Tiles the chosen weather effect across the viewport, drifting
+ *
+ * This is the "screen repeat" the whole feature turns on, and it is drawn here rather than in the
+ * Weather window because a 32x128 sheet repeated over a screen is nothing like a 32x128 sheet shown
+ * at its own size: the gaps, the drift and the opacity only mean anything at the scale they will be
+ * seen at. gft draws its weather in screen space, over everything, so this does too -- the tiling
+ * does not scroll with the map and is not scaled by the zoom, which is what makes it look like
+ * weather in front of the world rather than texture painted onto it.
+ *
+ * The frame comes from `sequence_frame`, the one function every consumer of a sheet goes through,
+ * so what falls here cannot drift from what gft loads.
+ */
+void draw_weather(App& app, const Canvas& cv)
+{
+  const WeatherWindow& w = app.weather;
+  project::Project& p = *app.project;
+  if (!w.preview or w.effect >= p.weather_effects.size())
+  {
+    return;
+  }
+  const level::WeatherEffect& e = p.weather_effects[w.effect];
+  const project::SequenceRef ref = project::find_sequence(p, e.sequence.view());
+  if (!ref.found())
+  {
+    return;
+  }
+  SpriteAtlas* atlas = sprite_atlas(app, ref.sheet);
+  if (atlas == nullptr or atlas->texture.id == 0)
+  {
+    return;
+  }
+  const level::SpriteSheet& sheet = p.sprites[ref.sheet];
+  if (ref.sequence >= sheet.sequences.size())
+  {
+    return;
+  }
+  const level::SpriteSequence& sequence = sheet.sequences[ref.sequence];
+  const std::size_t frames = level::frame_count(sheet, sequence);
+  if (frames == 0)
+  {
+    return;
+  }
+  // 0 fps holds it on frame 0, which is the still the sequence starts from
+  const double now = ImGui::GetTime();
+  const std::size_t at = (e.fps <= 0.0F) ? 0 : static_cast<std::size_t>(now * static_cast<double>(e.fps)) % frames;
+  level::SpriteFrame frame;
+  if (!level::sequence_frame(sheet, sequence, at, frame))
+  {
+    return;
+  }
+  const float tw = static_cast<float>(frame.rect.w) + static_cast<float>(e.spacing_x);
+  const float th = static_cast<float>(frame.rect.h) + static_cast<float>(e.spacing_y);
+  if (tw <= 0.0F or th <= 0.0F)
+  {
+    return;
+  }
+  // The drift is a phase, so the tiling slides rather than the tiles jumping a whole step
+  const auto phase = [](double t, float speed, float period) {
+    if (period <= 0.0F)
+    {
+      return 0.0F;
+    }
+    const float x = static_cast<float>(std::fmod(t * static_cast<double>(speed), static_cast<double>(period)));
+    return (x < 0.0F) ? (x + period) : x;
+  };
+  const float ox = phase(now, e.drift_x, tw);
+  const float oy = phase(now, e.drift_y, th);
+
+  const float iw = static_cast<float>(atlas->image.width);
+  const float ih = static_cast<float>(atlas->image.height);
+  if (iw <= 0.0F or ih <= 0.0F)
+  {
+    return;
+  }
+  const ImVec2 uv0{static_cast<float>(frame.rect.x) / iw, static_cast<float>(frame.rect.y) / ih};
+  const ImVec2 uv1{
+    static_cast<float>(frame.rect.x + frame.rect.w) / iw, static_cast<float>(frame.rect.y + frame.rect.h) / ih};
+  const auto alpha = static_cast<std::uint32_t>(std::clamp(e.opacity, 0.0F, 1.0F) * 255.0F + 0.5F);
+  const ImU32 tint = (e.tint & 0x00FFFFFFU) | (alpha << 24);
+  if (alpha == 0)
+  {
+    return;
+  }
+
+  // A horizontal-only effect repeats across at the drift's own height, a vertical-only one down the
+  // middle; both are one band rather than a field, which is the difference between rain and fog
+  const bool across = (e.repeat != level::WeatherRepeat::kVertical);
+  const bool down = (e.repeat != level::WeatherRepeat::kHorizontal);
+  const float x_from = cv.origin.x - ox - tw;
+  const float y_from = cv.origin.y - oy - th;
+  const float x_to = across ? (cv.origin.x + cv.size.x) : (x_from + 1.0F);
+  const float y_to = down ? (cv.origin.y + cv.size.y) : (y_from + 1.0F);
+  const ImTextureID tex = texture_id(atlas->texture);
+  for (float y = y_from; y < y_to; y += th)
+  {
+    for (float x = x_from; x < x_to; x += tw)
+    {
+      cv.draw->AddImage(
+        tex,
+        ImVec2{x, y},
+        ImVec2{x + static_cast<float>(frame.rect.w), y + static_cast<float>(frame.rect.h)},
+        uv0,
+        uv1,
+        tint);
+    }
+  }
+}
+
 void draw_objects(App& app, const Canvas& cv)
 {
   const Level& lv = *app.level;
@@ -1562,6 +1671,8 @@ void viewport_window(App& app)
   {
     draw_objects(app, cv);
   }
+  // Over the world and its objects, as gft draws its own overlay pass
+  draw_weather(app, cv);
   const Generators& g = app.generators;
   if (g.region_w > 0 and g.region_h > 0)
   {
