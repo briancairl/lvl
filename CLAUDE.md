@@ -1237,8 +1237,21 @@ rather than falling through to a plain click, since Alt is a deliberate ask. Alt
 
 In the editor the cycle is cut from the **palette selection** (Tilesets > Animation), like a tile
 group and for the same reason: the palette is already how several tiles are picked, and the frames
-of a cycle sit side by side in an atlas as often as not. The selection's own order -- tile index
-order -- is the frame order; re-cutting is how you change it. The rate is a drag on the layer
+of a cycle sit side by side in an atlas as often as not.
+
+**The palette can only offer tile-index order, and that is rarely the order a cycle runs in**, so
+a cut cycle is then put in order one frame at a time: clicking a frame picks it, and `<`/`>` move
+it (`move_animation_frame`), **Duplicate** repeats it and **Remove** takes it out. Duplicating is
+not a convenience -- a ping-pong (1 2 3 2) needs a frame twice, and no order of distinct frames
+can say one.
+
+**`TileAnimation::tile` is always `frames[0]`**, so moving a frame into first place **re-keys** the
+cycle: the cells painted with the old first frame stop animating and the ones painted with the new
+one start. That is a real change rather than a reordering, which is why the buttons say so in
+their tooltips -- and why a move or insert that would key a cycle on a tile **another cycle already
+claims is refused**: two cycles found by one tile is a coin toss over which a cell runs. Erasing
+down to one frame removes the cycle, the same rule `set_animation` keeps, since a cycle of one is
+a still. The rate is a drag on the layer
 (Layers > Animate), which also says how many of the layer's cells carry frames, in amber when none
 do, because a rate on a layer whose tiles are all stills is the quiet way this does nothing.
 
@@ -1570,6 +1583,10 @@ one check to mark required:
   counter wrapping each on its own, a tile with no cycle being itself at every frame), the cycle
   found and replaced by its first frame, one of fewer than two frames being no entry at all, and a
   re-slice dropping a whole cycle whose frames the atlas no longer has while keeping one it does;
+  a frame moved within its cycle changing the order it runs in, a later frame moved leaving the key
+  alone while one moved into first place re-keying it, a frame repeated for a ping-pong, a move or
+  insert refused where it would key the cycle on a tile another already claims, and erasing down to
+  one frame removing the cycle;
   a layer's animation rate travelling through both formats;
   a tile naming the ground cut out of it travelling through both formats (and a tile with nothing
   split out of it coming back with none), a re-slice dropping a ground tile the atlas no longer
@@ -1744,8 +1761,9 @@ a layer written to the project's artifacts folder as a PNG; an atlas chosen from
   pass over flat ground reporting nothing moved);
   a cycle cut onto a tileset and a rate put on a tile layer (the cycle wrapping on its own
   length, a tile with no cycle unmoved, View > Animate drawing a frame with them running, and the
-  cycle taken into the selection and re-cut from it giving the same cycle back, and a later
-  frame finding the cycle it belongs to where the key alone finds nothing);
+  cycle taken into the selection and re-cut from it giving the same cycle back, a later
+  frame finding the cycle it belongs to where the key alone finds nothing, and a frame moved,
+  repeated and removed within the cycle);
   a tile taken from the map into the palette (becoming the paint stamp and clearing the selection
   and the chosen group, which are the other answers to what a stamp writes);
   a marker's type recorded in the project's list when the level is saved (marking the project

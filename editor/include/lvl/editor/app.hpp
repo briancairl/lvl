@@ -743,6 +743,11 @@ struct App
   SplitTiles split;
   /// The marker type being typed into the Objects panel, to add to the project's list
   Name new_marker_type;
+  /// Which animation cycle, and which frame of it, the Tilesets panel's arrows move. The order a
+  /// cycle runs in is not the order its frames sit in the atlas, and the palette can only offer
+  /// the second, so the cycle is cut from the palette and then put in order one frame at a time.
+  std::size_t animation_cycle = static_cast<std::size_t>(-1);
+  std::size_t animation_frame = 0;
   /// A finished job asked for the atlases to be decoded again; done at the tail of finish_job,
   /// since starting a job needs the slot the finished one still holds
   bool reload_atlases_after_job = false;

@@ -321,6 +321,33 @@ TileIndex animation_frame(const TileSet& tileset, TileIndex tile, std::size_t fr
 /// Adds or replaces the animation of <code>frames[0]</code>; fewer than 2 frames removes it
 void set_animation(TileSet& tileset, const TileIndex* frames, std::size_t count);
 
+/**
+ * @brief Moves one frame of animation <code>index</code> to another place in the cycle
+ *
+ * The order a cycle runs in is not the order its frames sit in the atlas, and the palette can
+ * only offer the second: it selects by tile index. So the cycle is cut from the palette and then
+ * put in order here, which is also the only way to say a cycle that is not a simple loop -- a
+ * ping-pong needs a frame twice, and the order is what says which.
+ *
+ * <code>tile</code> is kept equal to <code>frames[0]</code>, because frame 0 is what a level's
+ * cells hold and what the cycle is found by. Moving a different frame into first place therefore
+ * re-keys the cycle: the cells painted with the old first frame stop animating, and the ones
+ * painted with the new one start. That is a real change rather than a reordering, so it is
+ * **refused** where another cycle already keys on that tile -- two cycles claiming one tile is a
+ * silent coin toss over which one a cell runs.
+ *
+ * @return false if nothing moved (a bad index, or a re-key onto a tile already claimed)
+ */
+bool move_animation_frame(TileSet& tileset, std::size_t index, std::size_t from, std::size_t to);
+
+/// Inserts <code>frame</code> into animation <code>index</code> at <code>at</code> (clamped to the
+/// end). A frame may appear twice, which is how a ping-pong is said. False if it is full.
+bool insert_animation_frame(TileSet& tileset, std::size_t index, std::size_t at, TileIndex frame);
+
+/// Removes frame <code>at</code> from animation <code>index</code>; leaving fewer than two frames
+/// removes the whole cycle, since a cycle of one is a still
+void erase_animation_frame(TileSet& tileset, std::size_t index, std::size_t at);
+
 /// Removes the animation of <code>tile</code>, if it has one
 void remove_animation(TileSet& tileset, TileIndex tile);
 

@@ -151,6 +151,96 @@ TEST_F(LevelModel, TileAnimationsAreCyclesFoundByTheirFirstFrame)
   EXPECT_TRUE(ts.animations.empty());
 }
 
+TEST_F(LevelModel, AnimationFramesReorderAndTileFollowsFrameZero)
+{
+  TileSets tilesets = memory::make_vector<TileSet>(arena);
+  tilesets.emplace_back(arena);
+  auto& ts = tilesets.back();
+  ts.slice = SliceParams{.tile_width = 16, .tile_height = 16};
+  ts.image_width = 16 * 8;
+  ts.image_height = 16 * 4;
+  reslice(ts);
+
+  const TileIndex waves[] = {3, 4, 5};
+  set_animation(ts, waves, 3);
+
+  // The order a cycle runs in is not the order its frames sit in the atlas, which is all the
+  // palette can offer: moving a later frame is what says the real order
+  EXPECT_TRUE(move_animation_frame(ts, 0, 2, 1));
+  EXPECT_EQ(animation_frame(ts, 3, 1), 5);
+  EXPECT_EQ(animation_frame(ts, 3, 2), 4);
+  EXPECT_EQ(ts.animations[0].tile, 3) << "moving a later frame does not re-key the cycle";
+
+  // A frame twice is how a ping-pong is said, and nothing else can say it
+  EXPECT_TRUE(insert_animation_frame(ts, 0, 3, 5));
+  ASSERT_EQ(ts.animations[0].count, 4);
+  EXPECT_EQ(animation_frame(ts, 3, 3), 5);
+  EXPECT_EQ(animation_frame(ts, 3, 4), 3) << "and it still wraps on its own length";
+
+  // Moving a frame into FIRST place re-keys the cycle, because frame 0 is what the cells hold
+  // and what the cycle is found by
+  EXPECT_TRUE(move_animation_frame(ts, 0, 1, 0));
+  EXPECT_EQ(ts.animations[0].tile, 5);
+  EXPECT_EQ(find_animation(ts, 3), nullptr) << "the old first frame no longer keys it";
+  ASSERT_NE(find_animation(ts, 5), nullptr);
+  EXPECT_TRUE(move_animation_frame(ts, 0, 0, 1));
+  EXPECT_EQ(ts.animations[0].tile, 3) << "and back";
+
+  // Nothing moves for a bad index, or for a move to where it already is
+  EXPECT_FALSE(move_animation_frame(ts, 9, 0, 1));
+  EXPECT_FALSE(move_animation_frame(ts, 0, 1, 1));
+  EXPECT_FALSE(move_animation_frame(ts, 0, 0, 99));
+}
+
+TEST_F(LevelModel, ReKeyingOntoATileAnotherCycleClaimsIsRefused)
+{
+  TileSets tilesets = memory::make_vector<TileSet>(arena);
+  tilesets.emplace_back(arena);
+  auto& ts = tilesets.back();
+  ts.slice = SliceParams{.tile_width = 16, .tile_height = 16};
+  ts.image_width = 16 * 8;
+  ts.image_height = 16 * 4;
+  reslice(ts);
+
+  const TileIndex first[] = {1, 7, 8};
+  const TileIndex second[] = {7, 9};
+  set_animation(ts, first, 3);
+  set_animation(ts, second, 2);
+  ASSERT_EQ(ts.animations.size(), 2UL);
+
+  // Tile 7 already keys the second cycle. Moving it to the front of the first would make two
+  // cycles found by one tile, which is a coin toss over which a cell runs -- so it is refused
+  // rather than silently made.
+  EXPECT_FALSE(move_animation_frame(ts, 0, 1, 0));
+  EXPECT_EQ(ts.animations[0].tile, 1) << "and the cycle is left exactly as it was";
+  EXPECT_EQ(ts.animations[0].frames[1], 7);
+  // The same rule for an insert at the front
+  EXPECT_FALSE(insert_animation_frame(ts, 0, 0, 7));
+}
+
+TEST_F(LevelModel, ErasingDownToOneFrameRemovesTheCycle)
+{
+  TileSets tilesets = memory::make_vector<TileSet>(arena);
+  tilesets.emplace_back(arena);
+  auto& ts = tilesets.back();
+  ts.slice = SliceParams{.tile_width = 16, .tile_height = 16};
+  ts.image_width = 16 * 8;
+  ts.image_height = 16 * 4;
+  reslice(ts);
+
+  const TileIndex waves[] = {2, 3, 4};
+  set_animation(ts, waves, 3);
+  erase_animation_frame(ts, 0, 1);
+  ASSERT_EQ(ts.animations.size(), 1UL);
+  ASSERT_EQ(ts.animations[0].count, 2);
+  EXPECT_EQ(animation_frame(ts, 2, 1), 4);
+
+  // Erasing frame 0 re-keys what is left, as a move into first place does
+  erase_animation_frame(ts, 0, 0);
+  // ... except that two frames down to one is a still, and a still is no entry at all
+  EXPECT_TRUE(ts.animations.empty());
+}
+
 TEST_F(LevelModel, ResliceDropsACycleWhoseFramesAreGone)
 {
   TileSets tilesets = memory::make_vector<TileSet>(arena);
