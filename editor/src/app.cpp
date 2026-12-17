@@ -4423,7 +4423,6 @@ void smoke(App& app)
   case 75: {
     // Written to disk and read back: the manifest names each sheet's and set's own file, and the
     // sheet comes back with the frames, boxes and layouts the editor cut
-    project::Project& pr = *app.project;
     if (app.project_path.empty())
     {
       report(app, Status::error("no project manifest to save the sprites into"));
