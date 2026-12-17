@@ -1331,6 +1331,39 @@ inside the same map is dry. A region already is the thing a place's identity han
 its acoustics, its ambient tracks — so its weather belongs beside them. And a world of twenty regions
 that all rain the same way says so once: they name one pattern.
 
+**A region's weather changes with the season, and that is a row rather than a second pattern**
+(`level::RegionWeather`). `Region::weather` is what it follows in **every** season, and a row
+overrides it **for the season it names** -- so "rain all year, arctic in winter" is one field and
+one row, two patterns the project already holds, rather than a third carrying both their tiers.
+Without it a region could follow only one pattern, and making it follow two meant merging them,
+which defeats patterns being shared between regions at all.
+
+It is its own entity referencing its region, exactly as `RegionTrack` is and for the same reason: a
+region has any number of them and they are added and deleted one at a time, so `destroy_region`
+takes them with it as it takes the tracks. The pattern is **named**, as the region's own is, so one
+removed does not quietly start raining something else.
+
+A row's season beating the region's own field is the rule a pattern's **tiers** already keep, where
+a tier naming the season beats the all-year one -- keeping the two the same means there is one thing
+to know about seasons and weather rather than two. `level::region_pattern` is that lookup and
+`project::weather_of(project, registry, region, season)` resolves it against the project's patterns,
+so the panel, the viewport and a game reading the level cannot come apart. A row whose season is
+**empty** is skipped rather than treated as another all-season answer: the region's own field is
+already what every season means, and `create_region_weather` **replaces** the row a season already
+has rather than adding a second, since two rows naming one season is a coin toss over which the
+region follows.
+
+In JSON the rows are nested under the region beside its tracks (`weather_by_season`), for the reason
+the tracks are -- a flat list with indices into the regions would hand the wrong region's weather
+over if a save renumbered them -- and the key is **omitted entirely** where no season differs, so a
+region that follows one pattern all year reads and writes exactly as it did before. In binary they
+are appended after the 0.5 object block, guarded by `binary::has_version(s, 1300)`, so a 0.12 file's
+regions have none -- which is what they had.
+
+In the editor the region's own field is the "Weather" combo and the rows are "Weather by season"
+beneath it, each a season combo and a pattern combo with a delete button; "Add season" picks the
+first season the region has no row for, so pressing it twice cannot make two rows naming one season.
+
 There is deliberately **no fallback to the project's first pattern**, unlike the rule sets. A region
 with no weather has none, which is the ordinary case — most of a map is indoors or simply not
 raining — and defaulting it would make every region weather by accident. `project::weather_of`
@@ -1848,7 +1881,12 @@ one check to mark required:
   and file are bigger than one worker's share, saves split across waves and saves streamed layer by
   layer (both byte-identical to an unsplit one), a load with worker arenas far too small to stage a
   layer, headers at their widest.
-  a region's weather pattern name travelling through both formats, beside a region that names none.
+  a region's weather pattern name travelling through both formats, beside a region that names none,
+  and a season following a pattern of its own beating that name for that season alone (nested under
+  its region, no key at all where no season differs, and each region keeping exactly its own rows
+  when one between them is deleted); a season's own pattern beating the region's and going with the
+  region when it is destroyed, a season named twice replacing its row rather than adding a second,
+  and a region with none of its own having none.
   Regions round-trip in both formats with their biome, acoustics and ambient tracks (one naming a
   season, one naming none, and a region with no tracks at all), and a region deleted between two
   others still leaves each remaining region exactly its own tracks.
@@ -1856,7 +1894,9 @@ one check to mark required:
   their tiers spanning one packed table across several patterns (adding to the first moving the
   second's span, removal compacting it, and spans that do not pack it all dropped), the heaviest tier
   the shed reaches being what draws (nothing below the lightest threshold, and a tier naming the
-  season beating the all-year one at the level they share), and the manifest carrying the effects
+  season beating the all-year one at the level they share), a region resolving its pattern season by season (the season's own row, the region's own
+  field everywhere else, and a row naming a pattern that has gone resolving to nothing rather than
+  falling back), and the manifest carrying the effects
   with their drift, repeat and opacity and the patterns with their tiers, seasons and statuses (a
   project whose world never rains writing neither key, so a manifest from before 0.12 reads back
   unchanged); sprite sheets and animation sets added, found and interned by name, a sequence found
@@ -2018,7 +2058,9 @@ a layer written to the project's artifacts folder as a PNG; an atlas chosen from
   a weather effect over the sprite sheet's own sequence and a pattern of two tiers (added heaviest
   first and coming back sorted by level, packing the project's tier table, nothing falling below the
   lightest threshold and the heaviest reached being what draws) given to a region drawn for it (whose
-  name resolves to that pattern), the effect tiled over the viewport for a frame, and the manifest
+  name resolves to that pattern, with one season following a second pattern of its own that beats it
+  for that season alone and naming that season twice leaving one row), the effect tiled over the
+  viewport for a frame, and the manifest
   then written and read back carrying all of it;
   the unsaved-changes prompt (cancelled), a dragged layer row landing on the row under the mouse and
   the drop moving it there and keeping it selected, and a row picked up with no button held put

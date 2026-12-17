@@ -823,6 +823,41 @@ TEST_F(LevelModel, DestroyingARegionTakesItsTracks)
   }
 }
 
+TEST_F(LevelModel, ASeasonsOwnWeatherBeatsTheRegionsAndGoesWithIt)
+{
+  Level level{arena};
+  create_default(level, Settings{.extents = {8, 8}});
+  const Entity a = create_region(level.registry, "a", {0, 0}, {8, 8}, Region{.weather = "temperate"});
+  const Entity b = create_region(level.registry, "b", {1, 1}, {2, 2}, Region{});
+  create_region_weather(level.registry, a, "winter", "arctic");
+  create_region_weather(level.registry, b, "winter", "indoors");
+  ASSERT_EQ(level.registry.view<RegionWeather>().size(), 2UL);
+
+  // The season's own row where there is one, and the region's own field everywhere else -- which is
+  // the whole point: two patterns reused rather than a third holding both their tiers
+  EXPECT_EQ(region_pattern(level.registry, a, "winter"), std::string_view{"arctic"});
+  EXPECT_EQ(region_pattern(level.registry, a, "summer"), std::string_view{"temperate"});
+  EXPECT_EQ(region_pattern(level.registry, a, ""), std::string_view{"temperate"});
+  // A region with no weather of its own still has none in the seasons it has not named
+  EXPECT_EQ(region_pattern(level.registry, b, "winter"), std::string_view{"indoors"});
+  EXPECT_TRUE(region_pattern(level.registry, b, "summer").empty());
+
+  // Naming a season twice replaces its row rather than adding a second, which the lookup could not
+  // resolve between
+  create_region_weather(level.registry, a, "winter", "blizzard");
+  EXPECT_EQ(level.registry.view<RegionWeather>().size(), 2UL);
+  EXPECT_EQ(region_pattern(level.registry, a, "winter"), std::string_view{"blizzard"});
+
+  // And a row belongs to its region exactly as an ambient track does, so it goes with it
+  destroy_region(level.registry, a);
+  ASSERT_EQ(level.registry.view<RegionWeather>().size(), 1UL);
+  for (auto [e, weather] : level.registry.view<RegionWeather>().each())
+  {
+    EXPECT_EQ(weather.region, b);
+    EXPECT_EQ(weather.pattern, std::string_view{"indoors"});
+  }
+}
+
 TEST_F(LevelModel, WfcRulesLearnFromExample)
 {
   Level level{arena};

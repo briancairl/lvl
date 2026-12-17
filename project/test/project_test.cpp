@@ -1563,6 +1563,36 @@ TEST(Weather, TheHeaviestTierTheShedReachesDrawsAndASeasonBeatsAllYear)
   EXPECT_EQ(overlay_at("winter", 20), std::string_view{"heavy_rain"});
 }
 
+TEST(Weather, ARegionResolvesItsPatternSeasonBySeason)
+{
+  Fixture f;
+  project::Project p{f.project_arena};
+  project::create_default(p, "world", "");
+  const std::size_t temperate = project::add_weather_pattern(p, "temperate");
+  const std::size_t arctic = project::add_weather_pattern(p, "arctic");
+  ASSERT_NE(temperate, level::kNoWeatherPattern);
+  ASSERT_NE(arctic, level::kNoWeatherPattern);
+
+  // The fixture's scratch arena is not otherwise used here, so the document lives in it
+  level::Level lv{f.scratch};
+  level::create_default(lv, level::Settings{.extents = {8, 8}});
+  const level::Entity region =
+    level::create_region(lv.registry, "outer", {0, 0}, {8, 8}, level::Region{.weather = "temperate"});
+  level::create_region_weather(lv.registry, region, "winter", "arctic");
+
+  // The season's own row resolves to its pattern, and every other season to the region's own: two
+  // patterns the project already holds, rather than a third carrying both their tiers
+  EXPECT_EQ(project::weather_of(p, lv.registry, region, "winter"), arctic);
+  EXPECT_EQ(project::weather_of(p, lv.registry, region, "summer"), temperate);
+  // The field-only overload is still the region's own, whatever season it is
+  EXPECT_EQ(project::weather_of(p, lv.registry.get<level::Region>(region)), temperate);
+
+  // A row naming a pattern the project does not hold resolves to nothing rather than to the
+  // region's own -- the season was given its own weather, and that weather has gone
+  level::create_region_weather(lv.registry, region, "autumn", "monsoon");
+  EXPECT_EQ(project::weather_of(p, lv.registry, region, "autumn"), level::kNoWeatherPattern);
+}
+
 TEST(Weather, PatternsThatDoNotPackTheTableAreAllDropped)
 {
   Fixture f;

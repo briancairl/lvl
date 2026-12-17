@@ -2657,37 +2657,40 @@ bool marker_type_field(App& app, Marker& marker)
  * been drawing nothing. A value naming no pattern is still listed, red and disabled, so it can be
  * seen and replaced rather than quietly dropped.
  */
-bool region_weather_combo(App& app, Region& region)
+/// The combo over the project's weather patterns, for a region's own field or one season's row
+bool region_weather_combo(App& app, const char* label, Name& weather)
 {
   bool changed = false;
   const project::Project& p = *app.project;
+  // A name that resolves to nothing is kept, drawn red and disabled, so it can be seen and replaced
+  // rather than silently dropped -- as a portal's destination is
   const bool dangling =
-    !region.weather.empty() and project::find_weather_pattern(p, region.weather.view()) == level::kNoWeatherPattern;
+    !weather.empty() and project::find_weather_pattern(p, weather.view()) == level::kNoWeatherPattern;
   if (dangling)
   {
     ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(230, 90, 90, 255));
   }
-  const char* preview = region.weather.empty() ? "(none)" : region.weather.c_str();
-  if (ImGui::BeginCombo("Weather", preview))
+  const char* preview = weather.empty() ? "(none)" : weather.c_str();
+  if (ImGui::BeginCombo(label, preview))
   {
-    if (ImGui::Selectable("(none)", region.weather.empty()))
+    if (ImGui::Selectable("(none)", weather.empty()))
     {
-      region.weather.clear();
+      weather.clear();
       changed = true;
     }
     for (const level::WeatherPattern& pattern : p.weather_patterns)
     {
-      const bool chosen = region.weather == pattern.name;
+      const bool chosen = weather == pattern.name;
       if (ImGui::Selectable(pattern.name.c_str(), chosen))
       {
-        region.weather = pattern.name;
+        weather = pattern.name;
         changed = true;
       }
     }
     if (dangling)
     {
       ImGui::BeginDisabled();
-      ImGui::Selectable(region.weather.c_str(), true);
+      ImGui::Selectable(weather.c_str(), true);
       ImGui::EndDisabled();
     }
     ImGui::EndCombo();
@@ -2695,11 +2698,72 @@ bool region_weather_combo(App& app, Region& region)
   if (dangling)
   {
     ImGui::PopStyleColor();
-    ImGui::SetItemTooltip("No weather pattern is called '%s', so nothing falls here", region.weather.c_str());
+    ImGui::SetItemTooltip("No weather pattern is called '%s', so nothing falls here", weather.c_str());
   }
-  else if (region.weather.empty())
+  else if (weather.empty())
   {
-    ImGui::SetItemTooltip("No weather falls in this region, which is the ordinary case");
+    ImGui::SetItemTooltip("No weather falls here, which is the ordinary case");
+  }
+  return changed;
+}
+
+/// The seasons of <code>region</code> that follow a different pattern, one row each
+bool region_season_weather(App& app, Entity region)
+{
+  Registry& reg = app.level->registry;
+  bool changed = false;
+  if (ImGui::SmallButton("Add season"))
+  {
+    // The first season the region has no row for, so adding twice does not make two rows naming one
+    // season -- which the lookup could not resolve
+    const project::Project& p = *app.project;
+    std::string_view season;
+    for (const level::Season& s : p.seasons)
+    {
+      if (find_region_weather(reg, region, s.name.view()) == kNullEntity)
+      {
+        season = s.name.view();
+        break;
+      }
+    }
+    if (season.empty())
+    {
+      report(app, Status::error("every season already follows a pattern of its own in this region"));
+    }
+    else
+    {
+      create_region_weather(reg, region, season, "");
+      changed = true;
+    }
+  }
+  ImGui::SetItemTooltip("Give one season a pattern of its own. Every other season follows the\n"
+                        "region's own, above, so one pattern all year stays one field.");
+  for (auto [e, weather] : reg.view<RegionWeather>().each())
+  {
+    if (weather.region != region)
+    {
+      continue;
+    }
+    ImGui::PushID("season weather");
+    ImGui::PushID(static_cast<int>(entt::to_integral(e)));
+    if (delete_button("Stop this season following its own pattern"))
+    {
+      request_delete(
+        app,
+        PendingDelete{
+          .kind = DeleteKind::kObject,
+          .entity = e,
+          .what = format<128>("the weather of season '%s'", weather.season.c_str()),
+          .detail = "that season will follow the region's own pattern again"});
+    }
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(110.0F);
+    changed |= season_combo("##season", *app.project, weather.season);
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(-1.0F);
+    changed |= region_weather_combo(app, "##pattern", weather.pattern);
+    ImGui::PopID();
+    ImGui::PopID();
   }
   return changed;
 }
@@ -2709,7 +2773,10 @@ bool region_fields(App& app, Entity e, Region& region)
   bool changed = false;
   // A name, not a combo: it names a biome the game defines, which this editor does not know
   changed |= input_text("Biome", region.biome);
-  changed |= region_weather_combo(app, region);
+  changed |= region_weather_combo(app, "Weather", region.weather);
+  ImGui::SetItemTooltip("The pattern this region follows in every season a row below does not name");
+  ImGui::SeparatorText("Weather by season");
+  changed |= region_season_weather(app, e);
   ImGui::SeparatorText("Acoustics");
   changed |= ImGui::SliderFloat("Delay wet", &region.delay.wet, 0.0F, 1.0F, "%.2f");
   changed |= ImGui::SliderFloat("Delay time (s)", &region.delay.time_s, 0.0F, 2.0F, "%.3f");

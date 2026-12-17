@@ -4669,6 +4669,37 @@ void smoke(App& app)
       report(app, Status::error("the region's weather name does not resolve to its pattern"));
       break;
     }
+    // And one season follows a pattern of its own, which beats the region's field for that season
+    // alone -- the whole point being two patterns reused rather than a third holding both's tiers
+    const std::size_t calm = project::add_weather_pattern(pr, "smoke_calm");
+    if (calm == level::kNoWeatherPattern)
+    {
+      report(app, Status::error("a second weather pattern could not be added"));
+      break;
+    }
+    if (pr.seasons.empty())
+    {
+      report(app, Status::error("the project has no seasons to give weather to"));
+      break;
+    }
+    const Name winter = pr.seasons.back().name;
+    level::create_region_weather(reg, place, winter.view(), "smoke_calm");
+    if (
+      project::weather_of(pr, reg, place, winter.view()) != calm or
+      project::weather_of(pr, reg, place, season) != pattern)
+    {
+      report(app, Status::error("a season's own weather pattern does not beat the region's"));
+      break;
+    }
+    // Naming the season twice replaces its row rather than leaving two for the lookup to choose
+    // between
+    level::create_region_weather(reg, place, winter.view(), "smoke_weather");
+    if (reg.view<level::RegionWeather>().size() != 1UL)
+    {
+      report(app, Status::error("naming one season twice left two rows for it"));
+      break;
+    }
+    level::create_region_weather(reg, place, winter.view(), "smoke_calm");
     // And the repeat is drawn over the viewport for a frame, which is the screen-repeat path
     app.weather.open = true;
     app.weather.effect = rain;

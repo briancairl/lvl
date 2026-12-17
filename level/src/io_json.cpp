@@ -10,7 +10,7 @@
  *   "format": "lvl-level", "version": 100,
  *   "settings": {...}, "semantics": [...], "materials": [...], "seasons": [...],
  *   "tilesets": [...], "wfc": {...}, "auto_tiles": [...], "steps": [...], "paths": [...], "portals": [...],
- *   "markers": [...], "regions": [ {..., "tracks": [...]}, ... ],
+ *   "markers": [...], "regions": [ {..., "tracks": [...], "weather_by_season": [...]}, ... ],
  *   "layers": [ {"name": ..., "kind": ..., ..., "data": [...]}, ... ]
  * }
  * @endcode
@@ -1057,6 +1057,26 @@ void save_objects(Json& j, const ObjectRecords& records)
       tracks.push_back(std::move(t));
     }
     e["tracks"] = std::move(tracks);
+    // Nested under the region for the same reason the tracks are: a flat list with indices into the
+    // regions would hand the wrong region's weather over if a save renumbered them
+    Json by_season = Json::array();
+    for (const RegionWeatherRecord& w : records.region_weather)
+    {
+      if (w.region != i)
+      {
+        continue;
+      }
+      Json o = Json::object();
+      json::write(o, "season", w.season);
+      json::write(o, "pattern", w.pattern);
+      by_season.push_back(std::move(o));
+    }
+    // Omitted entirely where no season differs, so a region that follows one pattern all year reads
+    // and writes exactly as it did before
+    if (!by_season.empty())
+    {
+      e["weather_by_season"] = std::move(by_season);
+    }
     regions.push_back(std::move(e));
   }
   j["regions"] = std::move(regions);
@@ -1129,6 +1149,17 @@ bool load_objects(json::Reader& r, const Json& j, ObjectRecords& records)
           r.get_optional(t, "day_night", track.day_night);
           r.get_optional(t, "level", track.level);
           records.tracks.push_back(track);
+        }
+      }
+      if (const auto by_season = e.find("weather_by_season");
+          by_season != e.end() and r.array(*by_season, "weather_by_season"))
+      {
+        for (const auto& w : *by_season)
+        {
+          RegionWeatherRecord row{.region = index};
+          r.get(w, "season", row.season);
+          r.get_optional(w, "pattern", row.pattern);
+          records.region_weather.push_back(row);
         }
       }
       if (!r.ok())
