@@ -4677,7 +4677,7 @@ void smoke(App& app)
     app.project_modified = true;
     break;
   }
-  case 81:
+  case 81: {
     // The preview drew a frame without complaint; put it away and write the project, so the
     // weather really goes through the manifest rather than only through the model
     if (!app.weather.preview)
@@ -4685,11 +4685,41 @@ void smoke(App& app)
       report(app, Status::error("the weather preview turned itself off"));
       break;
     }
+    // The axis an effect does NOT repeat along is a single band, and a band pulled back by a phase
+    // it has nothing to wrap against sits a whole tile off the canvas and draws nothing -- which
+    // looks exactly like weather that is simply not falling, so the numbers are checked here
+    // rather than left to the eye. (`kHorizontal` and `kVertical` were both invisible for that.)
+    constexpr float kOrigin = 100.0F;
+    constexpr float kSize = 500.0F;
+    constexpr float kTile = 128.0F;
+    const WeatherSpan tiled = weather_span(kOrigin, kSize, kTile, 40.0F, true);
+    if (tiled.from >= kOrigin or tiled.to < kOrigin + kSize)
+    {
+      report(app, Status::error("a tiled weather axis should start off the canvas and cover all of it"));
+    }
+    const WeatherSpan band = weather_span(kOrigin, kSize, kTile, 40.0F, false);
+    if (band.to <= band.from)
+    {
+      report(app, Status::error("a weather band should be drawn once rather than not at all"));
+    }
+    if (band.from < kOrigin or band.from >= kOrigin + kSize)
+    {
+      report(app, Status::error("a weather band should be anchored inside the canvas, not off it"));
+    }
+    // And the one-band path is drawn for real on the next frame, so the branch is exercised and
+    // not only measured
+    app.project->weather_effects[app.weather.effect].repeat = level::WeatherRepeat::kHorizontal;
+    break;
+  }
+  case 82:
+    // Back to a field, put the preview away, and write the project, so the weather really goes
+    // through the manifest rather than only through the model
     app.weather.preview = false;
     app.weather.open = false;
+    app.project->weather_effects[app.weather.effect].repeat = level::WeatherRepeat::kBoth;
     file_action(app, FileAction::kSaveProjectAs, "smoke_project/project.json");
     break;
-  case 82: {
+  case 83: {
     // The manifest on disk says what the editor was holding -- the effects, the pattern and its
     // tiers, written by the same save a user's Ctrl+S makes
     memory::Scope scope{app.memory.frame};
@@ -4711,7 +4741,7 @@ void smoke(App& app)
     }
     break;
   }
-  case 83: {
+  case 84: {
     // A region's weather pattern is edited in the Object properties window, and that window takes
     // the same care the sprite windows do: skip_while_busy ends it, so a second End() under a job
     // in flight aborts on ImGui's "Calling End() too many times". Ctrl+S with it open is exactly
@@ -4733,7 +4763,7 @@ void smoke(App& app)
     app.weather.open = true;
     break;
   }
-  case 84: {
+  case 85: {
     // Active, not WasActive: that is last frame's state, and the panels have already drawn this
     // one by the time a step runs, so Active is what says the window is really on screen now
     const ImGuiWindow* win = ImGui::FindWindowByName("###Object properties");
@@ -4752,7 +4782,7 @@ void smoke(App& app)
     object_properties_window(app);
     break;
   }
-  case 85: {
+  case 86: {
     // And the Weather window, which is drawn under a job the same way
     const ImGuiWindow* win = ImGui::FindWindowByName("Weather");
     if (win == nullptr or !win->Active)

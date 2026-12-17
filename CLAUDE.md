@@ -1372,6 +1372,16 @@ how gft draws it, and it is what makes it read as weather in front of the world 
 painted onto it. The frame comes from `level::sequence_frame`, the one function every consumer of a
 sheet goes through, so what falls here cannot drift from what the game loads.
 
+**The axis an effect does not repeat along is one band, and it is anchored inside the view**
+(`editor::weather_span`). A tiled axis starts a whole tile before the canvas and is pulled back by
+the drift's phase, so the sheet slides in from off the edge rather than appearing at it -- and
+applying that same pull-back to an axis drawn *once* put the band a whole tile above (or left of)
+the canvas, where `kHorizontal` and `kVertical` both drew nothing at all. A band off the canvas
+looks exactly like an effect that is not drawing, so the span is a free function the scripted
+session checks the numbers of (steps 80-82) rather than something left to the eye; it also draws
+the one-band path for a frame, so the branch is exercised and not only measured. Every effect
+authored so far repeats both ways, which is why it went unseen.
+
 ### Layers that animate
 
 A layer of waves, of flowers moving in wind, of a torch: **a tile layer whose tiles are drawn
@@ -1591,7 +1601,7 @@ ended it. It is the inverse of the sprites case: there the `!Begin` branch ended
 many, here the busy branch does. A window whose `End` is unconditional must test `busy(app)` and
 print "Working..." itself rather than call `skip_while_busy` at all. Ctrl+S while editing a region's
 weather pattern is exactly that state, since the pattern combo is one of the fields that window
-draws, and the scripted session covers both it and the Weather window (steps 83-85).
+draws, and the scripted session covers both it and the Weather window (steps 84-86).
 
 Covering those took one more thing worth knowing: **`WasActive` is the *previous* frame's state**
 (ImGui copies `Active` into it and clears `Active` in `NewFrame`), and a smoke step runs *after* the
@@ -2018,7 +2028,9 @@ a layer written to the project's artifacts folder as a PNG; an atlas chosen from
   a weather effect over the sprite sheet's own sequence and a pattern of two tiers (added heaviest
   first and coming back sorted by level, packing the project's tier table, nothing falling below the
   lightest threshold and the heaviest reached being what draws) given to a region drawn for it (whose
-  name resolves to that pattern), the effect tiled over the viewport for a frame, and the manifest
+  name resolves to that pattern), the effect tiled over the viewport for a frame as a field and then
+  again as a single band (a tiled axis starting off the canvas and covering it, a band anchored
+  inside it rather than one tile off it, where it drew nothing), and the manifest
   then written and read back carrying all of it;
   the unsaved-changes prompt (cancelled), a dragged layer row landing on the row under the mouse and
   the drop moving it there and keeping it selected, and a row picked up with no button held put
