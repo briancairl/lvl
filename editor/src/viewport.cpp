@@ -156,6 +156,11 @@ void apply_cell(App& app, Layer& layer, Cell c, bool erase, float weight)
   case LayerKind::kCollision:
     plane<MaskGrid>(layer).at(c) = erase ? 0 : app.paint.collision;
     break;
+  case LayerKind::kLevel:
+    // A whole level, like an id rather than a height: the terraces are discrete, so a brush that
+    // raised them by its falloff would have nothing to round to
+    plane<IdGrid>(layer).at(c) = erase ? 0 : app.paint.level;
+    break;
   case LayerKind::kHeight:
   case LayerKind::kWater: {
     auto& g = plane<ScalarGrid>(layer);
@@ -361,6 +366,9 @@ void eyedrop(App& app, Cell c)
   case LayerKind::kCollision:
     app.paint.collision = plane<MaskGrid>(layer).at(c);
     break;
+  case LayerKind::kLevel:
+    app.paint.level = plane<IdGrid>(layer).at(c);
+    break;
   case LayerKind::kHeight:
   case LayerKind::kWater:
     app.brush.value = plane<ScalarGrid>(layer).at(c);
@@ -400,6 +408,8 @@ const char* describe(const App& app, Cell c)
   }
   case LayerKind::kCollision:
     return format<160>("mask 0x%02x", plane<MaskGrid>(layer).at(c));
+  case LayerKind::kLevel:
+    return format<160>("level %u", static_cast<unsigned>(plane<IdGrid>(layer).at(c)));
   case LayerKind::kHeight:
   case LayerKind::kWater:
     return format<160>("%.4f", static_cast<double>(plane<ScalarGrid>(layer).at(c)));
@@ -869,6 +879,7 @@ void handle_tools(App& app, const Canvas& cv, bool hovered)
       flood_fill(app, cell);
       invalidate_layer(app, app.layer);
       app.modified = true;
+      levels_edited(app, app.layer);
     }
     break;
   case Tool::kRect:
@@ -977,10 +988,7 @@ void handle_tools(App& app, const Canvas& cv, bool hovered)
         stroke.dragging_rect = false;
         if (tool == Tool::kRect)
         {
-          app.undo.snapshot(lv, app.layer, "Rectangle");
-          fill_rect(app, stroke.anchor, cell, io.KeyAlt);
-          invalidate_layer(app, app.layer);
-          app.modified = true;
+          paint_rect(app, stroke.anchor, cell, io.KeyAlt);
         }
         else
         {
@@ -1153,6 +1161,13 @@ void handle_tools(App& app, const Canvas& cv, bool hovered)
   }
   if (released)
   {
+    // A stroke on the levels is redrawn once it is done rather than on every cell it crosses: the
+    // step tiles of a cell follow from all eight of its neighbors, so a half-painted stroke would
+    // only draw cliffs that the next cell takes away again
+    if (stroke.active and layer_ok)
+    {
+      levels_edited(app, app.layer);
+    }
     stroke.active = false;
   }
 
@@ -1528,6 +1543,20 @@ void pick_tile_into_palette(App& app, const TileRef t)
   app.selection.retarget(t.tileset);
   // A chosen group is the other answer to "what does a stamp write?", so taking a tile clears it
   app.group = GroupSelection{};
+}
+
+void paint_rect(App& app, Cell a, Cell b, bool erase)
+{
+  Level& lv = *app.level;
+  if (app.layer >= lv.layers.size() or lv.layers[app.layer].locked)
+  {
+    return;
+  }
+  app.undo.snapshot(lv, app.layer, "Rectangle");
+  fill_rect(app, a, b, erase);
+  invalidate_layer(app, app.layer);
+  app.modified = true;
+  levels_edited(app, app.layer);
 }
 
 TerrainId auto_tile_terrain(const App& app) { return terrain_of(rule_set(app).auto_tiles, app.paint.tile); }

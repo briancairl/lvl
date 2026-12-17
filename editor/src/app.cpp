@@ -2617,6 +2617,47 @@ void smoke(App& app)
     {
       report(app, Status::error("drawing the steps again moved tiles"));
     }
+
+    // The levels touched up by hand, through the Rect tool's own commit: a square painted a level
+    // above the highest there was gets a layer of its own and is drawn as soon as it is done
+    {
+      const std::size_t layer_before = app.layer;
+      const level::Extents e = lv.settings.extents;
+      const level::Cell inside{3, 3};
+      const level::Cell outside{e.width - 1, e.height - 1};
+      app.layer = level_layer;
+      app.paint.level = static_cast<std::uint16_t>(kBands);
+      paint_rect(app, level::Cell{2, 2}, level::Cell{5, 5}, false);
+      const std::size_t top = step_layer_of(lv, kBands);
+      if (level::plane<level::IdGrid>(lv.layers[level_layer]).at(inside) != kBands)
+      {
+        report(app, Status::error("painting the level layer did not write the level"));
+      }
+      else if (top >= lv.layers.size())
+      {
+        report(app, Status::error("painting a new level by hand did not add a layer for it"));
+      }
+      else if (
+        level::plane<level::TileGrid>(lv.layers[top]).at(inside).empty() or
+        !level::plane<level::TileGrid>(lv.layers[top]).at(outside).empty())
+      {
+        report(app, Status::error("the steps were not redrawn after the level layer was painted"));
+      }
+      // With "Redraw the tiles too" off the edit is left for the user to draw, as cutting is
+      g.step_tile_after_terrace = false;
+      paint_rect(app, level::Cell{2, 2}, level::Cell{5, 5}, true);
+      if (top < lv.layers.size() and level::plane<level::TileGrid>(lv.layers[top]).at(inside).empty())
+      {
+        report(app, Status::error("the steps were redrawn with \"Redraw the tiles too\" off"));
+      }
+      g.step_tile_after_terrace = true;
+      levels_edited(app, level_layer);
+      if (top < lv.layers.size() and !level::plane<level::TileGrid>(lv.layers[top]).at(inside).empty())
+      {
+        report(app, Status::error("erasing the painted level did not take its steps away"));
+      }
+      app.layer = layer_before;
+    }
     app.rules_mode = kWfcUi ? RulesMode::kWfc : RulesMode::kAutoTile;
     break;
   }

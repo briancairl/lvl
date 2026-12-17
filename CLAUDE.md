@@ -718,7 +718,14 @@ level really owes the game is the **levels**, not the tiles.
   bottom, which is what gives a skyline more steps as it rises. By count the bands still divide the
   range exactly however they are skewed; by rate a skew below 1 makes them converge, so a tall
   enough map runs into `max_level`. It is an ordinary layer, so the levels can be touched up by
-  hand and are saved.
+  hand and are saved. A level is painted like an id rather than a height (`Paint::level`), since
+  the terraces are discrete and a brush's falloff would have nothing to round to; once a stroke,
+  fill or rectangle on the level layer the steps are drawn from is done, `editor::levels_edited`
+  adds the layers of any new level and redraws the steps, under the same "Redraw the tiles too"
+  setting cutting does. It waits for the stroke to end because a cell's tile follows from all
+  eight neighbors, so a half-painted stroke would draw cliffs the next cell takes away. Drawing
+  also clears the `step <k>` layers of levels the cells have dropped out of, so lowering the top
+  level leaves no cliffs standing.
 - **`level::StepType`** is the vocabulary: 18 tiles, in either of two block shapes
   (`level::StepLayout`). Three across and six down is how gft's own sheets hold them, an *outward*
   row and an *inward* row alternating; six across and three down is the same eighteen as two 3x3
@@ -2039,7 +2046,9 @@ one check to mark required:
   weight of zero, and with the scatter off), a heightmap terraced, tidied and its steps drawn onto a layer per level (the
   layers added by the cut itself, each holding its own ground and nothing below it, every cell's tile the one its level's shape calls for, nothing left that the tiles cannot express, no terrace left
   drawn hard against the one above it, the blocked cells the ones at the foot of
-  a step, and redrawing changing nothing), saving making the open level a member of its project and
+  a step, and redrawing changing nothing, then a square painted a level higher by hand through
+  the Rect tool's own commit getting a layer and its steps once done, left stale with "Redraw
+  the tiles too" off, and its cliffs cleared again once erased), saving making the open level a member of its project and
   a portal resolving against it (its own portals from the live registry, a level no member is named
   after and a portal a member does not have both reported), deleting a catalog entry retiring it and
   the project then saying it has something to compact, the panel's own compaction dropping exactly

@@ -166,6 +166,8 @@ struct Paint
   level::SemanticId semantic = 1;
   level::MaterialId material = 1;
   std::uint8_t collision = level::collision::kSolid;
+  /// Height level painted onto a level layer (the terraces the step tiles are drawn from)
+  std::uint16_t level = 1;
 };
 
 /**

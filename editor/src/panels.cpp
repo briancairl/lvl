@@ -540,6 +540,22 @@ void layers_panel(App& app)
       case LayerKind::kCollision:
         collision_edit("paint", app.paint.collision);
         break;
+      case LayerKind::kLevel: {
+        // No higher than cutting the heightmap could make, which is what the steps are drawn up to
+        const int ceiling = std::max(1, app.generators.terrace.max_level);
+        int level = std::min(static_cast<int>(app.paint.level), ceiling);
+        if (ImGui::DragInt("Level", &level, 0.1F, 0, ceiling))
+        {
+          app.paint.level = static_cast<std::uint16_t>(std::clamp(level, 0, ceiling));
+        }
+        if (ImGui::IsItemHovered())
+        {
+          ImGui::SetTooltip("The height level painting writes; erasing writes 0.\n"
+                            "The step tiles are redrawn once each stroke is done, unless\n"
+                            "Generate > Height steps > \"Redraw the tiles too\" is off.");
+        }
+        break;
+      }
       default:
         ImGui::TextDisabled("Brush mode/strength/value in the viewport toolbar");
         break;
