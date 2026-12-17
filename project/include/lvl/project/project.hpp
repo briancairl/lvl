@@ -417,6 +417,16 @@ void remove_weather_tier(Project& project, std::size_t pattern, std::size_t at);
  */
 std::size_t weather_of(const Project& project, const level::Region& region);
 
+/**
+ * @brief The pattern <code>region</code> follows in <code>season</code>, or `level::kNoWeatherPattern`
+ *
+ * The season's own row if it has one, and the region's own <code>weather</code> otherwise -- which
+ * is `level::region_pattern`'s rule, resolved against this project's patterns. Every consumer asks
+ * through this, so what the editor previews and what a game reads cannot come apart.
+ */
+std::size_t
+weather_of(const Project& project, const level::Registry& registry, level::Entity region, std::string_view season);
+
 struct SequenceRef
 {
   std::size_t sheet = kNoSpriteSheet;

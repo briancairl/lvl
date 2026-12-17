@@ -45,6 +45,31 @@ Entity create_region_track(Registry& registry, Entity region, const RegionTrack&
   return e;
 }
 
+Entity create_region_weather(
+  Registry& registry,
+  const Entity region,
+  const std::string_view season,
+  const std::string_view pattern)
+{
+  LVL_ASSERT(registry.valid(region) and registry.all_of<Region>(region))
+    << "a season's weather must belong to a region";
+  // Replace the row that season already has rather than adding a second: two rows naming one season
+  // is a coin toss over which the region follows, which is the fault the lookup cannot resolve
+  if (const Entity had = find_region_weather(registry, region, season); had != kNullEntity)
+  {
+    RegionWeather& value = registry.get<RegionWeather>(had);
+    value.pattern.assign(pattern);
+    return had;
+  }
+  const Entity e = registry.create();
+  RegionWeather value;
+  value.region = region;
+  value.season.assign(season);
+  value.pattern.assign(pattern);
+  registry.emplace<RegionWeather>(e, value);
+  return e;
+}
+
 void destroy_region(Registry& registry, Entity region)
 {
   // Collect first: destroying while iterating a view of the same storage is not allowed
@@ -68,7 +93,54 @@ void destroy_region(Registry& registry, Entity region)
     }
     registry.destroy(doomed, doomed + n);
   }
+  // And its per-season weather rows, for the same reason: they reference a region that is going
+  for (bool more = true; more;)
+  {
+    std::size_t n = 0;
+    more = false;
+    for (auto [e, weather] : registry.view<RegionWeather>().each())
+    {
+      if (weather.region == region)
+      {
+        if (n == kMaxBatch)
+        {
+          more = true;
+          break;
+        }
+        doomed[n++] = e;
+      }
+    }
+    registry.destroy(doomed, doomed + n);
+  }
   registry.destroy(region);
+}
+
+Entity find_region_weather(const Registry& registry, const Entity region, const std::string_view season)
+{
+  if (season.empty())
+  {
+    return kNullEntity;
+  }
+  for (auto [e, weather] : registry.view<RegionWeather>().each())
+  {
+    if (weather.region == region and weather.season == season)
+    {
+      return e;
+    }
+  }
+  return kNullEntity;
+}
+
+Name region_pattern(const Registry& registry, const Entity region, const std::string_view season)
+{
+  if (const Entity row = find_region_weather(registry, region, season); row != kNullEntity)
+  {
+    return registry.get<RegionWeather>(row).pattern;
+  }
+  // The region's own field is what every season follows, and is the answer wherever no season has
+  // been given one of its own
+  const auto* own = registry.try_get<Region>(region);
+  return (own == nullptr) ? Name{} : own->weather;
 }
 
 Entity find_region(const Registry& registry, std::string_view name)

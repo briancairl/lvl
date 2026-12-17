@@ -1084,4 +1084,18 @@ std::size_t weather_of(const Project& project, const level::Region& region)
   return level::find_pattern(project.weather_patterns, region.weather.view());
 }
 
+std::size_t weather_of(
+  const Project& project,
+  const level::Registry& registry,
+  const level::Entity region,
+  const std::string_view season)
+{
+  const Name pattern = level::region_pattern(registry, region, season);
+  if (pattern.empty())
+  {
+    return level::kNoWeatherPattern;
+  }
+  return level::find_pattern(project.weather_patterns, pattern.view());
+}
+
 }  // namespace lvl::project

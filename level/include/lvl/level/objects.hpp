@@ -133,11 +133,15 @@ struct Region
   /// Names a game-side biome ("tundra", "temple"); empty = none, so the region follows the world
   Name biome;
   /**
-   * @brief The weather pattern this region follows, by name; empty = none
+   * @brief The weather pattern this region follows in **every** season, by name; empty = none
    *
    * Named rather than indexed, as a portal names its level, so a pattern removed or reordered does
    * not quietly start raining something else. There is deliberately no fallback to the project's
    * first pattern: a region with no weather has none, which is the ordinary case.
+   *
+   * A season that wants a different pattern says so with a <code>RegionWeather</code> row, which
+   * beats this -- the same rule a pattern's own tiers keep. This stays a plain field because one
+   * pattern all year is the ordinary case and should cost one combo, not a list.
    */
   Name weather;
   DelayParams delay;
@@ -168,6 +172,37 @@ struct RegionTrack
   DayNight day_night = DayNight::kDay;
   /// Volume, in [0, 1]
   float level = 1.0F;
+};
+
+/**
+ * @brief One season's weather pattern for a region, where it differs from the region's own
+ *
+ * Its own entity referencing its region, exactly as <code>RegionTrack</code> is and for the same
+ * reason: a region has any number of these and they are added and deleted one at a time.
+ *
+ * <code>Region::weather</code> is what a region follows in every season, and a row here **overrides
+ * it for the season it names** -- so "rain all year, arctic in winter" is one field and one row
+ * rather than a pattern per season. That is the rule a pattern's own tiers already keep, where a
+ * tier naming the season beats the all-year one; keeping the two the same means there is one thing
+ * to know about seasons and weather rather than two.
+ *
+ * It exists because a region could otherwise only follow one pattern, and making it follow two
+ * meant merging their tiers into a third -- which defeats patterns being shared between regions in
+ * the first place. The pattern is NAMED, as the region's own is, so one removed does not quietly
+ * start raining something else.
+ *
+ * A row with an empty season names no season and is therefore ignored; the region's own field is
+ * what "every season" means. That asymmetry with <code>RegionTrack</code> is deliberate: a track
+ * list has no single all-season slot to fall back to, and this does.
+ */
+struct RegionWeather
+{
+  /// The region this applies to
+  Entity region = kNullEntity;
+  /// Name of the season it applies in; a row naming none is ignored
+  Name season;
+  /// The weather pattern that season follows, by name; empty = no weather that season
+  Name pattern;
 };
 
 /// Index of a path graph within a level
@@ -230,8 +265,32 @@ Entity create_region(Registry& registry, std::string_view name, Position positio
 /// Creates an ambient-track entity belonging to <code>region</code> (asserts it is one)
 Entity create_region_track(Registry& registry, Entity region, const RegionTrack& track);
 
+/**
+ * @brief Gives <code>season</code> its own weather pattern in <code>region</code>
+ *
+ * Replaces the row that season already has rather than adding a second, since two rows naming one
+ * season is a coin toss over which the region follows. Returns the row's entity.
+ */
+Entity create_region_weather(Registry& registry, Entity region, std::string_view season, std::string_view pattern);
+
 /// Destroys a region and every track belonging to it
 void destroy_region(Registry& registry, Entity region);
+
+/**
+ * @brief The weather pattern <code>region</code> follows in <code>season</code>, by name
+ *
+ * The row naming that season if there is one, and the region's own <code>weather</code> otherwise.
+ * One function so that every consumer -- the panel, the viewport, a game reading the level -- asks
+ * the question the same way, and an empty answer means "no weather here" rather than "look
+ * elsewhere".
+ *
+ * A row whose season is empty is skipped: the region's own field is already what every season
+ * means, and a row claiming to be a second one would be a quieter way of saying the same thing.
+ */
+[[nodiscard]] Name region_pattern(const Registry& registry, Entity region, std::string_view season);
+
+/// Index of the row giving <code>region</code> its pattern in <code>season</code>, or kNullEntity
+[[nodiscard]] Entity find_region_weather(const Registry& registry, Entity region, std::string_view season);
 
 /// The region named <code>name</code>, or kNullEntity
 Entity find_region(const Registry& registry, std::string_view name);
