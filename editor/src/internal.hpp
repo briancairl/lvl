@@ -295,8 +295,40 @@ void animation_window(App& app);
 /// The Weather window (View > Weather)
 void weather_window(App& app);
 
+/// One axis of a weather effect's screen tiling: where the repeat starts, and where it stops
+struct WeatherSpan
+{
+  float from = 0.0F;
+  float to = 0.0F;
+};
+
+/**
+ * @brief The span one axis of a weather effect's tiling covers
+ *
+ * A free function rather than two lines inside `draw_weather`, because the axis that does *not*
+ * tile is the case nothing on screen tells you about: a band drawn one tile off the canvas looks
+ * exactly like an effect that is simply not drawing, so the scripted session checks the numbers
+ * (steps 80-81) instead of the pixels.
+ *
+ * @param origin  the canvas edge on this axis
+ * @param size    how far the canvas reaches from it
+ * @param tile    the frame's size on this axis, plus the effect's spacing
+ * @param offset  the drift's phase, within [0, tile)
+ * @param tiled   whether the effect repeats along this axis at all
+ */
+WeatherSpan weather_span(float origin, float size, float tile, float offset, bool tiled);
+
 /// The combo over every sequence the project's sheets define, plus "(none)" and whatever is named
 bool sequence_combo(App& app, const char* label, Name& frames);
+
+/**
+ * @brief Renames sprite sheet <code>index</code> and moves its file to match
+ *
+ * A sheet's name is its file name's stem (gft's format carries no name), so both halves have to
+ * move together or the sheet comes back under its old name. Reports and changes nothing if the
+ * name is taken or the file will not move. See sprites.cpp.
+ */
+bool rename_sprite_sheet(App& app, std::size_t index, std::string_view name);
 
 /**
  * @brief Binds a row of the animation grid (or every row) from <code>App::animation.fill_stem</code>

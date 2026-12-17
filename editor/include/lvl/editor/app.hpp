@@ -402,6 +402,9 @@ struct SpriteWindow
   /// Rows and columns that rectangle is cut into (1x1 is a single frame)
   int new_rows = 1;
   int new_cols = 1;
+  /// What the open sheet is being renamed to; a field of its own because a rename moves the file,
+  /// so it happens when it is asked for rather than on every keystroke
+  Name rename;
 };
 
 /**

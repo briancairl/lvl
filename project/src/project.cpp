@@ -422,6 +422,45 @@ void remove_sprite_sheet(Project& project, std::size_t index)
   }
 }
 
+Status rename_sprite_sheet(Project& project, const std::size_t index, const std::string_view name, Path& was)
+{
+  was.clear();
+  if (index >= project.sprites.size())
+  {
+    return Status::error("there is no such sprite sheet to rename");
+  }
+  if (name.empty())
+  {
+    return Status::error("a sprite sheet needs a name, since its name is its file's");
+  }
+  if (name.size() > Name::kMaxLength)
+  {
+    return Status::error("that name is too long for a sprite sheet");
+  }
+  if (const std::size_t other = find_sprite_sheet(project, name); other != kNoSpriteSheet and other != index)
+  {
+    return Status::error("another sprite sheet is already called that");
+  }
+  if (project.sprites[index].name == name)
+  {
+    return Status::okay();
+  }
+  // The file follows the name, because the name IS the file's stem: a sheet left pointing at a file
+  // named after what it used to be called comes back under the old name when that file is read
+  Path file;
+  if (const Status named = project_file(Folder::kSprites, name, kSpriteSheetSuffix, file); !named.ok)
+  {
+    return named;
+  }
+  if (index < project.sprite_files.size())
+  {
+    was = project.sprite_files[index];
+    project.sprite_files[index] = file;
+  }
+  project.sprites[index].name.assign(name);
+  return Status::okay();
+}
+
 std::size_t find_animation_set(const Project& project, std::string_view name)
 {
   for (std::size_t i = 0; i < project.animations.size(); ++i)

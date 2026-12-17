@@ -143,6 +143,25 @@ struct SpriteSequence
  * The sheet's <code>name</code> is its file name's stem and is not stored in the file, since gft's
  * format has no name field: renaming a sheet is saving it under another name.
  */
+/**
+ * @brief The shape lvl writes a sprite sheet in
+ *
+ * The one deliberate addition to gft's format, and it is a `version` key and nothing else. The rule
+ * these files otherwise keep is that one lvl writes is indistinguishable from one a person wrote;
+ * this is the exception, taken so that a change to the shape can be migrated on read rather than
+ * guessed at from the content. gft reads only `atlas` and the items of `sequences`, so the key is
+ * invisible to the game.
+ *
+ * A file with no `version` is `kUnversionedSpriteSheet`: gft's own sheets, every sheet a person
+ * wrote, and every one lvl wrote before the key existed. Those are version 0 by absence rather than
+ * by being a different shape -- 0 and 1 hold the identical data -- so nothing has to move to read
+ * one, which is exactly why the key has to exist now, before a shape really does change.
+ */
+inline constexpr std::uint32_t kSpriteSheetVersion = 1;
+
+/// What a sheet file with no `version` key is read as
+inline constexpr std::uint32_t kUnversionedSpriteSheet = 0;
+
 struct SpriteSheet
 {
   explicit SpriteSheet(memory::Arena& arena) :
@@ -152,6 +171,8 @@ struct SpriteSheet
   {}
 
   Name name;
+  /// The shape the file this was read from was written in (see kSpriteSheetVersion)
+  std::uint32_t version = kSpriteSheetVersion;
   /// Atlas image, relative to the project root (see project::resolve)
   Path atlas;
   /// Atlas size in pixels, known once it has been loaded
@@ -164,6 +185,21 @@ struct SpriteSheet
 
 /// A project's sprite sheets, in the order its manifest lists them
 using SpriteSheets = memory::Vector<SpriteSheet>;
+
+/**
+ * @brief Bring a sheet read from an older file up to <code>kSpriteSheetVersion</code>
+ *
+ * The one place a shape change is answered, so a loader never decides for itself what an older
+ * file meant. Today it has nothing to move: version 0 and version 1 hold the identical data, 0
+ * being only the absence of the key, so this stamps the current version and reports that nothing
+ * changed. A future version appends its step here.
+ *
+ * A sheet whose version is *newer* than this build is left exactly as it was read and reported by
+ * the loader, since lvl cannot know what a later shape means and guessing would lose it.
+ *
+ * @return whether anything in the sheet actually moved
+ */
+bool migrate_sprite_sheet(SpriteSheet& sheet);
 
 /// How many frames <code>group</code> yields (gft's getFrameCount)
 [[nodiscard]] std::size_t frame_count(const FrameGroup& group);

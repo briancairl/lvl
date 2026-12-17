@@ -4708,7 +4708,7 @@ void smoke(App& app)
     app.project_modified = true;
     break;
   }
-  case 81:
+  case 81: {
     // The preview drew a frame without complaint; put it away and write the project, so the
     // weather really goes through the manifest rather than only through the model
     if (!app.weather.preview)
@@ -4716,11 +4716,41 @@ void smoke(App& app)
       report(app, Status::error("the weather preview turned itself off"));
       break;
     }
+    // The axis an effect does NOT repeat along is a single band, and a band pulled back by a phase
+    // it has nothing to wrap against sits a whole tile off the canvas and draws nothing -- which
+    // looks exactly like weather that is simply not falling, so the numbers are checked here
+    // rather than left to the eye. (`kHorizontal` and `kVertical` were both invisible for that.)
+    constexpr float kOrigin = 100.0F;
+    constexpr float kSize = 500.0F;
+    constexpr float kTile = 128.0F;
+    const WeatherSpan tiled = weather_span(kOrigin, kSize, kTile, 40.0F, true);
+    if (tiled.from >= kOrigin or tiled.to < kOrigin + kSize)
+    {
+      report(app, Status::error("a tiled weather axis should start off the canvas and cover all of it"));
+    }
+    const WeatherSpan band = weather_span(kOrigin, kSize, kTile, 40.0F, false);
+    if (band.to <= band.from)
+    {
+      report(app, Status::error("a weather band should be drawn once rather than not at all"));
+    }
+    if (band.from < kOrigin or band.from >= kOrigin + kSize)
+    {
+      report(app, Status::error("a weather band should be anchored inside the canvas, not off it"));
+    }
+    // And the one-band path is drawn for real on the next frame, so the branch is exercised and
+    // not only measured
+    app.project->weather_effects[app.weather.effect].repeat = level::WeatherRepeat::kHorizontal;
+    break;
+  }
+  case 82:
+    // Back to a field, put the preview away, and write the project, so the weather really goes
+    // through the manifest rather than only through the model
     app.weather.preview = false;
     app.weather.open = false;
+    app.project->weather_effects[app.weather.effect].repeat = level::WeatherRepeat::kBoth;
     file_action(app, FileAction::kSaveProjectAs, "smoke_project/project.json");
     break;
-  case 82: {
+  case 83: {
     // The manifest on disk says what the editor was holding -- the effects, the pattern and its
     // tiers, written by the same save a user's Ctrl+S makes
     memory::Scope scope{app.memory.frame};
@@ -4742,7 +4772,7 @@ void smoke(App& app)
     }
     break;
   }
-  case 83: {
+  case 84: {
     // A region's weather pattern is edited in the Object properties window, and that window takes
     // the same care the sprite windows do: skip_while_busy ends it, so a second End() under a job
     // in flight aborts on ImGui's "Calling End() too many times". Ctrl+S with it open is exactly
@@ -4764,7 +4794,7 @@ void smoke(App& app)
     app.weather.open = true;
     break;
   }
-  case 84: {
+  case 85: {
     // Active, not WasActive: that is last frame's state, and the panels have already drawn this
     // one by the time a step runs, so Active is what says the window is really on screen now
     const ImGuiWindow* win = ImGui::FindWindowByName("###Object properties");
@@ -4783,7 +4813,7 @@ void smoke(App& app)
     object_properties_window(app);
     break;
   }
-  case 85: {
+  case 86: {
     // And the Weather window, which is drawn under a job the same way
     const ImGuiWindow* win = ImGui::FindWindowByName("Weather");
     if (win == nullptr or !win->Active)
@@ -4800,6 +4830,72 @@ void smoke(App& app)
     weather_window(app);
     app.properties_window = false;
     app.weather.open = false;
+    break;
+  }
+  case 87: {
+    // Renaming a sheet renames its FILE, because gft's format carries no name and the file's stem
+    // is the name: the two moving apart is the whole fault this guards against, since the sheet
+    // would come back under its old name the next time that file was read. The project is on disk
+    // by now (step 82), so there really is a file to move.
+    project::Project& pr = *app.project;
+    const std::size_t sheet = project::find_sprite_sheet(pr, "smoke_sprites");
+    if (sheet == project::kNoSpriteSheet)
+    {
+      report(app, Status::error("the sprite sheet went away before it could be renamed"));
+      break;
+    }
+    memory::Scope scope{app.memory.frame};
+    char* text = nullptr;
+    std::size_t size = 0;
+    if (const Status before =
+          file::read("smoke_project/sprites/smoke_sprites.sprite.json", app.memory.frame, text, size);
+        !before.ok)
+    {
+      report(app, Status::error("the sheet's own file was not written where the manifest says"));
+      break;
+    }
+    if (!rename_sprite_sheet(app, sheet, "smoke_renamed"))
+    {
+      report(app, Status::error("the sheet could not be renamed"));
+      break;
+    }
+    if (
+      project::find_sprite_sheet(pr, "smoke_renamed") != sheet or
+      project::find_sprite_sheet(pr, "smoke_sprites") != project::kNoSpriteSheet)
+    {
+      report(app, Status::error("the renamed sheet is not findable under its new name alone"));
+      break;
+    }
+    if (
+      sheet < pr.sprite_files.size() and
+      pr.sprite_files[sheet] != std::string_view{"sprites/smoke_renamed.sprite.json"})
+    {
+      report(app, Status::error("the recorded file did not follow the sheet's name"));
+    }
+    // The file really moved: the new one reads and the old one is gone, so a reload finds the sheet
+    // under the name the editor is showing
+    if (const Status moved =
+          file::read("smoke_project/sprites/smoke_renamed.sprite.json", app.memory.frame, text, size);
+        !moved.ok)
+    {
+      report(app, Status::error("the sheet's file was not moved to its new name"));
+      break;
+    }
+    if (file::read("smoke_project/sprites/smoke_sprites.sprite.json", app.memory.frame, text, size).ok)
+    {
+      report(app, Status::error("the sheet's file is still there under its old name as well"));
+    }
+    // And a sequence name is the game's, not the sheet's, so neither it nor the binding naming it
+    // moved with the rename
+    if (!project::find_sequence(pr, "smoke_walk_up").found())
+    {
+      report(app, Status::error("renaming the sheet lost the sequences it defines"));
+    }
+    // The version the file carries is the one thing lvl adds to gft's format
+    if (pr.sprites[sheet].version != level::kSpriteSheetVersion)
+    {
+      report(app, Status::error("the sheet did not come back at the version this build writes"));
+    }
     break;
   }
   default:

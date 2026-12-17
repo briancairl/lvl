@@ -391,6 +391,41 @@ Status plan_copy(std::string_view root, Folder folder, std::string_view source, 
     "'%.*s' is already in the project under a thousand names", static_cast<int>(name.size()), name.data());
 }
 
+Status move_file(const std::string_view root, const std::string_view from, const std::string_view to)
+{
+  Path absolute_root;
+  Path source;
+  Path destination;
+  LVL_RETURN_IF_ERROR(absolute_path(root, absolute_root));
+  LVL_RETURN_IF_ERROR(resolve(absolute_root.view(), from, source));
+  LVL_RETURN_IF_ERROR(resolve(absolute_root.view(), to, destination));
+  if (source == destination)
+  {
+    return Status::okay();
+  }
+  std::error_code ec;
+  // A part renamed before it was ever saved has no file to move, which is not a failure
+  if (!std::filesystem::exists(std::filesystem::path{source.c_str()}, ec))
+  {
+    return Status::okay();
+  }
+  if (std::filesystem::exists(std::filesystem::path{destination.c_str()}, ec))
+  {
+    return Status::error("'%s' is already there, so the file was left where it was", destination.c_str());
+  }
+  std::filesystem::create_directories(std::filesystem::path{Path{parent_path(destination.view())}.c_str()}, ec);
+  if (ec)
+  {
+    return Status::error("could not create the folder for '%s': %s", destination.c_str(), ec.message().c_str());
+  }
+  std::filesystem::rename(std::filesystem::path{source.c_str()}, std::filesystem::path{destination.c_str()}, ec);
+  if (ec)
+  {
+    return Status::error("could not move '%s' to '%s': %s", source.c_str(), destination.c_str(), ec.message().c_str());
+  }
+  return Status::okay();
+}
+
 Status apply_copy(std::string_view root, const CopyPlan& plan, std::string_view source, memory::Arena& scratch)
 {
   if (plan.inside or plan.identical)

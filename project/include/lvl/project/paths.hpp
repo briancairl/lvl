@@ -144,6 +144,19 @@ Status project_file(Folder folder, std::string_view name, std::string_view suffi
 /// Creates the root and every folder of the tree that is not there yet (idempotent)
 Status ensure_tree(std::string_view root);
 
+/**
+ * @brief Moves one of the project's own files, both paths relative to <code>root</code>
+ *
+ * What a rename of a part needs on disk, since a part's file is named after it (a sprite sheet's
+ * name IS its file's stem, so the two cannot be renamed apart). The destination's folder is created
+ * on demand, as every other write into the tree does.
+ *
+ * A <code>from</code> that is not there is **not** an error: a part renamed before it was ever
+ * written has no file to move, which is the ordinary case for one just added. A <code>to</code>
+ * that already exists is, since a part must not quietly eat another's file.
+ */
+Status move_file(std::string_view root, std::string_view from, std::string_view to);
+
 /// True if <code>root</code> holds a project manifest
 [[nodiscard]] bool is_project_root(std::string_view root);
 

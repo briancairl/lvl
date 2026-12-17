@@ -32,6 +32,21 @@ namespace
 constexpr ImU32 kSplitPartTint = IM_COL32(255, 110, 210, 255);
 }  // namespace
 
+WeatherSpan weather_span(const float origin, const float size, const float tile, const float offset, const bool tiled)
+{
+  if (tiled)
+  {
+    // A tiled axis starts a whole tile before the view and is pulled back by the phase, so the
+    // sheet slides in from off the edge rather than appearing at it
+    return WeatherSpan{origin - offset - tile, origin + size};
+  }
+  // An axis that does NOT tile is one band, and it has to be anchored inside the view. There is
+  // nothing for a phase to wrap against on an axis drawn once, so pulling the band back by one --
+  // which is what the tiled case does to slide -- put it a whole tile above (or left of) the
+  // canvas, where it drew nothing at all. `to` only has to clear `from` for the loop to run once.
+  return WeatherSpan{origin, origin + 1.0F};
+}
+
 namespace
 {
 
@@ -596,18 +611,16 @@ void draw_weather(App& app, const Canvas& cv)
     return;
   }
 
-  // A horizontal-only effect repeats across at the drift's own height, a vertical-only one down the
-  // middle; both are one band rather than a field, which is the difference between rain and fog
+  // A horizontal-only effect repeats across the view, a vertical-only one down it; either way the
+  // other axis is one band rather than a field, which is the difference between rain and fog
   const bool across = (e.repeat != level::WeatherRepeat::kVertical);
   const bool down = (e.repeat != level::WeatherRepeat::kHorizontal);
-  const float x_from = cv.origin.x - ox - tw;
-  const float y_from = cv.origin.y - oy - th;
-  const float x_to = across ? (cv.origin.x + cv.size.x) : (x_from + 1.0F);
-  const float y_to = down ? (cv.origin.y + cv.size.y) : (y_from + 1.0F);
+  const WeatherSpan xs = weather_span(cv.origin.x, cv.size.x, tw, ox, across);
+  const WeatherSpan ys = weather_span(cv.origin.y, cv.size.y, th, oy, down);
   const ImTextureID tex = texture_id(atlas->texture);
-  for (float y = y_from; y < y_to; y += th)
+  for (float y = ys.from; y < ys.to; y += th)
   {
-    for (float x = x_from; x < x_to; x += tw)
+    for (float x = xs.from; x < xs.to; x += tw)
     {
       cv.draw->AddImage(
         tex,

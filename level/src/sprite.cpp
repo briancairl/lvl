@@ -13,6 +13,23 @@
 namespace lvl::level
 {
 
+bool migrate_sprite_sheet(SpriteSheet& sheet)
+{
+  // A file from a later lvl: left exactly as it was read, since this build cannot know what a
+  // shape it has never seen means, and stamping it with our own version would claim it had been
+  // understood. The loader is what reports it.
+  if (sheet.version > kSpriteSheetVersion)
+  {
+    return false;
+  }
+  // 0 -> 1 moves nothing: version 0 is the absence of the key, not a different shape. A later
+  // version's step goes here, after this one.
+  sheet.version = kSpriteSheetVersion;
+  // Nothing moved, which is a different thing from the version having been stamped: a caller asks
+  // this to learn whether the sheet in memory now differs from the file it came out of
+  return false;
+}
+
 std::size_t frame_count(const FrameGroup& group)
 {
   if (group.layout == FrameLayout::kSingle)
