@@ -155,6 +155,14 @@ struct TrackRecord
   float level = 1.0F;
 };
 
+struct RegionWeatherRecord
+{
+  /// Index into the region records
+  std::uint32_t region = 0;
+  Name season;
+  Name pattern;
+};
+
 struct NodeRecord
 {
   GraphId graph = 0;
@@ -178,6 +186,7 @@ struct ObjectRecords
       markers{memory::ArenaAllocator<MarkerRecord>{arena}},
       regions{memory::ArenaAllocator<RegionRecord>{arena}},
       tracks{memory::ArenaAllocator<TrackRecord>{arena}},
+      region_weather{memory::ArenaAllocator<RegionWeatherRecord>{arena}},
       nodes{memory::ArenaAllocator<NodeRecord>{arena}},
       edges{memory::ArenaAllocator<EdgeRecord>{arena}}
   {}
@@ -187,6 +196,8 @@ struct ObjectRecords
   memory::Vector<RegionRecord> regions;
   /// Renumbered per region on save, exactly as path nodes are renumbered per graph
   memory::Vector<TrackRecord> tracks;
+  /// Per-season weather overrides, renumbered per region exactly as the tracks are
+  memory::Vector<RegionWeatherRecord> region_weather;
   memory::Vector<NodeRecord> nodes;
   memory::Vector<EdgeRecord> edges;
 };
@@ -252,6 +263,13 @@ template <typename S> void serialize(S& s, TrackRecord& r)
   s.object(r.season);
   s.value1b(r.day_night);
   s.value4b(r.level);
+}
+
+template <typename S> void serialize(S& s, RegionWeatherRecord& r)
+{
+  s.value4b(r.region);
+  s.object(r.season);
+  s.object(r.pattern);
 }
 
 template <typename S> void serialize(S& s, NodeRecord& r)

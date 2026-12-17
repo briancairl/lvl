@@ -309,6 +309,12 @@ template <typename S> void serialize(S& s, Meta& m)
     s.container(m.records->regions, kMaxList);
     s.container(m.records->tracks, kMaxList);
   }
+  // Appended in 0.13, after the 0.5 block for the same positional reason: a 0.12 file has no
+  // per-season weather here, which is what it had
+  if (binary::has_version(s, 1300))
+  {
+    s.container(m.records->region_weather, kMaxList);
+  }
 }
 
 std::uint64_t fnv1a(const void* data, std::size_t size)

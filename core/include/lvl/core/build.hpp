@@ -17,6 +17,14 @@ namespace lvl
  * rather than beside the other objects, because the block is positional and putting them where they
  * belong by kind would move every byte after them -- so a 0.4 file simply has none.
  *
+ * 0.13 lets a region's weather change with the season: beside the pattern it follows all year, it
+ * carries a row per season that wants a different one, so "rain all year, arctic in winter" is two
+ * patterns reused rather than a third holding both their tiers. A row is its own entity referencing
+ * its region, exactly as an ambient track is, and beats the region's own field for the season it
+ * names -- the rule a pattern's own tiers already keep. In JSON the rows are nested under the
+ * region beside its tracks and omitted entirely where no season differs; in binary they are
+ * appended after the 0.5 object block, so a 0.12 file's regions have none, which is what they had.
+ *
  * 0.12 gives a region full-screen weather: the project carries named WeatherEffects (a sprite
  * sequence tiled across the view, drifting, at an opacity and a rate) and WeatherPatterns (per
  * season, the `rain_shed` tiers that say which effects draw and what standing in them does), and a
@@ -70,7 +78,7 @@ namespace lvl
  * happening quietly. Every 0.1 file still loads: it carries them, as they all did.
  */
 inline constexpr int kVersionMajor = 0;
-inline constexpr int kVersionMinor = 12;
+inline constexpr int kVersionMinor = 13;
 inline constexpr int kVersionPatch = 0;
 
 /// Packed version number: <code>major * 10000 + minor * 100 + patch</code>
