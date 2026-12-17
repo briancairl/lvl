@@ -188,6 +188,10 @@ std::size_t top_tile_layer(const App& app, level::Cell c);
 /// Makes <code>t</code> the palette's chosen tile and the paint stamp (the eyedropper, and
 /// Alt+right-click on the map)
 void pick_tile_into_palette(App& app, level::TileRef t);
+
+/// The Rect tool's commit: writes the paint value (or erases, with <code>erase</code>) over the
+/// cells from <code>a</code> to <code>b</code> of the selected layer, as one undoable edit
+void paint_rect(App& app, level::Cell a, level::Cell b, bool erase);
 void layers_panel(App& app);
 /// Moves layer `from` to index `to` (the arrow buttons and a dropped row), keeping it selected
 void reorder_layer(App& app, std::size_t from, std::size_t to);
@@ -373,6 +377,18 @@ void add_step_layers(App& app);
  * comes from the levels and not from any one terrace.
  */
 void apply_steps(App& app);
+
+/**
+ * @brief Redraws the step tiles after the level layer <code>layer</code> was edited by hand
+ *
+ * Called once a stroke, a fill or a rectangle on a level layer is done. The levels are what the
+ * step tiles are drawn from, so a hand edit that left them stale would show cliffs where the
+ * levels no longer have one. It does what cutting the heightmap does and follows the same
+ * "Redraw the tiles too" setting: adds the layers of any level the edit introduced, then draws.
+ * Only the level layer the Height steps tab draws from counts (one is adopted if that names none);
+ * an edit to another level layer, or a rule set with no step terrains, draws nothing.
+ */
+void levels_edited(App& app, std::size_t layer);
 
 /**
  * @brief Stamps a mound onto the scalar layer <code>layer</code> (the Layers panel's Heightmap tools)

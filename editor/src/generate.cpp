@@ -959,6 +959,11 @@ void steps_section(App& app)
     ImGui::Unindent();
   }
   ImGui::Checkbox("Redraw the tiles too", &g.step_tile_after_terrace);
+  if (ImGui::IsItemHovered())
+  {
+    ImGui::SetTooltip("Redraws the step tiles whenever the levels change: after cutting the heightmap,\n"
+                      "and after each stroke, fill or rectangle painted onto the level layer by hand");
+  }
   ImGui::BeginDisabled(!has_height);
   if (ImGui::Button("Cut the heightmap into levels", ImVec2{-1, 0}))
   {
@@ -1182,9 +1187,16 @@ void apply_steps(App& app)
   // One tile layer per height level, found by name. A cliff tile is transparent where the terrace
   // below shows through it, so the terraces cannot share a plane
   const int levels = step_level_count(lv, g.step_level_layer);
+  // And the layers of levels there no longer are, which the cells have dropped out of: tile_steps
+  // clears a layer no cell reaches, where skipping it would leave the old cliffs standing
+  int drawn = levels;
+  while (step_layer_of(lv, drawn) < lv.layers.size())
+  {
+    ++drawn;
+  }
   memory::Scope scope{app.memory.frame};
-  auto targets = memory::make_vector<TileGrid*>(app.memory.frame, static_cast<std::size_t>(levels), nullptr);
-  for (int k = 0; k < levels; ++k)
+  auto targets = memory::make_vector<TileGrid*>(app.memory.frame, static_cast<std::size_t>(drawn), nullptr);
+  for (int k = 0; k < drawn; ++k)
   {
     const std::size_t at = step_layer_of(lv, k);
     if (at >= lv.layers.size())
@@ -1201,7 +1213,7 @@ void apply_steps(App& app)
     targets.data(),
     targets.size(),
     block ? &plane<MaskGrid>(lv.layers[g.step_collision_layer]) : nullptr);
-  for (int k = 0; k < levels; ++k)
+  for (int k = 0; k < drawn; ++k)
   {
     if (const std::size_t at = step_layer_of(lv, k); at < lv.layers.size())
     {
@@ -1215,6 +1227,28 @@ void apply_steps(App& app)
   app.modified = app.modified or (g.step_result.changed > 0) or (g.step_result.blocked > 0);
   LVL_LOG_INFO() << "Steps: " << g.step_result.tiled << " tiled over " << levels << " level(s), "
                  << g.step_result.changed << " changed, " << g.step_result.blocked << " blocked";
+}
+
+void levels_edited(App& app, std::size_t layer)
+{
+  Level& lv = *app.level;
+  Generators& g = app.generators;
+  if (layer >= lv.layers.size() or lv.layers[layer].kind != LayerKind::kLevel)
+  {
+    return;
+  }
+  // The tab may never have been opened, so it may name no level layer yet: this is the one
+  if (g.step_level_layer >= lv.layers.size() or lv.layers[g.step_level_layer].kind != LayerKind::kLevel)
+  {
+    g.step_level_layer = layer;
+  }
+  if (g.step_level_layer != layer or !g.step_tile_after_terrace or rule_set(app).steps.terrains.empty())
+  {
+    return;
+  }
+  // A level painted above the highest one there was needs a layer to be drawn into
+  add_step_layers(app);
+  apply_steps(app);
 }
 
 void apply_fill(App& app, std::size_t layer, const level::TileRef* tiles, const float* weights, std::size_t count)
