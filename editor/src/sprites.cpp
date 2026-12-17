@@ -363,6 +363,47 @@ void release_sprite_atlases(App& app)
   memory::clear(app.memory.sprites);
 }
 
+/**
+ * @brief Renames a sprite sheet, and moves its file to match
+ *
+ * The two halves of one rename: gft's format carries no name, so a sheet's name is its file name's
+ * stem and renaming the sheet without renaming the file would leave it coming back under the old
+ * name the next time that file was read. `project::rename_sprite_sheet` does the model half and
+ * says which file the sheet had; this moves it.
+ *
+ * The move is attempted FIRST where there is a project on disk, and the name is only taken if it
+ * worked -- a sheet renamed in memory while its file stayed put is the state this exists to
+ * prevent. With no project folder yet there is nothing to move, and the name is simply taken.
+ */
+bool rename_sprite_sheet(App& app, const std::size_t index, const std::string_view name)
+{
+  project::Project& p = *app.project;
+  if (index >= p.sprites.size())
+  {
+    return false;
+  }
+  const Name had = p.sprites[index].name;
+  Path was;
+  if (const Status renamed = project::rename_sprite_sheet(p, index, name, was); !renamed.ok)
+  {
+    report(app, renamed);
+    return false;
+  }
+  if (!p.root.empty() and !was.empty() and index < p.sprite_files.size())
+  {
+    if (const Status moved = project::move_file(p.root.view(), was.view(), p.sprite_files[index].view()); !moved.ok)
+    {
+      // Put the sheet back, so what the editor holds still describes what is on disk
+      p.sprites[index].name = had;
+      p.sprite_files[index] = was;
+      report(app, moved);
+      return false;
+    }
+  }
+  app.project_modified = true;
+  return true;
+}
+
 void sprite_window(App& app)
 {
   if (!app.sprite.open)
@@ -455,6 +496,30 @@ void sprite_window(App& app)
       "'%s' is defined by two sheets ('%s' repeats it). The game will refuse to load them.",
       project::duplicate_sequence(pr).c_str(),
       pr.sprites[second].name.c_str());
+  }
+
+  // Renaming a sheet renames its FILE, since gft's format carries no name and the file's stem is
+  // the name. It is a field and a button rather than an editable name box for exactly that reason:
+  // moving a file on every keystroke is not what anyone means by typing.
+  ImGui::SetNextItemWidth(-120.0F);
+  ImGui::InputTextWithHint("##rename", "rename this sheet to...", w.rename.data, w.rename.kMaxLength + 1);
+  ImGui::SameLine();
+  const bool taken = !w.rename.empty() and project::find_sprite_sheet(pr, w.rename.view()) != project::kNoSpriteSheet;
+  ImGui::BeginDisabled(w.rename.empty() or taken or w.rename == sheet.name);
+  if (ImGui::Button("Rename"))
+  {
+    if (rename_sprite_sheet(app, w.sheet, w.rename.view()))
+    {
+      w.rename.clear();
+    }
+  }
+  ImGui::EndDisabled();
+  ImGui::SetItemTooltip("Renames the sheet and moves its file in sprites/ to match, since a sheet's\n"
+                        "name is its file name's stem. The sequences keep their own names, so no\n"
+                        "animation binding is touched.");
+  if (taken)
+  {
+    ImGui::TextColored(kBad, "Another sheet is already called '%s'.", w.rename.c_str());
   }
 
   ImGui::SetNextItemWidth(-120.0F);

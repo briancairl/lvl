@@ -388,6 +388,9 @@ Status save_sprite_sheet_json(const char* path, const project::Project& project,
   return write_document(path, ctx, [&](Json& j) {
     j = Json::object();
     json::write(j, "atlas", sheet.atlas);
+    // The one key lvl adds to gft's format; gft reads only "atlas" and the items of "sequences",
+    // so it is invisible to the game (see kSpriteSheetVersion)
+    j["version"] = kSpriteSheetVersion;
     Json sequences = Json::object();
     for (const SpriteSequence& sequence : sheet.sequences)
     {
@@ -434,6 +437,17 @@ Status load_sprite_sheet_json(const char* path, project::Project& project, IoCon
     }
     SpriteSheet& sheet = project.sprites[at];
     r.get(j, "atlas", sheet.atlas);
+    // No "version" is version 0 -- one of gft's own sheets, or one a person wrote
+    sheet.version = kUnversionedSpriteSheet;
+    r.get_optional(j, "version", sheet.version);
+    if (sheet.version > kSpriteSheetVersion)
+    {
+      // Read as best this build can rather than refused: the sequences are what matter and a later
+      // shape is far more likely to have appended something than to have moved what is here
+      LVL_LOG_WARN() << "'" << path << "' was written by a later lvl (sprite sheet version " << sheet.version
+                     << ", this build writes " << kSpriteSheetVersion
+                     << "); reading it as far as this build understands it";
+    }
     for (auto itr = sequences->begin(); itr != sequences->end() and r.ok(); ++itr)
     {
       const std::string_view key{itr.key()};
@@ -480,6 +494,13 @@ Status load_sprite_sheet_json(const char* path, project::Project& project, IoCon
   if (const std::size_t dropped = validate_sequences(project.sprites[at]); dropped > 0)
   {
     LVL_LOG_WARN() << path << ": the sequences do not pack the sheet's frame table; all " << dropped << " dropped";
+  }
+  // Brought up to the current shape AFTER validation, so a migration step only ever sees a sheet
+  // whose tables already pack. Nothing moves today; the hook is what a later shape change goes in.
+  if (migrate_sprite_sheet(project.sprites[at]))
+  {
+    LVL_LOG_INFO() << path << ": migrated to sprite sheet version " << kSpriteSheetVersion
+                   << "; saving it will write the new shape";
   }
   index = at;
   return Status::okay();

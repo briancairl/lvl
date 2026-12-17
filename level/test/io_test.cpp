@@ -2,6 +2,8 @@
 #include <array>
 #include <cstdio>
 #include <cstring>
+#include <fstream>
+#include <iterator>
 #include <new>
 #include <string>
 
@@ -1186,6 +1188,13 @@ void put_text(const std::string& path, std::string_view text)
   ASSERT_TRUE(file::write(path.c_str(), text.data(), text.size()).ok) << path;
 }
 
+/// Reads a file back as text, for checking what lvl really wrote into one of gft's own formats
+std::string read_text(const std::string& path)
+{
+  std::ifstream in{path, std::ios::binary};
+  return std::string{std::istreambuf_iterator<char>{in}, std::istreambuf_iterator<char>{}};
+}
+
 }  // namespace
 
 TEST_F(LevelIo, ASpriteSheetRoundTripsInGftsOwnShape)
@@ -1223,6 +1232,10 @@ TEST_F(LevelIo, ASpriteSheetRoundTripsInGftsOwnShape)
   // The name is the file's, since gft's format carries none
   EXPECT_EQ(in.name, std::string_view{"sheet"});
   EXPECT_EQ(in.atlas, std::string_view{"assets/atlases/red.png"});
+  // The one key lvl adds, and the file really carries it -- which is the whole point of taking the
+  // exception, since a shape change has to be migrable rather than guessed at from the content
+  EXPECT_EQ(in.version, kSpriteSheetVersion);
+  EXPECT_NE(read_text(path).find(R"("version": 1)"), std::string::npos);
   ASSERT_EQ(in.sequences.size(), 1U);
   ASSERT_EQ(in.groups.size(), 2U);
   EXPECT_EQ(in.groups[0].layout, FrameLayout::kGrid);
@@ -1291,6 +1304,31 @@ TEST_F(LevelIo, OneOfGftsOwnSpriteSheetsReadsUnchanged)
   EXPECT_EQ(frame_count(in, in.sequences[stop]), 1U);
   ASSERT_TRUE(sequence_frame(in, in.sequences[stop], 0, frame));
   EXPECT_FLOAT_EQ(frame.speed, 1.0F);
+  // No "version" key is version 0, and the migration stamps it up to what this build writes --
+  // which moves nothing, since 0 and 1 hold the identical data
+  EXPECT_EQ(in.version, kSpriteSheetVersion);
+}
+
+TEST_F(LevelIo, ASheetFromALaterLvlIsReadAndKeepsItsOwnVersion)
+{
+  // A version this build has never heard of: read as far as it is understood rather than refused,
+  // since a later shape is far likelier to have appended something than to have moved what is here
+  // -- and NOT stamped down to ours, which would claim it had been understood.
+  const std::string path = temp("later.sprite.json");
+  put_text(path, R"({
+  "atlas": "assets/atlases/red.png",
+  "version": 9999,
+  "sequences": {
+    "red_walk_down": [
+      {"rect": {"x": 0, "y": 0, "w": 32, "h": 32}}
+    ]
+  }
+})");
+  project::reset(*pr_a);
+  std::size_t sheet = project::kNoSpriteSheet;
+  ASSERT_TRUE(load_sprite_sheet(path.c_str(), *pr_a, ctx, sheet).ok);
+  EXPECT_EQ(pr_a->sprites[sheet].version, 9999U);
+  EXPECT_EQ(pr_a->sprites[sheet].sequences.size(), 1U);
 }
 
 TEST_F(LevelIo, AnAnimationSetRoundTripsAndKeepsAnActionLvlDoesNotKnow)

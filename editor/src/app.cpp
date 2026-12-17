@@ -4801,6 +4801,72 @@ void smoke(App& app)
     app.weather.open = false;
     break;
   }
+  case 87: {
+    // Renaming a sheet renames its FILE, because gft's format carries no name and the file's stem
+    // is the name: the two moving apart is the whole fault this guards against, since the sheet
+    // would come back under its old name the next time that file was read. The project is on disk
+    // by now (step 82), so there really is a file to move.
+    project::Project& pr = *app.project;
+    const std::size_t sheet = project::find_sprite_sheet(pr, "smoke_sprites");
+    if (sheet == project::kNoSpriteSheet)
+    {
+      report(app, Status::error("the sprite sheet went away before it could be renamed"));
+      break;
+    }
+    memory::Scope scope{app.memory.frame};
+    char* text = nullptr;
+    std::size_t size = 0;
+    if (const Status before =
+          file::read("smoke_project/sprites/smoke_sprites.sprite.json", app.memory.frame, text, size);
+        !before.ok)
+    {
+      report(app, Status::error("the sheet's own file was not written where the manifest says"));
+      break;
+    }
+    if (!rename_sprite_sheet(app, sheet, "smoke_renamed"))
+    {
+      report(app, Status::error("the sheet could not be renamed"));
+      break;
+    }
+    if (
+      project::find_sprite_sheet(pr, "smoke_renamed") != sheet or
+      project::find_sprite_sheet(pr, "smoke_sprites") != project::kNoSpriteSheet)
+    {
+      report(app, Status::error("the renamed sheet is not findable under its new name alone"));
+      break;
+    }
+    if (
+      sheet < pr.sprite_files.size() and
+      pr.sprite_files[sheet] != std::string_view{"sprites/smoke_renamed.sprite.json"})
+    {
+      report(app, Status::error("the recorded file did not follow the sheet's name"));
+    }
+    // The file really moved: the new one reads and the old one is gone, so a reload finds the sheet
+    // under the name the editor is showing
+    if (const Status moved =
+          file::read("smoke_project/sprites/smoke_renamed.sprite.json", app.memory.frame, text, size);
+        !moved.ok)
+    {
+      report(app, Status::error("the sheet's file was not moved to its new name"));
+      break;
+    }
+    if (file::read("smoke_project/sprites/smoke_sprites.sprite.json", app.memory.frame, text, size).ok)
+    {
+      report(app, Status::error("the sheet's file is still there under its old name as well"));
+    }
+    // And a sequence name is the game's, not the sheet's, so neither it nor the binding naming it
+    // moved with the rename
+    if (!project::find_sequence(pr, "smoke_walk_up").found())
+    {
+      report(app, Status::error("renaming the sheet lost the sequences it defines"));
+    }
+    // The version the file carries is the one thing lvl adds to gft's format
+    if (pr.sprites[sheet].version != level::kSpriteSheetVersion)
+    {
+      report(app, Status::error("the sheet did not come back at the version this build writes"));
+    }
+    break;
+  }
   default:
     // Finish through "Save and quit": the editor exits once the save succeeds
     LVL_LOG_INFO() << "Smoke test complete";

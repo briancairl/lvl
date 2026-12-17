@@ -354,6 +354,23 @@ std::size_t intern_sprite_sheet(Project& project, std::string_view name);
 /// Removes sprite sheet <code>index</code> and the file entry parallel to it
 void remove_sprite_sheet(Project& project, std::size_t index);
 
+/**
+ * @brief Renames sprite sheet <code>index</code>, and says which file the rename wants
+ *
+ * A sheet's name is its file name's stem, because gft's format carries no name field -- so a rename
+ * is a rename of the FILE as much as of the sheet, and leaving the two out of step would mean the
+ * sheet came back under its old name the next time the file was read. This changes the name and the
+ * recorded file, and hands back the file the sheet had, so the caller can move what is on disk
+ * (<code>editor::rename_sprite_sheet</code>); the model does no I/O.
+ *
+ * Refused for an empty name, and for one another sheet already has: a name is how a sheet is found,
+ * and two of one name is a sheet that cannot be addressed. A sequence name is independent of its
+ * sheet, so no animation binding is touched by this.
+ *
+ * @param[out] was  the file the sheet was recorded under, empty if it had none yet
+ */
+Status rename_sprite_sheet(Project& project, std::size_t index, std::string_view name, Path& was);
+
 /// Index of the animation set named <code>name</code>, or <code>kNoAnimationSet</code>
 [[nodiscard]] std::size_t find_animation_set(const Project& project, std::string_view name);
 

@@ -1209,9 +1209,35 @@ JSON and a `.lvlb` sprite would be a file nothing could load.
 
 **A sheet's name is its file name's stem** (`red.sprite.json` -> `red`, and gft's own
 `front_movement.json` -> `front_movement`), because the format carries no name field and adding one
-would break the first rule. The consequence is worth stating: **renaming a sheet is saving it under
-another name**, so there is no in-place rename, and reading a file twice interns over the sheet of
-that name rather than beside it.
+would break the first rule. Reading a file twice therefore interns over the sheet of that name
+rather than beside it -- and **renaming a sheet renames its file**, since the two cannot move apart:
+a sheet left pointing at a file named after what it used to be called comes back under the old name
+the next time that file is read. `project::rename_sprite_sheet` does the model half and hands back
+the file the sheet had, because the model does no I/O; `project::move_file` moves it and
+`editor::rename_sprite_sheet` is the two together. It moves the file **first** and takes the name
+only if that worked, since a sheet renamed in memory while its file stayed put is the state the
+whole thing exists to prevent. A name another sheet already has is refused, and a sequence name is
+independent of its sheet, so no animation binding is touched by a rename.
+
+In the editor it is a field and a button in the Sprite sheets window rather than an editable name
+box, for the same reason: moving a file on every keystroke is not what anyone means by typing.
+
+**The `version` key is the one thing lvl adds to gft's format**, and it is the third deliberate
+exception beside the manifest's JSON and these files having no binary counterpart. The rule it
+bends is "a file lvl writes is indistinguishable from one a person wrote"; it is bent so that a
+change to the shape can be *migrated* on read rather than guessed at from the content, which is the
+only other way and is a guess. gft reads `atlas` and the items of `sequences` and nothing else, so
+the key is invisible to the game.
+
+A file with no `version` is `kUnversionedSpriteSheet` (0): gft's own sheets, every sheet a person
+wrote, and every one lvl wrote before the key existed. Version 0 and version 1 hold the **identical
+data** -- 0 is the absence of the key, not a different shape -- so nothing has to move to read one,
+which is exactly why the key has to exist now, before a shape really does change.
+`level::migrate_sprite_sheet` is the one place a shape change is answered, so no loader decides for
+itself what an older file meant; it runs *after* `validate_sequences`, so a future step only ever
+sees a sheet whose tables already pack. A sheet whose version is **newer** than this build is read
+as far as it is understood and keeps its own version rather than being stamped down to ours, since
+that would claim it had been understood; the loader warns.
 
 **`level::FrameGroup` is one lattice of frames**, not one frame, which is how gft writes a walk
 cycle: `kSingle` carries one `rect`/`aabb`/`flags`, `kGrid` carries `rows`/`cols`/`start`/`stop` and
@@ -1804,7 +1830,9 @@ one check to mark required:
   animation set round-tripping with a bare-string entry beside a full one and **keeping an action
   lvl does not know**, a static set told from an object's by its own keys and still written static,
   a file that is neither kind refused, a binding keyed on its action and direction by name, and the
-  action vocabulary matching gft's;
+  action vocabulary matching gft's; a sheet carrying the `version` key lvl adds (really present in
+  the file it writes), one of gft's own sheets having none and being read as version 0 and stamped
+  up, and one claiming a version later than this build being read anyway and keeping it;
   a tile's `y_sort_offset` and its `beneath` flag travelling through both formats, and
   `apply_group_baselines` giving each row of a group's footprint the baseline of its bottom row
   (holes skipped, another group's tiles untouched), and a batch edit marking a row of tiles
@@ -1869,7 +1897,10 @@ one check to mark required:
   season beating the all-year one at the level they share), and the manifest carrying the effects
   with their drift, repeat and opacity and the patterns with their tiers, seasons and statuses (a
   project whose world never rains writing neither key, so a manifest from before 0.12 reads back
-  unchanged); sprite sheets and animation sets added, found and interned by name, a sequence found
+  unchanged); sprite sheets and animation sets added, found and interned by name, a sheet renamed taking its
+  recorded file with it and handing back the one it had (a name another sheet holds, an empty one
+  and an index past the end all refused, a rename to its own name moving nothing, the sheet beside
+  it untouched) while leaving its sequences and the bindings naming them alone, a sequence found
   across every sheet with a duplicate reported (gft asserts on one), the manifest naming each
   sheet's and set's own file and round-tripping their frames and bindings, and two files holding a
   sheet of one name refusing the project;
@@ -2032,6 +2063,9 @@ a layer written to the project's artifacts folder as a PNG; an atlas chosen from
   again as a single band (a tiled axis starting off the canvas and covering it, a band anchored
   inside it rather than one tile off it, where it drew nothing), and the manifest
   then written and read back carrying all of it;
+  the open sheet renamed once the project is on disk (findable under the new name alone, the
+  recorded file following it, the file really moved and gone from its old name, and the sequences
+  and the version it carries intact);
   the unsaved-changes prompt (cancelled), a dragged layer row landing on the row under the mouse and
   the drop moving it there and keeping it selected, and a row picked up with no button held put
   back rather than dropped, and the topmost tile layer at a cell following a tile copied up onto
