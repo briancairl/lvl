@@ -203,7 +203,11 @@ protected:
       level.registry,
       outer,
       RegionTrack{.track = "assets/audio/wind.ogg", .day_night = DayNight::kNight, .level = 0.35F});
-    // The temple deliberately has no tracks of its own, so a region with none round-trips too
+    // Winter follows a pattern of its own here, so the overworld's own field covers every other
+    // season -- two patterns reused rather than a third holding both their tiers
+    create_region_weather(level.registry, outer, "winter", "blizzards");
+    // The temple deliberately has no tracks and no per-season weather of its own, so a region with
+    // neither round-trips too (and writes no "weather_by_season" key at all)
     (void)temple;
     const GraphId g0 = add_graph(level, "roads", GraphKind::kRoad);
     const GraphId g1 = add_graph(level, "guards", GraphKind::kPatrol);
@@ -450,6 +454,12 @@ protected:
     }
     EXPECT_EQ(outer_tracks, 2UL);
     EXPECT_EQ(temple_tracks, 0UL);
+    // The season's own pattern came back under the region it belongs to, and beats the region's own
+    // for that season alone
+    ASSERT_EQ(b.registry.view<RegionWeather>().size(), 1UL);
+    EXPECT_EQ(region_pattern(b.registry, outer, "winter"), std::string_view{"blizzards"});
+    EXPECT_EQ(region_pattern(b.registry, outer, "summer"), std::string_view{"coastal_storms"});
+    EXPECT_TRUE(region_pattern(b.registry, temple, "winter").empty());
     EXPECT_TRUE(every_season);
   }
 
@@ -1127,11 +1137,17 @@ TEST_F(LevelIo, DeletingARegionTakesItsTracksAndRenumbersTheRest)
   ASSERT_NE(temple, kNullEntity);
   create_region_track(original.registry, temple, RegionTrack{.track = "assets/audio/chant.ogg", .season = "summer"});
   ASSERT_EQ(original.registry.view<RegionTrack>().size(), 4UL);
+  // The per-season weather rows are renumbered the same way and so can be handed over wrong the
+  // same way: give the cave and the temple one each, with the cave's in the middle
+  create_region_weather(original.registry, cave, "winter", "cave_drip");
+  create_region_weather(original.registry, temple, "winter", "temple_calm");
+  ASSERT_EQ(original.registry.view<RegionWeather>().size(), 3UL);
 
   destroy_region(original.registry, cave);
-  // The region's own track went with it, and nothing else did
+  // The region's own track and its own season went with it, and nothing else did
   EXPECT_EQ(original.registry.view<Region>().size(), 2UL);
   ASSERT_EQ(original.registry.view<RegionTrack>().size(), 3UL);
+  ASSERT_EQ(original.registry.view<RegionWeather>().size(), 2UL);
 
   for (const char* name : {"regions_compact.json", "regions_compact.lvlb"})
   {
@@ -1160,6 +1176,9 @@ TEST_F(LevelIo, DeletingARegionTakesItsTracksAndRenumbersTheRest)
     }
     EXPECT_EQ(outer_tracks, 2UL) << name;
     EXPECT_EQ(inner_tracks, 1UL) << name;
+    // And each region kept exactly its own season, not the deleted cave's
+    EXPECT_EQ(region_pattern(loaded.registry, inner, "winter"), std::string_view{"temple_calm"}) << name;
+    EXPECT_EQ(region_pattern(loaded.registry, outer, "winter"), std::string_view{"blizzards"}) << name;
   }
 }
 

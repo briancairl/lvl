@@ -323,6 +323,22 @@ void collect(const Registry& registry, ObjectRecords& out, bool paths_only)
         .day_night = track.day_night,
         .level = track.level});
     }
+    for (const Entity e : order)
+    {
+      if (!registry.all_of<RegionWeather>(e))
+      {
+        continue;
+      }
+      const RegionWeather& weather = registry.get<RegionWeather>(e);
+      const std::uint32_t region = region_of(weather.region);
+      if (region >= region_index.size())
+      {
+        LVL_LOG_WARN() << "dropping the weather of season '" << weather.season.c_str() << "', whose region is gone";
+        continue;
+      }
+      out.region_weather.push_back(
+        RegionWeatherRecord{.region = region, .season = weather.season, .pattern = weather.pattern});
+    }
   }
   const auto index_of = [&node_index](Entity e) {
     return static_cast<std::uint32_t>(std::find(node_index.begin(), node_index.end(), e) - node_index.begin());
@@ -395,6 +411,15 @@ restore(const ObjectRecords& records, Registry& registry, std::size_t graph_coun
       registry,
       regions[t.region],
       RegionTrack{.track = t.track, .season = t.season, .day_night = t.day_night, .level = t.level});
+  }
+  for (const auto& w : records.region_weather)
+  {
+    if (w.region >= regions.size())
+    {
+      return Status::error(
+        "a per-season weather row refers to region %u, but there are %zu regions", w.region, regions.size());
+    }
+    create_region_weather(registry, regions[w.region], w.season.view(), w.pattern.view());
   }
   for (const auto& m : records.markers)
   {
