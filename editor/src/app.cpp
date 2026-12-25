@@ -5586,6 +5586,155 @@ void smoke(App& app)
     app.version.open = false;
     break;
   }
+  case 108: {
+    // Tile groups filed in folders, which the Tile groups window draws as a tree whose rows and
+    // folders are dragged to re-file them and whose rows' menus rename and move them. Raised a step
+    // ahead of the rename prompt, since focusing a docked window closes the popups above it
+    project::Project& pr = *app.project;
+    if (app.tileset >= pr.tilesets.size() or pr.tilesets[app.tileset].tiles.empty())
+    {
+      report(app, Status::error("no tileset to file tile groups in"));
+      break;
+    }
+    level::TileSet& ts = pr.tilesets[app.tileset];
+    const level::TileIndex one[] = {0};
+    const level::GroupId oak = level::set_group(ts, "smoke_oak", level::Extents{1, 1}, one);
+    const level::GroupId pine = level::set_group(ts, "smoke_pine", level::Extents{1, 1}, one);
+    const level::GroupId rock = level::set_group(ts, "smoke_rock", level::Extents{1, 1}, one);
+    if (oak == level::kNoGroup or pine == level::kNoGroup or rock == level::kNoGroup)
+    {
+      report(app, Status::error("could not add the tile groups to file"));
+      break;
+    }
+    level::file_group(ts, oak, "smoke_nature/trees");
+    level::file_group(ts, pine, "smoke_nature/trees/conifers");
+    {
+      // Every folder is offered by the "Move to" menu, the ones holding only folders included
+      memory::Scope scope{app.memory.frame};
+      const auto folders = group_folders(ts, app.memory.frame);
+      const auto listed = [&folders](std::string_view f) {
+        return std::find(folders.begin(), folders.end(), f) != folders.end();
+      };
+      if (!listed("smoke_nature") or !listed("smoke_nature/trees") or !listed("smoke_nature/trees/conifers"))
+      {
+        report(app, Status::error("the Move to menu does not offer every folder the groups are in"));
+      }
+      if (listed(""))
+      {
+        report(app, Status::error("the top level is offered as a folder of its own"));
+      }
+    }
+    // A scatter profile naming the group, which a rename has to take along
+    const std::size_t woods = project::add_scatter(pr, "smoke_woods");
+    if (
+      woods == project::kNoScatterProfile or
+      !project::add_scatter_object(pr, woods, project::ScatterObject{.tileset = ts.name, .group = "smoke_oak"}))
+    {
+      report(app, Status::error("could not add a scatter profile naming the tile group"));
+      break;
+    }
+    app.panels.tile_groups = true;
+    ImGui::SetWindowFocus("Tile groups");
+    break;
+  }
+  case 109: {
+    // A group's row menu "Rename..." arms the prompt exactly as this does: the group it is for, and
+    // its current name in the field to be edited
+    project::Project& pr = *app.project;
+    const level::GroupId oak = level::find_group(pr.tilesets[app.tileset], "smoke_oak");
+    if (oak == level::kNoGroup)
+    {
+      report(app, Status::error("the tile group went away before it could be renamed"));
+      break;
+    }
+    app.group_renaming = oak;
+    app.group_rename = pr.tilesets[app.tileset].groups[oak].name;
+    break;
+  }
+  case 110: {
+    project::Project& pr = *app.project;
+    level::TileSet& ts = pr.tilesets[app.tileset];
+    // Active, not WasActive: the panels have drawn this frame by the time a step runs -- and the
+    // window drawing means the tree did, with its folders' drag sources and drop targets
+    const ImGuiWindow* window = ImGui::FindWindowByName("Tile groups");
+    const ImGuiWindow* prompt = ImGui::FindWindowByName("Rename tile group");
+    if (window == nullptr or !window->Active)
+    {
+      report(app, Status::error("the Tile groups window is not on screen"));
+      break;
+    }
+    if (prompt == nullptr or !prompt->Active)
+    {
+      report(app, Status::error("the row's Rename... did not bring up the rename prompt"));
+      break;
+    }
+    const level::GroupId oak = level::find_group(ts, "smoke_oak");
+    if (app.group_renaming != oak or app.group_rename != std::string_view{"smoke_oak"})
+    {
+      report(app, Status::error("the rename prompt is not open for the group, with its name to edit"));
+      break;
+    }
+    // What the prompt's Rename button does with what was typed into it
+    app.group_rename.assign("smoke_elm");
+    app.project_modified = false;
+    if (!rename_group(app, app.group_renaming, app.group_rename.view()))
+    {
+      report(app, Status::error("the tile group could not be renamed"));
+      break;
+    }
+    app.group_renaming = level::kNoGroup;
+    if (level::find_group(ts, "smoke_oak") != level::kNoGroup or level::find_group(ts, "smoke_elm") != oak)
+    {
+      report(app, Status::error("the renamed tile group is not findable under its new name alone"));
+    }
+    if (!app.project_modified)
+    {
+      report(app, Status::error("renaming a tile group did not mark the project modified"));
+    }
+    const std::size_t woods = project::find_scatter(pr, "smoke_woods");
+    if (
+      woods == project::kNoScatterProfile or pr.scatter[woods].count != 1 or
+      project::objects_of(pr, pr.scatter[woods])[0].group != std::string_view{"smoke_elm"})
+    {
+      report(app, Status::error("the scatter object naming the tile group did not follow its rename"));
+    }
+    // A group moved to a new folder, typed untidily, as the row's "Move to > New folder" and a drop
+    // onto a folder both do
+    const level::GroupId rock = level::find_group(ts, "smoke_rock");
+    if (
+      !move_group(app, rock, " smoke_props//rocks/ ") or
+      ts.groups[rock].folder != std::string_view{"smoke_props/rocks"})
+    {
+      report(app, Status::error("moving a tile group to a new folder did not file it there, tidied"));
+    }
+    // A folder dropped onto another goes inside it with everything it holds, keeping its own name
+    if (!move_group_folder(app, "smoke_nature/trees", "smoke_props"))
+    {
+      report(app, Status::error("a folder could not be moved into another"));
+      break;
+    }
+    const level::GroupId pine = level::find_group(ts, "smoke_pine");
+    if (
+      ts.groups[oak].folder != std::string_view{"smoke_props/trees"} or
+      ts.groups[pine].folder != std::string_view{"smoke_props/trees/conifers"})
+    {
+      report(app, Status::error("moving a folder did not take its groups and subfolders with it"));
+    }
+    // And back to the top level, which is what a drop on the empty part of the list does
+    if (!move_group(app, oak, "") or !ts.groups[oak].folder.empty())
+    {
+      report(app, Status::error("moving a tile group to the top level left it in a folder"));
+    }
+    // Re-filing is organisation only: what has the group chosen still has it
+    app.group = GroupSelection{.tileset = app.tileset, .group = pine};
+    move_group(app, pine, "smoke_elsewhere");
+    if (chosen_group(app) != &ts.groups[pine])
+    {
+      report(app, Status::error("re-filing the chosen tile group lost the choice"));
+    }
+    app.group.clear();
+    break;
+  }
   default:
     // Finish through "Save and quit": the editor exits once the save succeeds
     LVL_LOG_INFO() << "Smoke test complete";

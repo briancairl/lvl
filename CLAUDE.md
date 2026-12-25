@@ -651,6 +651,33 @@ once, recursing per path segment, instead of building a tree of nodes: the run o
 segment is contiguous. The leaf row is a callback, so the Tile groups window and the Scatter tab
 share the tree and differ only in what a leaf looks like.
 
+**Groups are re-filed by dragging them, and renamed through a prompt.** In the Tile groups window a
+group row or a whole folder node is dragged: onto a folder files it inside that folder, onto a group
+files it beside that group, and onto the empty part of the list brings it to the top level. A
+folder keeps its own name and takes every subfolder with it (`level::move_group_folder`:
+"nature/trees" dropped on "props" is "props/trees"), and a folder dropped into itself is refused
+rather than flattened. The top level is a custom drop target over the list's whole rect, which
+works because ImGui hands a drop to the **smallest** target under the mouse -- so a refused drop on
+a folder is still *claimed* there (with no highlight), or the background would take it and move the
+folder to the top level instead. Drops are recorded while the tree is drawn and applied after it,
+since `group_tree` finds where each folder's run ends by comparing folders mid-walk. `group_tree`
+takes a second callback for that, called right after each folder's node with its whole path; the
+Scatter tab passes nothing.
+
+A group row's right-click menu has **Rename...** and **Move to**: every folder in the tree
+(`editor::group_folders`, the ancestors of a folder included, since "nature" is a folder whether or
+not a group sits in it directly), the top level, and a field for a new one, '/'-separated. A
+folder only exists while a group is filed in it, so "new folder" means moving a group there. Every
+folder written goes through `level::normalize_folder` (segments trimmed, empty ones dropped), since
+a trailing '/' would be a folder nobody can see; the chosen group's Folder field tidies once
+editing ends rather than per keystroke, which would eat the '/' before a subfolder. Renaming is
+`project::rename_group`, which refuses a name the tileset already has and **rewrites every scatter
+object naming the group** in that tileset, as `rename_sequence` does its bindings -- a scatter
+profile names its group, so a rename that left it behind would be a delete. It is a prompt rather
+than a field edited in place for the same reason the sequence rename is, so the chosen group's
+section has a "Rename..." button instead of its old inline Name field, which could give two groups
+one name.
+
 In the editor they are the **Tile groups window** (View > Tile groups, or the "Tile groups..."
 button in the Tilesets panel, which is what says how many the chosen tileset has): a window of its
 own rather than a section of the Tilesets panel, because the tree, the chosen group's preview and
@@ -2041,7 +2068,11 @@ one check to mark required:
   season -- clearing a tileset's references, portals/paths/routes, WFC
   rule learning, rules from a palette layout, a step terrain read from either block shape, batch
   tile and constraint edits (scatter weight included), a tile group filed under a folder still found
-  by name and keeping that folder when it is replaced, tile groups spanning one packed cell table
+  by name and keeping that folder when it is replaced, a typed folder made tidy, a group re-filed
+  keeping its name and index, a folder moved into another or to the top level taking its subfolders
+  and keeping its own name (a parent and a folder whose name merely starts the same left alone), and
+  a folder moved into itself, the top level moved, or a move overflowing a name refused with nothing
+  moved, tile groups spanning one packed cell table
   (replaced by name, removed with the table compacted, holes and cells outside the footprint, a
   group refused for having no name, no footprint or nothing but holes, a cell past the last tile
   taken as a hole, a re-slice keeping the shape, and groups that do not pack the table all dropped),
@@ -2105,6 +2136,9 @@ one check to mark required:
   and an index past the end ignored),
   rule sets (found, added, interned by name, a level resolving to the set it names and falling back
   when it names none or one that has gone, removal keeping at least one),
+  a tile group renamed taking every scatter object naming it along (one naming the same group name
+  in another tileset left alone, and a name the tileset has, an empty one and no such group refused
+  with nothing moved),
   scatter profiles (added, found, duplicates and unnamed ones refused, their objects spanning one
   packed table through adds and removes, a profile removed taking its objects and leaving the rest,
   spans that do not pack the table all dropped, and a profile's ground type following a catalog
@@ -2294,7 +2328,15 @@ a layer written to the project's artifacts folder as a PNG; an atlas chosen from
   a bare repository beside it added as the remote and pushed to with an upstream set, a level save
   showing that file and only it as changed and committed, the first version restored -- the project
   reopened on the level that was open, holding what that version held, the history untouched and
-  the restore a change to commit -- then committed and pushed; then "Save and quit"
+  the restore a change to commit -- then committed and pushed; tile groups filed in nested folders
+  (every folder, the ones holding only folders included, offered by the Move to menu and the top
+  level not), the Tile groups window drawing the tree, the rename prompt a row's Rename... opens
+  really on screen with the group's name to edit, the rename finding the group under its new name
+  alone, marking the project modified and taking the scatter object naming it along, a group moved
+  to an untidily typed new folder landing in it tidied, a folder moved into another with its
+  subfolder, a group brought back to the top level, and re-filing the chosen group keeping it chosen
+  (steps 108-110; the drags themselves are not scripted, since the GLFW backend feeds the real
+  cursor position every frame); then "Save and quit"
   ends the session. It requires no
   errors logged; the final frame and exports are kept as test outputs. The script gives the
   session a config folder of its own (`XDG_CONFIG_HOME`), checks the layout was written there and

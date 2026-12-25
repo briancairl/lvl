@@ -972,6 +972,14 @@ struct App
   FixedString<64> group_folder;
   /// Shift+G in the Tilesets panel: the New group prompt is up (the fields without the listing)
   bool new_group_prompt = false;
+  /// The group of the open tileset the "Rename tile group" prompt is open for (a row's context menu
+  /// opens it), or kNoGroup while it is closed
+  level::GroupId group_renaming = level::kNoGroup;
+  /// What that group is being renamed to; applied when asked for rather than per keystroke, since a
+  /// rename rewrites the scatter objects naming the group and must not collide on the way
+  Name group_rename;
+  /// The "New folder" field of a group row's "Move to" menu
+  Name group_new_folder;
   /// Selected object (portal, region, marker or path node)
   level::Entity entity = level::kNullEntity;
   /**

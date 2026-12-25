@@ -457,6 +457,26 @@ Status rename_sequence(
   std::string_view name,
   std::size_t* rebound = nullptr);
 
+/**
+ * @brief Renames tile group <code>group</code> of tileset <code>tileset</code>, and every scatter object naming it
+ *
+ * A group is found by name -- a scatter object names its tileset and group -- so a rename carries
+ * those along, as <code>rename_sequence</code> carries its bindings. Deleting a group leaves them
+ * dangling on purpose; renaming one is not a mistake to be put back.
+ *
+ * Refused for an empty name, one too long, and one another group of the same tileset already has,
+ * since two groups of one name could not be told apart by anything naming them. Renaming a group to
+ * the name it already has changes nothing.
+ *
+ * @param[out] rebound  how many scatter objects now name the new name, if not null
+ */
+Status rename_group(
+  Project& project,
+  std::size_t tileset,
+  level::GroupId group,
+  std::string_view name,
+  std::size_t* rebound = nullptr);
+
 /// Index of the scatter profile named <code>name</code>, or <code>kNoScatterProfile</code>
 [[nodiscard]] std::size_t find_scatter(const Project& project, std::string_view name);
 

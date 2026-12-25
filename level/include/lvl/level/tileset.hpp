@@ -23,6 +23,7 @@
 // LVL
 #include "lvl/core/fixed_string.hpp"
 #include "lvl/core/memory.hpp"
+#include "lvl/core/status.hpp"
 #include "lvl/level/types.hpp"
 
 namespace lvl::level
@@ -398,6 +399,41 @@ GroupId set_group(TileSet& tileset, std::string_view name, Extents size, const T
 
 /// Removes group <code>index</code>, compacting the cell table the later groups span into
 void remove_group(TileSet& tileset, GroupId index);
+
+/**
+ * @brief A group folder made tidy: each '/'-separated segment trimmed of spaces, empty ones dropped
+ *
+ * "/nature//trees/ " is "nature/trees". A folder is typed by hand and the tree splits it on '/', so
+ * an empty segment would be a folder with no name, and a trailing '/' a folder nobody can see.
+ */
+Name normalize_folder(std::string_view folder);
+
+/// Whether <code>folder</code> is <code>ancestor</code> or lies inside it (every folder is in the top level, "")
+bool in_folder(std::string_view folder, std::string_view ancestor);
+
+/**
+ * @brief Files group <code>index</code> under <code>folder</code>, made tidy by <code>normalize_folder</code>
+ *
+ * Organisation only: the group keeps its name, its tiles and its index, so a scatter profile naming
+ * it and a stamp that has it chosen both still find it. False if there is no such group.
+ */
+bool file_group(TileSet& tileset, GroupId index, std::string_view folder);
+
+/**
+ * @brief Moves folder <code>from</code>, and every folder inside it, into folder <code>into</code>
+ *
+ * The folder keeps its own last segment, so moving "nature/trees" into "props" files its groups
+ * under "props/trees" and those of "nature/trees/oaks" under "props/trees/oaks" -- dragging a folder
+ * onto another in a tree means exactly that. <code>into</code> empty is the top level.
+ *
+ * Refused, with nothing moved, for an empty <code>from</code> (the top level is not a folder to
+ * move), for <code>into</code> being <code>from</code> or inside it (a folder cannot go inside
+ * itself), and where any moved group's new folder would not fit a <code>Name</code>: a folder
+ * truncated would be a different folder, so the move is all or nothing.
+ *
+ * @param[out] moved  how many groups were re-filed, if not null
+ */
+Status move_group_folder(TileSet& tileset, std::string_view from, std::string_view into, std::size_t* moved = nullptr);
 
 /**
  * @brief Gives every tile of group <code>index</code> the baseline of the group's bottom row

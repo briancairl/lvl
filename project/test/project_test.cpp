@@ -842,6 +842,56 @@ TEST(Scatter, ProfilesAndTheirObjectsSpanOneTable)
   EXPECT_TRUE(p.scatter_objects.empty());
 }
 
+TEST(Scatter, RenamingATileGroupTakesTheObjectsNamingItAlong)
+{
+  Fixture f;
+  project::Project p{f.project_arena};
+  const level::TileSetId forest = project::add_tileset(p, "forest");
+  const level::TileSetId caves = project::add_tileset(p, "caves");
+  for (const level::TileSetId ts : {forest, caves})
+  {
+    p.tilesets[ts].image_width = 32;
+    p.tilesets[ts].image_height = 16;
+    level::reslice(p.tilesets[ts]);
+  }
+  const level::TileIndex one[] = {0};
+  ASSERT_EQ(level::set_group(p.tilesets[forest], "oak", level::Extents{1, 1}, one), 0);
+  ASSERT_EQ(level::set_group(p.tilesets[forest], "pine", level::Extents{1, 1}, one), 1);
+  ASSERT_EQ(level::set_group(p.tilesets[caves], "oak", level::Extents{1, 1}, one), 0);
+  p.tilesets[forest].groups[0].folder = "trees";
+  const std::size_t woods = project::add_scatter(p, "woods");
+  const std::size_t mixed = project::add_scatter(p, "mixed");
+  project::add_scatter_object(p, woods, project::ScatterObject{.tileset = "forest", .group = "oak"});
+  project::add_scatter_object(p, woods, project::ScatterObject{.tileset = "forest", .group = "pine"});
+  project::add_scatter_object(p, mixed, project::ScatterObject{.tileset = "forest", .group = "oak"});
+  // The same group name in another tileset is another group
+  project::add_scatter_object(p, mixed, project::ScatterObject{.tileset = "caves", .group = "oak"});
+
+  std::size_t rebound = 0;
+  ASSERT_TRUE(project::rename_group(p, forest, 0, "elm", &rebound).ok);
+  EXPECT_EQ(rebound, 2U);
+  EXPECT_EQ(level::find_group(p.tilesets[forest], "elm"), 0);
+  EXPECT_EQ(level::find_group(p.tilesets[forest], "oak"), level::kNoGroup);
+  EXPECT_EQ(p.tilesets[forest].groups[0].folder, std::string_view{"trees"}) << "a rename does not re-file";
+  EXPECT_EQ(project::objects_of(p, p.scatter[woods])[0].group, std::string_view{"elm"});
+  EXPECT_EQ(project::objects_of(p, p.scatter[woods])[1].group, std::string_view{"pine"});
+  EXPECT_EQ(project::objects_of(p, p.scatter[mixed])[0].group, std::string_view{"elm"});
+  EXPECT_EQ(project::objects_of(p, p.scatter[mixed])[1].group, std::string_view{"oak"});
+  EXPECT_EQ(p.tilesets[caves].groups[0].name, std::string_view{"oak"});
+
+  // A name the tileset already has, no name, and no such group are refused with nothing moved
+  EXPECT_FALSE(project::rename_group(p, forest, 0, "pine").ok);
+  EXPECT_FALSE(project::rename_group(p, forest, 0, "").ok);
+  EXPECT_FALSE(project::rename_group(p, forest, 7, "ash").ok);
+  EXPECT_FALSE(project::rename_group(p, p.tilesets.size(), 0, "ash").ok);
+  EXPECT_EQ(p.tilesets[forest].groups[0].name, std::string_view{"elm"});
+  // ...while a name another tileset's group has is free, and its own name renames nothing
+  EXPECT_TRUE(project::rename_group(p, caves, 0, "elm", &rebound).ok);
+  EXPECT_EQ(rebound, 1U);
+  EXPECT_TRUE(project::rename_group(p, forest, 0, "elm", &rebound).ok);
+  EXPECT_EQ(rebound, 0U);
+}
+
 TEST(Scatter, CompactingTheCatalogsMovesAProfilesGroundType)
 {
   Fixture f;
