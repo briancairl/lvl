@@ -171,6 +171,20 @@ enum class InnerCornerSide : std::uint8_t
 };
 
 /**
+ * @brief Which end of the nine-slice a 2x2 of inner corners lines up with
+ *
+ * Beside the nine-slice (right or left) the 2x2 is two rows of its three, so it lines up with its
+ * top (<code>kStart</code>) or its bottom (<code>kEnd</code>); above or below it, with its left or
+ * its right. A dragged rectangle selects the spare cell beside the 2x2 too, so the shape cannot say
+ * which.
+ */
+enum class InnerCornerAlign : std::uint8_t
+{
+  kStart,
+  kEnd,
+};
+
+/**
  * @brief Which way a 2x2 of inner corners faces
  *
  * <code>kOut</code>: each tile's missing corner is the block's own corner it sits at (the top-left
@@ -190,6 +204,7 @@ struct AutoTileArrangement
 {
   InnerCornerSide inner_side = InnerCornerSide::kRight;
   InnerCornerFacing facing = InnerCornerFacing::kOut;
+  InnerCornerAlign align = InnerCornerAlign::kStart;
 };
 
 /// The pattern the inner-corner tile at (x, y) of its 2x2 block answers
@@ -218,6 +233,10 @@ NeighborMask inner_corner_mask(InnerCornerFacing facing, int x, int y);
  * left (or above) takes the 2x2 and the spare tiles under it as the nine-slice's first columns,
  * since every cell of the rectangle is selected.
  *
+ * The 2x2 is searched for from the end <code>arrangement.align</code> names, for the same reason:
+ * lined up with the bottom of the nine-slice, a search from the top would take the spare tile above
+ * it and the 2x2's top row.
+ *
  * @return how many tiles were taken (0 if the layout holds none of those shapes, or is improbably
  *         large: a layout is a handful of palette tiles, and above 1024 cells it is refused)
  */
@@ -236,6 +255,11 @@ template <> struct lvl::EnumNames<lvl::level::Neighborhood>
 template <> struct lvl::EnumNames<lvl::level::InnerCornerSide>
 {
   static constexpr std::array<std::string_view, 4> kNames = {"right", "left", "below", "above"};
+};
+
+template <> struct lvl::EnumNames<lvl::level::InnerCornerAlign>
+{
+  static constexpr std::array<std::string_view, 2> kNames = {"start", "end"};
 };
 
 template <> struct lvl::EnumNames<lvl::level::InnerCornerFacing>

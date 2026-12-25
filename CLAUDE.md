@@ -841,7 +841,7 @@ at a time. A layout of a single tile is the middle. `expand` is how far past wha
 the terrain reaches: 1 (the default) means painting a cell lays its middle tile and borders the ring
 around it; 0 means the painted cells take the edge tiles themselves.
 
-**A block's shape cannot say two things, so the Auto-tiling tab has toggles for them**
+**A block's shape cannot say three things, so the Auto-tiling tab has toggles for them**
 (`level::AutoTileArrangement`, held as `App::terrain_layout`, read through
 `editor::take_terrain_layout`, which the tab's button and the scripted session both call):
 
@@ -851,8 +851,11 @@ around it; 0 means the painted cells take the edge tiles themselves.
   plus a column of the nine-slice -- taken as the nine-slice without a word. The nine-slice is
   therefore searched for from the side *away* from the inner corners, so it is the 3x3 flush
   against that side; right and below are the plain reading order, which is what was always done.
-  The 2x2 is still searched for in reading order, so it is taken aligned with the top (or left) of
-  the nine-slice.
+- **Which end of the nine-slice they line up with** (`InnerCornerAlign`): beside it, its top or its
+  bottom; above or below it, its left or its right, and the tab's labels follow the side. It is
+  the same trap along the other axis: the spare cell beside the 2x2 is selected too, so a 2x2 lined
+  up with the bottom, searched for from the top, is the spare tile and its own top row. The 2x2 is
+  searched for from the end the toggle names.
 - **Which way the inner corners face** (`InnerCornerFacing`). *Out*, the default: each tile is
   missing the corner it sits at in the block, so the four drawn together are a cross. *In*: each is
   missing the corner nearest the middle of the block, so the four drawn together are a small hole.
@@ -2112,8 +2115,9 @@ one check to mark required:
   containing one is (`pick_region`), a region destroyed taking its ambient tracks and leaving
   another region's alone, terrains from a
   nine-slice or an inner-corner block, the whole thirteen-tile set plus spare middles in one
-  selection, the inner corners read on any side of the nine-slice from a fully selected rectangle
-  (and taken wrongly from the left without saying so), inner corners facing in drawing a hole and
+  selection, the inner corners read on any side of the nine-slice and lined up with either end of it
+  from a fully selected rectangle (and taken wrongly from the left, or from the top when they line
+  up with the bottom, without saying so), inner corners facing in drawing a hole and
   facing out a cross, the sides-first fallback, what each neighborhood distinguishes); full JSON and binary round trips with 4 workers and with 1 (tile groups, their holes and the folders they are filed under among what they carry, and a standalone tileset file taking its groups to another project), JSON→binary→JSON
   stability, a project-scope save leaving the shared sections out and round-tripping against a
   project that already holds them while leaving it untouched, the loader saying which scope the file
@@ -2262,8 +2266,8 @@ one check to mark required:
   cleared), collision refreshed from the tiles in both modes (the
   additive pass keeping a cell blocked by hand and the replacing one clearing it), a thirteen-tile
   terrain taken from one palette selection and painted (the
-  auto-tiling tab), a whole rectangle with the inner corners left of the nine-slice and facing in
-  read as the tab's toggles say, a masked fill (scattered over a height band, stable when re-run, weighted shares and a
+  auto-tiling tab), a whole rectangle with the inner corners left of the nine-slice, lined up with
+  its bottom and facing in, read as the tab's toggles say, a masked fill (scattered over a height band, stable when re-run, weighted shares and a
   weight of zero, and with the scatter off), a step block read in each arrangement the Height steps toggles offer, through the lookup the tab uses, a heightmap terraced, tidied and its steps drawn onto a layer per level (the
   layers added by the cut itself, each holding its own ground and nothing below it, every cell's tile the one its level's shape calls for, nothing left that the tiles cannot express, no terrace left
   drawn hard against the one above it, the blocked cells the ones at the foot of

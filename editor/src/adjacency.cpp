@@ -602,6 +602,20 @@ void terrain_layout_toggles(App& app)
     app.terrain_layout.inner_side = static_cast<InnerCornerSide>(side);
   }
 
+  // Which end they line up with is along the axis the two blocks share, so the words follow the side
+  const bool beside =
+    app.terrain_layout.inner_side == InnerCornerSide::kRight or app.terrain_layout.inner_side == InnerCornerSide::kLeft;
+  int align = static_cast<int>(app.terrain_layout.align);
+  ImGui::TextUnformatted("Lined up with the nine-slice's:");
+  ImGui::SameLine();
+  picked = ImGui::RadioButton(beside ? "top" : "left##align", &align, static_cast<int>(InnerCornerAlign::kStart));
+  ImGui::SameLine();
+  picked |= ImGui::RadioButton(beside ? "bottom" : "right##align", &align, static_cast<int>(InnerCornerAlign::kEnd));
+  if (picked)
+  {
+    app.terrain_layout.align = static_cast<InnerCornerAlign>(align);
+  }
+
   int facing = static_cast<int>(app.terrain_layout.facing);
   ImGui::TextUnformatted("They face:");
   ImGui::SameLine();
@@ -631,7 +645,8 @@ bool terrain_layout_section(App& app, AutoTerrain& terrain)
     "From the palette layout###terrain_layout",
     "Select the 3x3 block of edges and outer corners, the 2x2 block of inner corners beside it, or both at "
     "once; tiles selected with them become alternative middles.\n\nA block's shape cannot say which side "
-    "of the nine-slice the inner corners are on, nor which way they face, so the toggles do. The slots below "
+    "of the nine-slice the inner corners are on, which end of it they line up with, nor which way they face, so "
+    "the toggles do. The slots below "
     "show where each tile landed.");
   // Drawn before anything is selected, so they can be set first
   terrain_layout_toggles(app);

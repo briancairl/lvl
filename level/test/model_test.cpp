@@ -1,3 +1,6 @@
+// C++ Standard Library
+#include <string>
+
 // GTest
 #include <gtest/gtest.h>
 
@@ -1304,16 +1307,23 @@ TEST_F(LevelModel, AutoTileReadsInnerCornersOnAnySideOfTheNineSlice)
   struct Case
   {
     InnerCornerSide side;
+    InnerCornerAlign align;
     Extents extents;
     Cell nine;
     Cell inner;
     Cell spare[2];
   };
+  // Lined up with the nine-slice's top (or left), and then with its bottom (or right), where the
+  // spare tiles sit on the other side of the 2x2 and a search from the start would take them
   const Case cases[] = {
-    {InnerCornerSide::kRight, {5, 3}, {0, 0}, {3, 0}, {{3, 2}, {4, 2}}},
-    {InnerCornerSide::kLeft, {5, 3}, {2, 0}, {0, 0}, {{0, 2}, {1, 2}}},
-    {InnerCornerSide::kBelow, {3, 5}, {0, 0}, {0, 3}, {{2, 3}, {2, 4}}},
-    {InnerCornerSide::kAbove, {3, 5}, {0, 2}, {0, 0}, {{2, 0}, {2, 1}}},
+    {InnerCornerSide::kRight, InnerCornerAlign::kStart, {5, 3}, {0, 0}, {3, 0}, {{3, 2}, {4, 2}}},
+    {InnerCornerSide::kLeft, InnerCornerAlign::kStart, {5, 3}, {2, 0}, {0, 0}, {{0, 2}, {1, 2}}},
+    {InnerCornerSide::kBelow, InnerCornerAlign::kStart, {3, 5}, {0, 0}, {0, 3}, {{2, 3}, {2, 4}}},
+    {InnerCornerSide::kAbove, InnerCornerAlign::kStart, {3, 5}, {0, 2}, {0, 0}, {{2, 0}, {2, 1}}},
+    {InnerCornerSide::kRight, InnerCornerAlign::kEnd, {5, 3}, {0, 0}, {3, 1}, {{3, 0}, {4, 0}}},
+    {InnerCornerSide::kLeft, InnerCornerAlign::kEnd, {5, 3}, {2, 0}, {0, 1}, {{0, 0}, {1, 0}}},
+    {InnerCornerSide::kBelow, InnerCornerAlign::kEnd, {3, 5}, {0, 0}, {1, 3}, {{0, 3}, {0, 4}}},
+    {InnerCornerSide::kAbove, InnerCornerAlign::kEnd, {3, 5}, {0, 2}, {1, 0}, {{0, 0}, {0, 1}}},
   };
   // The pattern a nine-slice cell answers: the neighbors that fall inside the 3x3
   const auto nine_mask = [](int x, int y) {
@@ -1332,7 +1342,8 @@ TEST_F(LevelModel, AutoTileReadsInnerCornersOnAnySideOfTheNineSlice)
   AutoTileRules rules{arena};
   for (const Case& c : cases)
   {
-    const auto side = EnumNames<InnerCornerSide>::kNames[static_cast<std::size_t>(c.side)];
+    const auto side = std::string{EnumNames<InnerCornerSide>::kNames[static_cast<std::size_t>(c.side)]} + ", " +
+      std::string{EnumNames<InnerCornerAlign>::kNames[static_cast<std::size_t>(c.align)]};
     Grid<TileRef> layout{arena};
     layout.assign(c.extents, kEmptyTile);
     for (int y = 0; y < 3; ++y)
@@ -1353,7 +1364,7 @@ TEST_F(LevelModel, AutoTileReadsInnerCornersOnAnySideOfTheNineSlice)
     layout.at(c.spare[1].x, c.spare[1].y) = TileRef{0, 301};
 
     AutoTerrain& terrain = rules.terrains[add_terrain(rules, arena, "inner corners")];
-    ASSERT_EQ(learn_from_layout(terrain, layout, {.inner_side = c.side}), 15U) << side;
+    ASSERT_EQ(learn_from_layout(terrain, layout, {.inner_side = c.side, .align = c.align}), 15U) << side;
     for (int y = 0; y < 3; ++y)
     {
       for (int x = 0; x < 3; ++x)
@@ -1379,6 +1390,15 @@ TEST_F(LevelModel, AutoTileReadsInnerCornersOnAnySideOfTheNineSlice)
   AutoTerrain& wrong = rules.terrains[add_terrain(rules, arena, "wrong")];
   learn_from_layout(wrong, left);
   EXPECT_EQ(find_variant(wrong, nine_mask(0, 0))->tile, (TileRef{0, 200}));
+
+  // And lined up with the bottom but searched for from the top, the 2x2 is the spare tile above it
+  // and its own top row
+  Grid<TileRef> low{arena};
+  low.assign(Extents{5, 3}, TileRef{0, 1});
+  low.at(3, 0) = TileRef{0, 300};
+  AutoTerrain& high = rules.terrains[add_terrain(rules, arena, "high")];
+  learn_from_layout(high, low);
+  EXPECT_EQ(find_variant(high, missing(Direction::kNorthWest))->tile, (TileRef{0, 300}));
 }
 
 TEST_F(LevelModel, AutoTileInnerCornersFacingInDrawAHole)
