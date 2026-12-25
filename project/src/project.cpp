@@ -422,45 +422,6 @@ void remove_sprite_sheet(Project& project, std::size_t index)
   }
 }
 
-Status rename_sprite_sheet(Project& project, const std::size_t index, const std::string_view name, Path& was)
-{
-  was.clear();
-  if (index >= project.sprites.size())
-  {
-    return Status::error("there is no such sprite sheet to rename");
-  }
-  if (name.empty())
-  {
-    return Status::error("a sprite sheet needs a name, since its name is its file's");
-  }
-  if (name.size() > Name::kMaxLength)
-  {
-    return Status::error("that name is too long for a sprite sheet");
-  }
-  if (const std::size_t other = find_sprite_sheet(project, name); other != kNoSpriteSheet and other != index)
-  {
-    return Status::error("another sprite sheet is already called that");
-  }
-  if (project.sprites[index].name == name)
-  {
-    return Status::okay();
-  }
-  // The file follows the name, because the name IS the file's stem: a sheet left pointing at a file
-  // named after what it used to be called comes back under the old name when that file is read
-  Path file;
-  if (const Status named = project_file(Folder::kSprites, name, kSpriteSheetSuffix, file); !named.ok)
-  {
-    return named;
-  }
-  if (index < project.sprite_files.size())
-  {
-    was = project.sprite_files[index];
-    project.sprite_files[index] = file;
-  }
-  project.sprites[index].name.assign(name);
-  return Status::okay();
-}
-
 std::size_t find_animation_set(const Project& project, std::string_view name)
 {
   for (std::size_t i = 0; i < project.animations.size(); ++i)
@@ -549,6 +510,76 @@ Name duplicate_sequence(const Project& project, std::size_t* second)
     }
   }
   return Name{};
+}
+
+Status rename_sequence(
+  Project& project,
+  const std::size_t sheet,
+  const std::size_t sequence,
+  const std::string_view name,
+  std::size_t* rebound)
+{
+  if (rebound != nullptr)
+  {
+    *rebound = 0;
+  }
+  if (sheet >= project.sprites.size() or sequence >= project.sprites[sheet].sequences.size())
+  {
+    return Status::error("there is no such sequence to rename");
+  }
+  if (name.empty())
+  {
+    return Status::error("a sequence needs a name, since that is what everything playing it names");
+  }
+  if (name.size() > Name::kMaxLength)
+  {
+    return Status::error("that name is too long for a sequence");
+  }
+  level::SpriteSequence& renamed = project.sprites[sheet].sequences[sequence];
+  if (renamed.name == name)
+  {
+    return Status::okay();
+  }
+  // Global to the game, so a name any sheet holds is taken -- not only one in this sheet
+  if (find_sequence(project, name).found())
+  {
+    return Status::error(
+      "a sequence called '%.*s' is already defined, and the game needs every name to be unique",
+      static_cast<int>(name.size()),
+      name.data());
+  }
+  const Name was = renamed.name;
+  renamed.name.assign(name);
+
+  // Everything that names it follows, so the rename does not leave a single binding dangling
+  std::size_t count = 0;
+  const auto follow = [&](Name& reference) {
+    if (reference == was.view())
+    {
+      reference.assign(name);
+      ++count;
+    }
+  };
+  for (level::AnimationSet& set : project.animations)
+  {
+    if (set.has_preview)
+    {
+      follow(set.preview.frames);
+    }
+    for (level::AnimationBinding& binding : set.bindings)
+    {
+      follow(binding.entry.frames);
+    }
+  }
+  for (level::WeatherEffect& effect : project.weather_effects)
+  {
+    follow(effect.sequence);
+  }
+  if (rebound != nullptr)
+  {
+    *rebound = count;
+  }
+  return Status::okay();
 }
 
 void check_level_files(Project& project)

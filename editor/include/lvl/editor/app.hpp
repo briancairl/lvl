@@ -28,6 +28,7 @@
 #include "lvl/editor/style.hpp"
 #include "lvl/editor/undo.hpp"
 #include "lvl/level/level.hpp"
+#include "lvl/level/sprite.hpp"
 #include "lvl/procgen/fill.hpp"
 #include "lvl/procgen/noise.hpp"
 #include "lvl/procgen/scatter.hpp"
@@ -404,8 +405,11 @@ struct SpriteWindow
   /// Rows and columns that rectangle is cut into (1x1 is a single frame)
   int new_rows = 1;
   int new_cols = 1;
-  /// What the open sheet is being renamed to; a field of its own because a rename moves the file,
-  /// so it happens when it is asked for rather than on every keystroke
+  /// The sequence the "Rename sequence" prompt is open for (a row's context menu opens it), or
+  /// `level::kNoSequence` while it is closed
+  std::size_t renaming = level::kNoSequence;
+  /// What that sequence is being renamed to; a field of its own because a rename rewrites every
+  /// binding naming the sequence, so it happens when it is asked for rather than per keystroke
   Name rename;
 };
 

@@ -354,23 +354,6 @@ std::size_t intern_sprite_sheet(Project& project, std::string_view name);
 /// Removes sprite sheet <code>index</code> and the file entry parallel to it
 void remove_sprite_sheet(Project& project, std::size_t index);
 
-/**
- * @brief Renames sprite sheet <code>index</code>, and says which file the rename wants
- *
- * A sheet's name is its file name's stem, because gft's format carries no name field -- so a rename
- * is a rename of the FILE as much as of the sheet, and leaving the two out of step would mean the
- * sheet came back under its old name the next time the file was read. This changes the name and the
- * recorded file, and hands back the file the sheet had, so the caller can move what is on disk
- * (<code>editor::rename_sprite_sheet</code>); the model does no I/O.
- *
- * Refused for an empty name, and for one another sheet already has: a name is how a sheet is found,
- * and two of one name is a sheet that cannot be addressed. A sequence name is independent of its
- * sheet, so no animation binding is touched by this.
- *
- * @param[out] was  the file the sheet was recorded under, empty if it had none yet
- */
-Status rename_sprite_sheet(Project& project, std::size_t index, std::string_view name, Path& was);
-
 /// Index of the animation set named <code>name</code>, or <code>kNoAnimationSet</code>
 [[nodiscard]] std::size_t find_animation_set(const Project& project, std::string_view name);
 
@@ -452,6 +435,27 @@ struct SequenceRef
  * repeats it.
  */
 [[nodiscard]] Name duplicate_sequence(const Project& project, std::size_t* second = nullptr);
+
+/**
+ * @brief Renames sequence <code>sequence</code> of sheet <code>sheet</code>, and everything naming it
+ *
+ * A sequence is addressed by name from outside its sheet -- every animation binding, every set's
+ * preview and every weather effect names the one it plays -- so a rename carries those along with
+ * it. That is the difference from deleting one, which leaves them dangling on purpose: a rename is
+ * not a mistake to be put back, and bindings left naming the old name would be 120 cells to retype.
+ *
+ * Refused for an empty name, one too long, and one ANY sheet of the project already defines, since
+ * a sequence name is global to the game (gft asserts on a second sheet claiming one). Renaming a
+ * sequence to the name it already has is not an error and changes nothing.
+ *
+ * @param[out] rebound  how many references now name the new name, if not null
+ */
+Status rename_sequence(
+  Project& project,
+  std::size_t sheet,
+  std::size_t sequence,
+  std::string_view name,
+  std::size_t* rebound = nullptr);
 
 /// Index of the scatter profile named <code>name</code>, or <code>kNoScatterProfile</code>
 [[nodiscard]] std::size_t find_scatter(const Project& project, std::string_view name);

@@ -364,41 +364,29 @@ void release_sprite_atlases(App& app)
 }
 
 /**
- * @brief Renames a sprite sheet, and moves its file to match
+ * @brief Renames a sequence of the open sheet, carrying every reference to it along
  *
- * The two halves of one rename: gft's format carries no name, so a sheet's name is its file name's
- * stem and renaming the sheet without renaming the file would leave it coming back under the old
- * name the next time that file was read. `project::rename_sprite_sheet` does the model half and
- * says which file the sheet had; this moves it.
- *
- * The move is attempted FIRST where there is a project on disk, and the name is only taken if it
- * worked -- a sheet renamed in memory while its file stayed put is the state this exists to
- * prevent. With no project folder yet there is nothing to move, and the name is simply taken.
+ * The model does the work (`project::rename_sequence`): a sequence is addressed by name from every
+ * animation binding and weather effect, so a rename that left them naming the old name would be a
+ * delete in all but name. This is only the editor's half -- reporting a refusal, marking the
+ * project, and saying how much followed, since the bindings that moved are in another window.
  */
-bool rename_sprite_sheet(App& app, const std::size_t index, const std::string_view name)
+bool rename_sequence(App& app, const std::size_t sequence, const std::string_view name)
 {
   project::Project& p = *app.project;
-  if (index >= p.sprites.size())
+  if (app.sprite.sheet >= p.sprites.size())
   {
     return false;
   }
-  const Name had = p.sprites[index].name;
-  Path was;
-  if (const Status renamed = project::rename_sprite_sheet(p, index, name, was); !renamed.ok)
+  std::size_t rebound = 0;
+  if (const Status renamed = project::rename_sequence(p, app.sprite.sheet, sequence, name, &rebound); !renamed.ok)
   {
     report(app, renamed);
     return false;
   }
-  if (!p.root.empty() and !was.empty() and index < p.sprite_files.size())
+  if (rebound > 0)
   {
-    if (const Status moved = project::move_file(p.root.view(), was.view(), p.sprite_files[index].view()); !moved.ok)
-    {
-      // Put the sheet back, so what the editor holds still describes what is on disk
-      p.sprites[index].name = had;
-      p.sprite_files[index] = was;
-      report(app, moved);
-      return false;
-    }
+    LVL_LOG_INFO() << "Renamed sequence to '" << name << "'; " << rebound << " reference(s) to it followed";
   }
   app.project_modified = true;
   return true;
@@ -496,30 +484,6 @@ void sprite_window(App& app)
       "'%s' is defined by two sheets ('%s' repeats it). The game will refuse to load them.",
       project::duplicate_sequence(pr).c_str(),
       pr.sprites[second].name.c_str());
-  }
-
-  // Renaming a sheet renames its FILE, since gft's format carries no name and the file's stem is
-  // the name. It is a field and a button rather than an editable name box for exactly that reason:
-  // moving a file on every keystroke is not what anyone means by typing.
-  ImGui::SetNextItemWidth(-120.0F);
-  ImGui::InputTextWithHint("##rename", "rename this sheet to...", w.rename.data, w.rename.kMaxLength + 1);
-  ImGui::SameLine();
-  const bool taken = !w.rename.empty() and project::find_sprite_sheet(pr, w.rename.view()) != project::kNoSpriteSheet;
-  ImGui::BeginDisabled(w.rename.empty() or taken or w.rename == sheet.name);
-  if (ImGui::Button("Rename"))
-  {
-    if (rename_sprite_sheet(app, w.sheet, w.rename.view()))
-    {
-      w.rename.clear();
-    }
-  }
-  ImGui::EndDisabled();
-  ImGui::SetItemTooltip("Renames the sheet and moves its file in sprites/ to match, since a sheet's\n"
-                        "name is its file name's stem. The sequences keep their own names, so no\n"
-                        "animation binding is touched.");
-  if (taken)
-  {
-    ImGui::TextColored(kBad, "Another sheet is already called '%s'.", w.rename.c_str());
   }
 
   ImGui::SetNextItemWidth(-120.0F);
@@ -707,10 +671,73 @@ void sprite_window(App& app)
       w.sequence = i;
       w.frame = 0;
     }
+    // The row's own menu is where a sequence is renamed: it is the row being named, and the prompt
+    // it opens is drawn below, at the window's level, since a modal cannot open inside a menu
+    if (ImGui::BeginPopupContextItem("##menu"))
+    {
+      if (ImGui::MenuItem("Rename..."))
+      {
+        w.renaming = i;
+        w.rename = sheet.sequences[i].name;
+      }
+      ImGui::SetItemTooltip("Every animation binding and weather effect playing it follows the new name.");
+      ImGui::EndPopup();
+    }
     ImGui::PopID();
   }
   ImGui::PopID();
   ImGui::EndChild();
+
+  // A field and a button rather than an editable name in the row: a rename rewrites every binding
+  // and effect naming the sequence, and the names typed on the way to the one meant could collide
+  // with sequences that exist
+  if (w.renaming != kNoSequence and !ImGui::IsPopupOpen("Rename sequence"))
+  {
+    ImGui::OpenPopup("Rename sequence");
+  }
+  if (ImGui::BeginPopupModal("Rename sequence", nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+  {
+    bool close = w.renaming >= sheet.sequences.size();
+    if (!close)
+    {
+      const Name& had = sheet.sequences[w.renaming].name;
+      ImGui::Text("Rename '%s' to:", had.c_str());
+      if (ImGui::IsWindowAppearing())
+      {
+        ImGui::SetKeyboardFocusHere();
+      }
+      ImGui::SetNextItemWidth(260.0F);
+      const bool entered =
+        ImGui::InputText("##name", w.rename.data, w.rename.kMaxLength + 1, ImGuiInputTextFlags_EnterReturnsTrue);
+      const bool same = w.rename == had;
+      const bool taken = !w.rename.empty() and !same and project::find_sequence(pr, w.rename.view()).found();
+      const bool ready = !w.rename.empty() and !same and !taken;
+      if (taken)
+      {
+        ImGui::TextColored(kBad, "A sequence called '%s' is already defined.", w.rename.c_str());
+      }
+      ImGui::TextDisabled("Every animation binding and weather effect playing it follows.");
+      ImGui::BeginDisabled(!ready);
+      if ((ImGui::Button("Rename") or (entered and ready)) and rename_sequence(app, w.renaming, w.rename.view()))
+      {
+        close = true;
+      }
+      ImGui::EndDisabled();
+      ImGui::SameLine();
+      // Enter on the name it already has is a rename to nothing, which is a cancel
+      if (ImGui::Button("Cancel") or ImGui::IsKeyPressed(ImGuiKey_Escape) or (entered and same))
+      {
+        close = true;
+      }
+    }
+    if (close)
+    {
+      w.renaming = kNoSequence;
+      w.rename.clear();
+      ImGui::CloseCurrentPopup();
+    }
+    ImGui::EndPopup();
+  }
 
   if (w.sequence < sheet.sequences.size())
   {

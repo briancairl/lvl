@@ -326,13 +326,12 @@ WeatherSpan weather_span(float origin, float size, float tile, float offset, boo
 bool sequence_combo(App& app, const char* label, Name& frames);
 
 /**
- * @brief Renames sprite sheet <code>index</code> and moves its file to match
+ * @brief Renames sequence <code>sequence</code> of the open sheet, and every binding naming it
  *
- * A sheet's name is its file name's stem (gft's format carries no name), so both halves have to
- * move together or the sheet comes back under its old name. Reports and changes nothing if the
- * name is taken or the file will not move. See sprites.cpp.
+ * `project::rename_sequence` with the editor's half: the refusal is reported, and a rename marks
+ * the project modified and says how many bindings and effects followed it. See sprites.cpp.
  */
-bool rename_sprite_sheet(App& app, std::size_t index, std::string_view name);
+bool rename_sequence(App& app, std::size_t sequence, std::string_view name);
 
 /**
  * @brief Binds a row of the animation grid (or every row) from <code>App::animation.fill_stem</code>
