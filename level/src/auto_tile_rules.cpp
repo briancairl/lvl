@@ -222,14 +222,27 @@ namespace
 /// Cells a layout may hold for a terrain to be read out of it (a handful of palette tiles)
 constexpr std::size_t kMaxLayoutCells = 1024;
 
-/// Top-left corner of the first fully-filled <code>size</code> x <code>size</code> block not yet taken
-bool find_block(const Grid<TileRef>& layout, const std::uint8_t* taken, int size, Cell& out)
+/**
+ * @brief Top-left corner of the first fully-filled <code>size</code> x <code>size</code> block not
+ *        yet taken, searched rows first from the side the flags say
+ */
+bool find_block(
+  const Grid<TileRef>& layout,
+  const std::uint8_t* taken,
+  int size,
+  Cell& out,
+  bool from_right = false,
+  bool from_bottom = false)
 {
   const Extents e = layout.extents;
-  for (int y = 0; y + size <= e.height; ++y)
+  const int columns = e.width - size + 1;
+  const int rows = e.height - size + 1;
+  for (int row = 0; row < rows; ++row)
   {
-    for (int x = 0; x + size <= e.width; ++x)
+    const int y = from_bottom ? rows - 1 - row : row;
+    for (int column = 0; column < columns; ++column)
     {
+      const int x = from_right ? columns - 1 - column : column;
       bool whole = true;
       for (int dy = 0; dy < size and whole; ++dy)
       {
@@ -266,7 +279,18 @@ NeighborMask nine_slice_mask(int x, int y)
 
 }  // namespace
 
-std::size_t learn_from_layout(AutoTerrain& terrain, const Grid<TileRef>& layout)
+NeighborMask inner_corner_mask(InnerCornerFacing facing, int x, int y)
+{
+  // Indexed [x][y]: the neighbor the tile at that place in the block is missing
+  static constexpr Direction kOut[2][2] = {
+    {Direction::kNorthWest, Direction::kSouthWest}, {Direction::kNorthEast, Direction::kSouthEast}};
+  static constexpr Direction kIn[2][2] = {
+    {Direction::kSouthEast, Direction::kNorthEast}, {Direction::kSouthWest, Direction::kNorthWest}};
+  const Direction missing = (facing == InnerCornerFacing::kIn) ? kIn[x][y] : kOut[x][y];
+  return static_cast<NeighborMask>(kAllNeighbors & ~mask_of(missing));
+}
+
+std::size_t learn_from_layout(AutoTerrain& terrain, const Grid<TileRef>& layout, AutoTileArrangement arrangement)
 {
   const Extents e = layout.extents;
   if (e.count() == 0)
@@ -293,20 +317,25 @@ std::size_t learn_from_layout(AutoTerrain& terrain, const Grid<TileRef>& layout)
   std::size_t written = 0;
   // The nine-slice: the four sides, the four outer corners and the fully-surrounded tile
   Cell corner{0, 0};
-  const bool nine_slice = find_block(layout, taken.data(), 3, corner);
+  // Searched for from the side away from the inner corners, so it is the 3x3 flush against it
+  const bool nine_slice = find_block(
+    layout,
+    taken.data(),
+    3,
+    corner,
+    arrangement.inner_side == InnerCornerSide::kLeft,
+    arrangement.inner_side == InnerCornerSide::kAbove);
   if (nine_slice)
   {
     take(corner, 3, [&terrain](int x, int y, TileRef tile) { set_variant(terrain, nine_slice_mask(x, y), tile); });
     written += 9;
   }
-  // The inner corners: surrounded except at the corner the tile sits at in the block. A side-only
+  // The inner corners: surrounded except at one corner, facing as the arrangement says. A side-only
   // terrain cannot tell them apart, so it leaves them alone
   if (terrain.neighborhood != Neighborhood::kSides and find_block(layout, taken.data(), 2, corner))
   {
-    static constexpr Direction kMissing[2][2] = {
-      {Direction::kNorthWest, Direction::kSouthWest}, {Direction::kNorthEast, Direction::kSouthEast}};
-    take(corner, 2, [&terrain](int x, int y, TileRef tile) {
-      set_variant(terrain, static_cast<NeighborMask>(kAllNeighbors & ~mask_of(kMissing[x][y])), tile);
+    take(corner, 2, [&terrain, facing = arrangement.facing](int x, int y, TileRef tile) {
+      set_variant(terrain, inner_corner_mask(facing, x, y), tile);
     });
     written += 4;
   }

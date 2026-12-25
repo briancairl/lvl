@@ -1297,6 +1297,118 @@ TEST_F(LevelModel, AutoTileVariantsAreSetRemovedAndFollowTilesets)
   EXPECT_TRUE(auto_tiles.terrains.empty());
 }
 
+TEST_F(LevelModel, AutoTileReadsInnerCornersOnAnySideOfTheNineSlice)
+{
+  // Every cell of each rectangle is selected, as a dragged palette rectangle is: the nine-slice
+  // (tiles 100..108), the inner corners beside it (200..203) and two spare tiles (300, 301)
+  struct Case
+  {
+    InnerCornerSide side;
+    Extents extents;
+    Cell nine;
+    Cell inner;
+    Cell spare[2];
+  };
+  const Case cases[] = {
+    {InnerCornerSide::kRight, {5, 3}, {0, 0}, {3, 0}, {{3, 2}, {4, 2}}},
+    {InnerCornerSide::kLeft, {5, 3}, {2, 0}, {0, 0}, {{0, 2}, {1, 2}}},
+    {InnerCornerSide::kBelow, {3, 5}, {0, 0}, {0, 3}, {{2, 3}, {2, 4}}},
+    {InnerCornerSide::kAbove, {3, 5}, {0, 2}, {0, 0}, {{2, 0}, {2, 1}}},
+  };
+  // The pattern a nine-slice cell answers: the neighbors that fall inside the 3x3
+  const auto nine_mask = [](int x, int y) {
+    NeighborMask mask = kNoNeighbors;
+    for (const Direction d : kNeighbors)
+    {
+      const Cell o = step(Cell{0, 0}, d);
+      if (x + o.x >= 0 and x + o.x < 3 and y + o.y >= 0 and y + o.y < 3)
+      {
+        mask = static_cast<NeighborMask>(mask | mask_of(d));
+      }
+    }
+    return mask;
+  };
+  const auto missing = [](Direction d) { return static_cast<NeighborMask>(kAllNeighbors & ~mask_of(d)); };
+  AutoTileRules rules{arena};
+  for (const Case& c : cases)
+  {
+    const auto side = EnumNames<InnerCornerSide>::kNames[static_cast<std::size_t>(c.side)];
+    Grid<TileRef> layout{arena};
+    layout.assign(c.extents, kEmptyTile);
+    for (int y = 0; y < 3; ++y)
+    {
+      for (int x = 0; x < 3; ++x)
+      {
+        layout.at(c.nine.x + x, c.nine.y + y) = TileRef{0, static_cast<TileIndex>(100 + y * 3 + x)};
+      }
+    }
+    for (int y = 0; y < 2; ++y)
+    {
+      for (int x = 0; x < 2; ++x)
+      {
+        layout.at(c.inner.x + x, c.inner.y + y) = TileRef{0, static_cast<TileIndex>(200 + y * 2 + x)};
+      }
+    }
+    layout.at(c.spare[0].x, c.spare[0].y) = TileRef{0, 300};
+    layout.at(c.spare[1].x, c.spare[1].y) = TileRef{0, 301};
+
+    AutoTerrain& terrain = rules.terrains[add_terrain(rules, arena, "inner corners")];
+    ASSERT_EQ(learn_from_layout(terrain, layout, {.inner_side = c.side}), 15U) << side;
+    for (int y = 0; y < 3; ++y)
+    {
+      for (int x = 0; x < 3; ++x)
+      {
+        const AutoVariant* v = find_variant(terrain, nine_mask(x, y));
+        ASSERT_NE(v, nullptr) << side;
+        EXPECT_EQ(v->tile, (TileRef{0, static_cast<TileIndex>(100 + y * 3 + x)}))
+          << side << " (" << x << ", " << y << ")";
+      }
+    }
+    EXPECT_EQ(find_variant(terrain, missing(Direction::kNorthWest))->tile, (TileRef{0, 200})) << side;
+    EXPECT_EQ(find_variant(terrain, missing(Direction::kSouthEast))->tile, (TileRef{0, 203})) << side;
+    // The spare tiles join the middle's pool rather than any edge
+    EXPECT_EQ(variant_count(terrain, kAllNeighbors), 3U) << side;
+    rules.terrains.clear();
+  }
+
+  // Read with the default, inner corners on the left take the 2x2 and the spare tiles under it as
+  // the nine-slice's first columns -- which is what the toggle is for
+  Grid<TileRef> left{arena};
+  left.assign(Extents{5, 3}, TileRef{0, 1});
+  left.at(0, 0) = TileRef{0, 200};
+  AutoTerrain& wrong = rules.terrains[add_terrain(rules, arena, "wrong")];
+  learn_from_layout(wrong, left);
+  EXPECT_EQ(find_variant(wrong, nine_mask(0, 0))->tile, (TileRef{0, 200}));
+}
+
+TEST_F(LevelModel, AutoTileInnerCornersFacingInDrawAHole)
+{
+  AutoTileRules rules{arena};
+  Grid<TileRef> inner{arena};
+  inner.assign(Extents{2, 2}, kEmptyTile);
+  inner.at(0, 0) = TileRef{0, 10};
+  inner.at(1, 0) = TileRef{0, 11};
+  inner.at(0, 1) = TileRef{0, 12};
+  inner.at(1, 1) = TileRef{0, 13};
+  const auto missing = [](Direction d) { return static_cast<NeighborMask>(kAllNeighbors & ~mask_of(d)); };
+
+  // Facing in: each tile is missing the corner nearest the middle of the block
+  AutoTerrain& in = rules.terrains[add_terrain(rules, arena, "in")];
+  EXPECT_EQ(learn_from_layout(in, inner, {.facing = InnerCornerFacing::kIn}), 4U);
+  EXPECT_EQ(find_variant(in, missing(Direction::kSouthEast))->tile, (TileRef{0, 10}));
+  EXPECT_EQ(find_variant(in, missing(Direction::kSouthWest))->tile, (TileRef{0, 11}));
+  EXPECT_EQ(find_variant(in, missing(Direction::kNorthEast))->tile, (TileRef{0, 12}));
+  EXPECT_EQ(find_variant(in, missing(Direction::kNorthWest))->tile, (TileRef{0, 13}));
+
+  // Facing out, the default: the corner the tile sits at
+  AutoTerrain& out = rules.terrains[add_terrain(rules, arena, "out")];
+  EXPECT_EQ(learn_from_layout(out, inner, {.facing = InnerCornerFacing::kOut}), 4U);
+  EXPECT_EQ(find_variant(out, missing(Direction::kNorthWest))->tile, (TileRef{0, 10}));
+  EXPECT_EQ(find_variant(out, missing(Direction::kNorthEast))->tile, (TileRef{0, 11}));
+  EXPECT_EQ(find_variant(out, missing(Direction::kSouthWest))->tile, (TileRef{0, 12}));
+  EXPECT_EQ(find_variant(out, missing(Direction::kSouthEast))->tile, (TileRef{0, 13}));
+}
+
 TEST_F(LevelModel, AutoTileTakesTheWholeThirteenTileSetFromOneSelection)
 {
   AutoTileRules rules{arena};
