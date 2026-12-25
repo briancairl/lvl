@@ -2467,8 +2467,8 @@ void smoke(App& app)
       break;
     }
     // The tab's toggles: a whole 5x3 rectangle dragged over inner corners on the left of the
-    // nine-slice, facing in, read through the call the tab's button makes. Into a terrain of its
-    // own, so the one painted below is untouched
+    // nine-slice, lined up with its bottom and facing in, read through the call the tab's button makes. Into a terrain
+    // of its own, so the one painted below is untouched
     {
       app.selection.clear();
       for (int y = 0; y < 3; ++y)
@@ -2481,7 +2481,9 @@ void smoke(App& app)
       level::Grid<level::TileRef> rect{app.memory.frame};
       level::AutoTerrain toggled{app.memory.frame};
       app.terrain_layout = level::AutoTileArrangement{
-        .inner_side = level::InnerCornerSide::kLeft, .facing = level::InnerCornerFacing::kIn};
+        .inner_side = level::InnerCornerSide::kLeft,
+        .facing = level::InnerCornerFacing::kIn,
+        .align = level::InnerCornerAlign::kEnd};
       const bool read = palette_layout(app, rect) and take_terrain_layout(app, toggled, rect) == 15;
       app.terrain_layout = level::AutoTileArrangement{};
       const auto at = [&](int x, int y) {
@@ -2495,7 +2497,7 @@ void smoke(App& app)
         static_cast<level::NeighborMask>(level::kAllNeighbors & ~level::mask_of(level::Direction::kSouthEast));
       const level::AutoVariant* corner = level::find_variant(toggled, nw_corner);
       const level::AutoVariant* hole = level::find_variant(toggled, hole_se);
-      if (!read or corner == nullptr or corner->tile != at(2, 0) or hole == nullptr or hole->tile != at(0, 0))
+      if (!read or corner == nullptr or corner->tile != at(2, 0) or hole == nullptr or hole->tile != at(0, 1))
       {
         report(app, Status::error("the inner-corner toggles did not change how the palette block was read"));
         break;

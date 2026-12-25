@@ -332,7 +332,14 @@ std::size_t learn_from_layout(AutoTerrain& terrain, const Grid<TileRef>& layout,
   }
   // The inner corners: surrounded except at one corner, facing as the arrangement says. A side-only
   // terrain cannot tell them apart, so it leaves them alone
-  if (terrain.neighborhood != Neighborhood::kSides and find_block(layout, taken.data(), 2, corner))
+  // Searched for from the end it lines up with: the bottom (or right) of the nine-slice is the end
+  // along whichever axis the two blocks share
+  const bool beside =
+    arrangement.inner_side == InnerCornerSide::kRight or arrangement.inner_side == InnerCornerSide::kLeft;
+  const bool from_end = arrangement.align == InnerCornerAlign::kEnd;
+  if (
+    terrain.neighborhood != Neighborhood::kSides and
+    find_block(layout, taken.data(), 2, corner, from_end and !beside, from_end and beside))
   {
     take(corner, 2, [&terrain, facing = arrangement.facing](int x, int y, TileRef tile) {
       set_variant(terrain, inner_corner_mask(facing, x, y), tile);
