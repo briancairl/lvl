@@ -118,6 +118,57 @@ void tile_image(const App& app, TileRef tile, float size)
   ImGui::Image(texture, ImVec2{size, size}, uv0, uv1);
 }
 
+bool group_image(const App& app, std::size_t tileset, const TileGroup& group, float max_extent, float max_cell)
+{
+  const project::Project& pr = *app.project;
+  if (
+    tileset >= pr.tilesets.size() or !app.assets.textures[tileset].valid() or group.size.width <= 0 or
+    group.size.height <= 0)
+  {
+    return false;
+  }
+  const TileSet& ts = pr.tilesets[tileset];
+  // At the tiles' own aspect, so a tileset of tall tiles does not come out squashed
+  const float tw = static_cast<float>(std::max(ts.slice.tile_width, 1));
+  const float th = static_cast<float>(std::max(ts.slice.tile_height, 1));
+  const float scale = std::min(
+    {max_extent / (tw * static_cast<float>(group.size.width)),
+     max_extent / (th * static_cast<float>(group.size.height)),
+     max_cell / std::max(tw, th)});
+  const ImVec2 cell{tw * scale, th * scale};
+  const ImVec2 origin = ImGui::GetCursorScreenPos();
+  ImGui::Dummy(ImVec2{cell.x * static_cast<float>(group.size.width), cell.y * static_cast<float>(group.size.height)});
+  ImDrawList* draw = ImGui::GetWindowDrawList();
+  const auto blit = [&](TileIndex tile, ImVec2 at) {
+    ImTextureID texture{};
+    ImVec2 uv0;
+    ImVec2 uv1;
+    if (tile_uv(app, TileRef{static_cast<TileSetId>(tileset), tile}, texture, uv0, uv1))
+    {
+      draw->AddImage(texture, at, ImVec2{at.x + cell.x, at.y + cell.y}, uv0, uv1);
+    }
+  };
+  for (int y = 0; y < group.size.height; ++y)
+  {
+    for (int x = 0; x < group.size.width; ++x)
+    {
+      const TileIndex tile = group_cell(ts, group, x, y);
+      if (tile == kNoTileIndex)
+      {
+        continue;
+      }
+      const ImVec2 at{origin.x + cell.x * static_cast<float>(x), origin.y + cell.y * static_cast<float>(y)};
+      // The ground part goes down first, as the viewport draws it, so a split tile looks whole
+      if (tile < ts.tiles.size() and ts.tiles[tile].beneath_tile != kNoTileIndex)
+      {
+        blit(ts.tiles[tile].beneath_tile, at);
+      }
+      blit(tile, at);
+    }
+  }
+  return true;
+}
+
 // -------------------------------------------------------------------------------------------------
 // Layers
 // -------------------------------------------------------------------------------------------------

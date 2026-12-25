@@ -3498,6 +3498,28 @@ void smoke(App& app)
     {
       report(app, Status::error("the scatter neither placed nor gave up on every object"));
     }
+    // Hovering the object's row previews it: drawn here through the same call the tooltip makes,
+    // in a tooltip of its own, so the picture really draws and keeps to the group's shape and the
+    // tooltip's bounds (the hut is 2x2, so it comes out as wide as it is tall in tiles)
+    {
+      const level::TileSet& ts = pr.tilesets[app.tileset];
+      const level::GroupId hut = level::find_group(ts, "hut");
+      ImGui::BeginTooltip();
+      const bool drawn = hut != level::kNoGroup and group_image(app, app.tileset, ts.groups[hut], 192.0F, 48.0F);
+      const ImVec2 size = ImGui::GetItemRectSize();
+      ImGui::EndTooltip();
+      const float aspect = static_cast<float>(ts.slice.tile_width) / static_cast<float>(ts.slice.tile_height);
+      if (!drawn)
+      {
+        report(app, Status::error("the scatter object's preview did not draw"));
+      }
+      else if (
+        size.x <= 0.0F or size.y <= 0.0F or std::max(size.x, size.y) > 192.0F or
+        std::abs(size.x / size.y - aspect) > 0.01F)
+      {
+        report(app, Status::error(format<160>("the scatter object's preview is %.0f x %.0f", size.x, size.y)));
+      }
+    }
     break;
   }
   case 44: {

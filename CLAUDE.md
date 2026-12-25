@@ -1098,6 +1098,12 @@ and the collision mask are read from is editor state (`Generators::scatter_*`), 
 profile is written inline in the manifest (it is a handful of names and numbers), with the ground
 type by name and every optional test omitted when it is off.
 
+**Hovering an object's row previews it** -- and so does hovering a group in the "Add the group"
+picker -- because a profile lists its objects by name, and a name says little about what lands on
+the map. The picture is `editor::group_image`: the group's cells drawn edge to edge at the tiles' own
+aspect, each over its split-out ground part as the viewport draws it, holes left empty, and scaled
+to fit the tooltip without blowing a small group up into a blur.
+
 A scatter is one undoable layer edit, not a job, as a fill is.
 
 ### Masked fills
@@ -2197,8 +2203,8 @@ one check to mark required:
   all, filed under a folder (still found by name, its segments split, and the list ordered for the
   tree), the Shift+G New group prompt drawn and cancelled without adding one, and the group deleted
   (which stops the stamping), a scatter profile naming that group placing it over
-  the map (every placement whole, none written over another, and the profile marking the project
-  modified), exported and read back into the project that already held it by name (replacing it
+  the map (every placement whole, none written over another, the profile marking the project
+  modified, and the object's hover preview drawing at the group's shape), exported and read back into the project that already held it by name (replacing it
   rather than duplicating it, selecting it, and leaving a second profile alone) and then removed with
   its objects, the semantic layer refreshed from two tile layers (the
   topmost winning, dropping it re-reading the one below, and the unmatched cells kept and then
