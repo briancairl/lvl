@@ -55,6 +55,7 @@ The editor's layout (`editor/src/app.cpp`, `reserve_memory`):
 | `undo` | the undo ring (`editor::UndoStack`) |
 | `frame` | per-frame scratch, cleared every frame (overlay rebuilds, file listings, mini-preview) |
 | `sprites` | decoded sprite atlases, up to `kResidentSpriteAtlases` of them, read in on demand while a sprite window is open |
+| `vcs` | the project folder's version history as last read (`vcs::Snapshot`: changes, commits, remotes), kept between frames for the Version control window and cleared on every refresh |
 | `json` | the UI thread's JSON arena |
 | `jobs` | split per job by `editor::partition()` into one general arena plus a JSON and a scratch arena per worker; cleared after the job's result is applied. The general arena doubles as level I/O's shared arena (`IoContext::shared`), which is safe because a job's I/O and its other uses of that arena are separate phases |
 
@@ -105,12 +106,13 @@ allocations, GL/GLFW, `std::thread` bookkeeping, and `std::filesystem` in the fi
 
 | package | contents |
 |---|---|
-| `//core` | `logging` (`LVL_LOG_*`, `LVL_ASSERT*`, thread-safe line buffering, log history for the UI), `types` (`FixedString`, `overloaded`), `memory`, `file` (atomic `file::Writer`), `json`, `binary`, `jobs` (`parallel_for`, `Background<Job>`, `Progress`, seeded `random`), `image` |
+| `//core` | `logging` (`LVL_LOG_*`, `LVL_ASSERT*`, thread-safe line buffering, log history for the UI), `types` (`FixedString`, `overloaded`), `memory`, `file` (atomic `file::Writer`), `json`, `binary`, `jobs` (`parallel_for`, `Background<Job>`, `Progress`, seeded `random`), `image`, `process` (run a program from an argument vector, output captured into an arena, cancellable) |
 | `//level` | `model`: `Level`, `Grid<T>`, `Layer` (`LayerKind` → plane type, plus `z_sorted`), tileset slicing and metadata (`TileInfo`, properties, `SeasonalVariant`, `TileGroup` multi-tile stamps), `WfcRules` (side adjacency, plus corner adjacency when `diagonals` is set), `AutoTileRules` (terrains keyed on a neighbor pattern), `StepRules` (terrains keyed on the difference in height level), EnTT objects (portals, regions and their ambient tracks, markers, path nodes/edges). A `Level` is now its settings, layers, path graphs and objects: the tilesets its cells name, the catalogs they index, the seasons it follows and all three kinds of tile rules belong to its `//project`. `for_each_id_cell`/`count_id_cells` and the four `clear_tileset_refs` overloads (one per `Level`/`WfcRules`/`AutoTileRules`/`StepRules`) are the primitives the project drives them through, and `derive_collision`/`derive_materials`/`derive_semantics` take the `TileSets` they read. `weather`: `WeatherEffect` (a sprite sequence tiled across the view, drifting, at an opacity and a rate) and `WeatherPattern` (the `rain_shed` tiers that say which effects draw in which season and what standing in them does), with `tier_at` the lookup a game reads. `sprite`: `SpriteSheet` (named frame sequences cut out of an atlas) and `AnimationSet` (which sequence a gft object plays for each action it performs), in gft's own shapes. `io`: level/tileset/rules/path files in JSON and binary, and sprite sheets / animation sets in gft's own JSON |
 | `//project` | `paths`: the folder tree a project owns (`Folder`, `subfolder`/`resolve`/`relativize`, `ensure_tree`, `plan_copy`/`apply_copy` for copying an asset in). `model`: `Project` (the tilesets its levels draw from, the `RuleSet`s they auto-tile with (`find_rules`/`add_rules`/`intern_rules`/`rules_of`/`remove_rules`), the seasons they follow and the semantic/material catalogs their cells index, the tileset/rule-set files it owns, the `ScatterProfile`s its levels are populated from (`find_scatter`/`add_scatter`/`remove_scatter`/`add_scatter_object`/`remove_scatter_object`/`validate_scatter`), the `WeatherEffect`s and `WeatherPattern`s its regions draw their weather from (`find_weather_effect`/`add_weather_effect`/`remove_weather_effect`, the four for patterns, `add_weather_tier`/`remove_weather_tier` and `weather_of`), the `SpriteSheet`s its objects are drawn from and the `AnimationSet`s that bind their actions to sequences (`find_sprite_sheet`/`add_sprite_sheet`/`intern_sprite_sheet`/`remove_sprite_sheet` and the four for sets, plus `find_sequence`/`duplicate_sequence`/`rename_sequence`), and a `LevelEntry` index of its member levels), `portal_link`. `io`: the `project.json` manifest |
 | `//procgen` | `noise` (heightmaps), `watershed` (erosion, flow routing, rivers/lakes/tunnels; a river's bed widens with the flow it gathers past the threshold and tapers into the terrain over its banks), `wfc` (solver), `autotile` (`paint_terrain`: a terrain and its border; `autotile`: the WFC-scored fallback), `fill` (`fill_masked`: a whole-map fill masked by the other layers), `scatter` (`scatter_groups`: tile groups placed over an area, whole and clear of each other), `steps` (`terrace`: a heightmap cut into whole levels; `tidy_levels`: squaring them into shapes the tiles can draw; `tile_steps`: the cliffs between them), `shape` (`apply_pyramid`: a mound stamped over a rectangle; `smooth_scalar`/`blurred_at`: a heightmap box-blurred) |
 | `//render` | `preview` (`colorize`: a layer as one RGBA pixel per cell, used by the editor's overlays, the layer export and the mini-preview; a tile's pixel is its atlas tile's alpha-weighted mean color with its mean *coverage* as the alpha, so a part-transparent tile lets the layers under it through there as it does when drawn from the atlas), `compose` (full map PNG, mini-preview, `export_layer_png`) |
-| `//editor` | `undo`, `jobs` (background jobs, incl. `RescanProjectJob` and `CompactCatalogsJob`), `style` (ImGui style profiles <-> JSON), `editor` (UI: `app.cpp` menus/jobs/dialogs/demo level, `viewport.cpp` canvas and tools, `panels.cpp`, `generate.cpp` the Generate panel's tabs (heightmap, water-shedding, WFC, fill, scatter, height steps), `panels.cpp` (including the Project panel: members, tilesets, rule sets), `adjacency.cpp` the Tile adjacency rules window, `neighbors.cpp` the pop-out drag-and-drop neighbor editor, `platform.cpp` window/GL/ImGui, `file_dialog.cpp` file dialogs, `recent.cpp` the recent levels, `layout.cpp` the UI layout kept between sessions, `deletion.cpp` delete buttons, `split.cpp` the Split tiles window, `sprites.cpp` the Sprite sheets window, `animation.cpp` the Object animations window, `weather.cpp` the Weather window, `web.cpp` browser file upload/download), `config` (`config_path`/`write_config`: per-user settings files), `lvl` binary, `web` (wasm) |
+| `//editor` | `undo`, `jobs` (background jobs, incl. `RescanProjectJob` and `CompactCatalogsJob`), `style` (ImGui style profiles <-> JSON), `editor` (UI: `app.cpp` menus/jobs/dialogs/demo level, `viewport.cpp` canvas and tools, `panels.cpp`, `generate.cpp` the Generate panel's tabs (heightmap, water-shedding, WFC, fill, scatter, height steps), `panels.cpp` (including the Project panel: members, tilesets, rule sets), `adjacency.cpp` the Tile adjacency rules window, `neighbors.cpp` the pop-out drag-and-drop neighbor editor, `platform.cpp` window/GL/ImGui, `file_dialog.cpp` file dialogs, `recent.cpp` the recent levels, `layout.cpp` the UI layout kept between sessions, `deletion.cpp` delete buttons, `split.cpp` the Split tiles window, `sprites.cpp` the Sprite sheets window, `animation.cpp` the Object animations window, `weather.cpp` the Weather window, `version.cpp` the Version control window, `web.cpp` browser file upload/download), `config` (`config_path`/`write_config`: per-user settings files), `lvl` binary, `web` (wasm) |
+| `//vcs` | `git`: a project folder's history, kept in the user's own git and limited to the folder (`read_snapshot` and its parsers, `init`, `commit`, `add_remote`, `push`, `restore`) |
 | `//tools` | `lvl_convert` |
 | `//platform/web` | HTML shell, browser smoke test |
 | `//third_party` | BUILD files and patches for `http_archive` dependencies |
@@ -454,6 +456,88 @@ pairs are separate because the two things are saved separately -- editing a tile
 changes the project, not the level that happens to be open -- and the title's star, the quit prompt
 and the browser's "leave site?" prompt all mean "either has changes".
 
+### A new level in an open project
+
+**File > New with a project open makes a new member of that project** (`request_new_level` ->
+`new_member_level`), keeping the project exactly as it is -- its tilesets and their decoded atlases,
+catalogs, rule sets and the other members -- and carrying the rule set the open level used on to
+the new one. It is **saved into `levels/` at once**, as `levels/<name>.json` (or `-2`, `-3`... when
+a file of that name is already there, since it might belong to a level the index does not list),
+because saving into the tree is what makes a level a member: `finish_job` sees the index grow and
+writes the manifest, so the project lists it without another Ctrl+S. The dialog says which file the
+level will get and refuses a name a member already has -- members are addressed by name, and
+`add_member` finds one by name first, so a second "untitled" would quietly take over the first
+one's entry. The suggested name is made unique the same way (`unique_level_name`).
+
+With no project open, New is what it always was: `new_level` empties the project with the level.
+**`new_level` also forgets the manifest** (`App::project_path`), and that is the bug it fixes:
+it used to empty the project and leave the old manifest named, so the next Ctrl+S -- which writes
+the manifest first -- wrote an empty project over the one on disk, losing its tilesets, catalogs,
+rules and member index. "New demo level" goes through `new_level` and is covered by the same
+change.
+
+**New goes through the unsaved-changes prompt** ("Save them before starting a new level?"), the
+one switching uses, since the open document is about to be replaced either way:
+`App::new_after_save` / `App::new_settings` stand beside `switch_to`, and the tail of `finish_job`
+creates the level once a "Save and switch" save has gone through. It used to replace unsaved work
+without asking. Cancelling the save dialog that prompt opened now cancels the switch or the new
+level too, rather than leaving it armed for whatever the user saved next.
+
+### Version control
+
+A project is a folder of human-readable files with a fixed layout, which is what git is for -- so
+the editor's version control is **the git the user already has**, driven from the
+**Version control** window (View > Version control, or File > Version control...), rather than a
+version store of lvl's own. `//vcs:git` is a thin, typed layer over it.
+
+**Everything is limited to the project folder.** Every command is `git -C <root> ... -- .`: a
+project may sit inside a larger repository -- a game's, beside its code -- and a commit made from
+the editor must never sweep up anything outside it, nor a restore touch it. That is why a commit
+is `git add -A -- .` **and** `git commit -- .`: the pathspec on the commit leaves anything the user
+had staged elsewhere staged and uncommitted. The window says where the project sits in a larger
+repository when it does.
+
+**Credentials are the environment's.** A push uses whatever is already set up (an ssh agent, a
+credential helper, `gh auth`); lvl does not ask for or store any. Prompting is turned off
+(`GIT_TERMINAL_PROMPT=0`, and ssh in batch mode unless the user set `GIT_SSH_COMMAND`), so a
+missing credential is an error message rather than a job waiting forever for a password nobody can
+type. A branch with no upstream is pushed to the first remote with `-u ... HEAD`, and tracks it
+from then on; the window adds a remote when there is none, since a fresh repository has none.
+
+**git is run, never a shell.** `core/process` starts a program with `posix_spawnp` from an argument
+vector, so a commit message or a remote URL is one argument whatever it holds, and the arguments
+that are the user's are refused when git would read them as options. Standard input is `/dev/null`,
+both streams are captured into buffers carved out of an arena up front (output past them is dropped
+and reported, never grown into), and the program runs in its own process group so the progress
+dialog's Cancel ends git **and** the ssh it started. In the browser there are no processes:
+`process::kAvailable` is false, `run` returns an error, and the menu items are not drawn.
+
+**Reading the history is synchronous; changing it is a job.** `vcs::read_snapshot` (a rev-parse, a
+porcelain-v2 status, a log and the remotes, each parsed by a function the tests feed fixed text) runs
+on the UI thread whenever the window draws while `VersionWindow::stale`, capturing into the frame
+arena and keeping the parsed `Snapshot` in `Memory::vcs`. It is a few small processes, like the
+synchronous manifest reads -- and it only runs while the window is open. Anything that may have
+written into the project folder marks it stale: every finished job and every manifest write.
+`GitJob` (`GitOperation::kInit`/`kCommit`/`kAddRemote`/`kPush`/`kRestore`) is what changes it,
+since a push waits on the network and a commit runs the user's hooks.
+
+The window shows the branch and how it stands against its upstream, the remote, **the changes since
+the last version** (with a warning and a Save button while the editor has unsaved work, since that
+is not in the files yet), a message box and Commit, and **the history** of versions that touched the
+project. Starting version control writes a `.gitignore` leaving `artifacts/` out unless one exists
+(the PNG exports are made from the levels, so versioning them only bloats every diff) -- a checkbox,
+on by default.
+
+**A restore rewrites the files, not the history.** Right-clicking a version offers to restore it:
+`git restore --source=<hash> --staged --worktree -- .` puts the project's files back as they were
+(files added since are removed, untracked ones left alone), as changes to commit -- so a restore is
+itself a version, and undoing one is restoring the version before it. It is refused while the
+editor has unsaved changes or the folder has uncommitted ones, since those would be lost, and the
+confirmation (a modal opened at window level, since one cannot open inside a menu) says so. Once
+it has run the tail of `finish_job` **reopens the project** from the restored files, coming back to
+the level that was open if the restored project still has it (`App::reopen_level`, which
+File > Open project consults once).
+
 ### Starting up
 
 Started with nothing named on the command line, the editor raises a **start-up prompt**
@@ -506,8 +590,8 @@ has changed, and once more on the way out (`shutdown`). A layout found in `./img
 else is taken over once, so nobody loses the one they had.
 
 **Which windows are open is the editor's half, and rides in the same file.** A panel being open is
-an App flag (`App::panels`, and the `open` of the Split tiles, Sprite sheets, Object animations and
-Weather windows, and `App::properties_window`), which ImGui never sees -- so ImGui's own file alone
+an App flag (`App::panels`, and the `open` of the Split tiles, Sprite sheets, Object animations,
+Weather and Version control windows, and `App::properties_window`), which ImGui never sees -- so ImGui's own file alone
 brings every closed panel back next session. A settings handler (one of the function pointers ImGui
 demands) writes them as a `[lvl][Windows]` section, `key=0|1`, one key per window. The keys are
 never renamed, and an unknown key or a malformed line is skipped, so a file from a build with more
@@ -2072,6 +2156,19 @@ one check to mark required:
   shape).
 - `//render`: tile colors, compose with seasons and overlays, size refusal, mini-preview, PNG export,
   one layer exported as a pixel per cell, a retired catalog entry drawing as nothing.
+- `//core:process_test`: both streams and the exit code captured, arguments never parsed by a shell,
+  extra environment replacing the inherited entry, stdin empty so nothing waits on it, output past
+  the limit dropped and reported, a missing program and a too-small arena both a `Status`, and a
+  cancel ending the program and the child it started.
+- `//vcs:git_test`: porcelain-v2 status (branch, upstream, ahead/behind, modified, renamed with a
+  space in the path, conflicted and untracked entries, paths taken relative to the project's place
+  in the repository, a new repository, a detached head, the change cap), log records (a separator in
+  the subject), remotes by their fetch URL, a full destination a `Status`, options refused from user
+  text; and against the installed git (skipped without one): a folder in no repository, a commit
+  from a project inside a larger repository leaving the code outside it uncommitted and still
+  staged, `artifacts/` left out, a push setting an upstream and then following it to a bare remote,
+  and a restore refused over uncommitted work, then putting the files back as a change to commit
+  with the history untouched.
 - `//editor:jobs_test` (atlas loading: a large atlas with small worker arenas; too little job or asset
   memory reported per atlas; a level saved and loaded through `JobMemory` whose layers exceed a
   worker's scratch; a rescan reading every member with only one resident and reporting one it cannot
@@ -2187,7 +2284,17 @@ a layer written to the project's artifacts folder as a PNG; an atlas chosen from
   its button opens it with, and nothing open before it; the UI layout (closing a window marking
   it changed, the file written to the user's config with ImGui's docking and windows and which of
   them are open, that section read back as loading reads it, and View > Reset layout re-docking
-  the Log window and putting the default windows back); then "Save and quit"
+  the Log window and putting the default windows back);
+  File > New with the project open (the
+  suggested name no member's, unsaved changes raising the prompt before anything is replaced, and
+  the new level then a member written into `levels/` in project scope, listed by the manifest on
+  disk beside the tilesets, with the project's tilesets and decoded atlases kept); version control
+  through the window's own commands (skipped, and saying so, without git or inside someone's
+  checkout): the project folder made a repository with `artifacts/` left out, every file committed,
+  a bare repository beside it added as the remote and pushed to with an upstream set, a level save
+  showing that file and only it as changed and committed, the first version restored -- the project
+  reopened on the level that was open, holding what that version held, the history untouched and
+  the restore a change to commit -- then committed and pushed; then "Save and quit"
   ends the session. It requires no
   errors logged; the final frame and exports are kept as test outputs. The script gives the
   session a config folder of its own (`XDG_CONFIG_HOME`), checks the layout was written there and

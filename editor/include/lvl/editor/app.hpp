@@ -37,6 +37,7 @@
 #include "lvl/procgen/watershed.hpp"
 #include "lvl/project/paths.hpp"
 #include "lvl/render/compose.hpp"
+#include "lvl/vcs/git.hpp"
 
 namespace lvl::editor
 {
@@ -72,6 +73,8 @@ struct Memory
   memory::Arena split;
   /// Decoded sprite atlases, kept between frames while a sheet is being edited (see SpriteAssets)
   memory::Arena sprites;
+  /// The project's version history as last read, kept between frames (see VersionWindow)
+  memory::Arena vcs;
   memory::Arena jobs;
 };
 
@@ -419,6 +422,42 @@ struct SpriteWindow
  * The grid is the 15 actions down by the 8 directions across (or the 5 activity states, for a
  * static object), and the selected cell's own fields sit beside it rather than as more columns.
  */
+/**
+ * @brief The Version control window: the project folder's history, kept in git
+ *
+ * The snapshot is read synchronously -- a status, a log and the remotes, a few small processes --
+ * whenever the window is drawn while <code>stale</code>, and kept in <code>Memory::vcs</code>
+ * between frames. Anything that writes to the project folder or the repository marks it stale, so
+ * it is never more than a frame behind what the editor itself did. Changing the history is a
+ * GitJob, since a push waits on the network.
+ */
+struct VersionWindow
+{
+  bool open = false;
+  /// Re-read the history before it is next drawn
+  bool stale = true;
+  /// The project folder the snapshot is of; a different one makes it stale
+  Path root;
+  /// Arrays in Memory::vcs
+  vcs::Snapshot snapshot;
+  /// Why the last read failed, if it did
+  Status status;
+  /// What the next version is to be called
+  FixedString<2048> message;
+  /// The remote added from the window
+  Name remote_name = "origin";
+  Path remote_url;
+  /// Leave artifacts/ out of a repository made here
+  bool ignore_artifacts = true;
+  /// Which commit of the history is chosen, if any
+  std::size_t selected = static_cast<std::size_t>(-1);
+  /// A restore waiting on its confirmation: the commit's hash, empty when none is
+  FixedString<41> restore;
+  FixedString<160> restore_subject;
+  /// Reopen the project once the job in flight has finished (a restore rewrote its files)
+  bool reopen_after_job = false;
+};
+
 /**
  * @brief The Weather window's own state
  *
@@ -903,6 +942,14 @@ struct App
   AnimationWindow animation;
   /// The Weather window
   WeatherWindow weather;
+  VersionWindow version;
+  /**
+   * @brief The member Open project should open first, rather than the project's first member
+   *
+   * Set by a restore, which reopens the project it rewrote: the level that was open is what the user
+   * was looking at, so it is what comes back if it still exists. Cleared once used.
+   */
+  Name reopen_level;
   /// The marker type being typed into the Objects panel, to add to the project's list
   Name new_marker_type;
   /// Which animation cycle, and which frame of it, the Tilesets panel's arrows move. The order a
@@ -1041,6 +1088,14 @@ struct App
   std::size_t switch_to = static_cast<std::size_t>(-1);
   /// Switch once the save in flight succeeds (as exit_after_save does for quitting)
   bool switch_after_save = false;
+  /**
+   * @brief A new level is waiting on the unsaved-changes prompt, in place of a member to switch to
+   *
+   * Starting a new level replaces the open document just as switching does, so it goes through the
+   * same prompt; <code>new_settings</code> is what the New level dialog asked for.
+   */
+  bool new_after_save = false;
+  level::Settings new_settings;
   /// Exit once the level save in progress (or about to be chosen in the save dialog) succeeds
   bool exit_after_save = false;
   /// Scripted smoke test: drives generators, undo, save/load and exports through the UI code paths
@@ -1093,8 +1148,22 @@ void invalidate_view(App& app);
 /// Marks one layer's overlay (and the minimap) as needing an update
 void invalidate_layer(App& app, std::size_t layer);
 
-/// Starts a new empty level
+/**
+ * @brief Starts a new empty level that shares nothing with the open one
+ *
+ * The project is emptied with it and the manifest is forgotten, so the next save cannot write the
+ * empty project over the one on disk. A new level *in* the open project is request_new_level.
+ */
 void new_level(App& app, const level::Settings& settings);
+
+/**
+ * @brief What File > New does: a new member of the open project, or a bare level without one
+ *
+ * With a project open the project is kept and the level is saved into its levels/ folder at once,
+ * so it is listed as a member. The open level's unsaved changes go through the same prompt
+ * switching uses.
+ */
+void request_new_level(App& app, const level::Settings& settings);
 
 /// Reloads every tileset's atlas image into a fresh asset arena (in parallel)
 void reload_atlases(App& app);

@@ -195,3 +195,28 @@ cc_test(
         "@googletest//:gtest_main",
     ],
 )
+
+# Running another program (git) from an argument vector and capturing its output into an arena.
+cc_library(
+    name = "process",
+    srcs = ["src/process.cpp"],
+    hdrs = ["include/lvl/core/process.hpp"],
+    copts = LVL_COPTS,
+    strip_include_prefix = "include",
+    deps = [
+        ":jobs",
+        ":logging",
+        ":memory",
+    ],
+)
+
+cc_test(
+    name = "process_test",
+    size = "small",
+    srcs = ["test/process_test.cpp"],
+    copts = LVL_COPTS,
+    deps = [
+        ":process",
+        "@googletest//:gtest_main",
+    ],
+)
