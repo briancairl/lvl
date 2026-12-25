@@ -59,6 +59,7 @@ cc_library(
         "//project:model",
         "//project:paths",
         "//render",
+        "//vcs:git",
     ],
 )
 
@@ -82,6 +83,7 @@ cc_library(
         "src/split.cpp",
         "src/sprites.cpp",
         "src/weather.cpp",
+        "src/version.cpp",
         "src/viewport.cpp",
         "src/web.cpp",
     ],
@@ -107,6 +109,7 @@ cc_library(
         "//project:model",
         "//project:paths",
         "//render",
+        "//vcs:git",
         "@imgui",
         "@imgui//:backend_glfw_opengl3",
         "@imgui_file_dialog",

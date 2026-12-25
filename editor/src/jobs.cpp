@@ -498,4 +498,34 @@ void SplitTilesJob::run(jobs::Progress& progress)
   progress.advance();
 }
 
+void GitJob::run(jobs::Progress& progress)
+{
+  progress.reset(1);
+  memory::Arena& scratch = memory->general;
+  switch (operation)
+  {
+  case GitOperation::kInit:
+    progress.stage("Making a repository");
+    result = vcs::init(root.view(), ignore_artifacts, scratch);
+    break;
+  case GitOperation::kCommit:
+    progress.stage("Committing");
+    result = vcs::commit(root.view(), message.view(), scratch, &progress);
+    break;
+  case GitOperation::kPush:
+    progress.stage("Pushing");
+    result = vcs::push(root.view(), state, remote.view(), scratch, &progress, summary);
+    break;
+  case GitOperation::kAddRemote:
+    progress.stage("Adding a remote");
+    result = vcs::add_remote(root.view(), remote.view(), url.view(), scratch);
+    break;
+  case GitOperation::kRestore:
+    progress.stage("Restoring");
+    result = vcs::restore(root.view(), hash.view(), scratch, &progress);
+    break;
+  }
+  progress.advance();
+}
+
 }  // namespace lvl::editor

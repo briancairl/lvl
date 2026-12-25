@@ -388,8 +388,13 @@ void file_dialog(App& app)
     return;
   }
   dialog().Close();
-  // Cancelling the save dialog opened by "Save as... and quit" cancels quitting
+  // Cancelling the save dialog opened by "Save as... and quit" cancels quitting, and the one opened
+  // by "Save as... and switch" cancels the switch (or the new level) -- left armed, the next save the
+  // user made for any reason would replace the document under them
   app.exit_after_save = false;
+  app.switch_after_save = false;
+  app.switch_to = project::kNoLevel;
+  app.new_after_save = false;
 }
 
 bool file_dialog_open() { return dialog().IsOpened(kKey); }

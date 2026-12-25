@@ -18,6 +18,11 @@ cd "${TEST_TMPDIR:-$(mktemp -d)}"
 # so a run by hand neither reads the user's layout nor overwrites it
 export XDG_CONFIG_HOME="${PWD}/config"
 rm -rf "${XDG_CONFIG_HOME}"
+# The session commits and pushes the project it built (to a bare repository beside it), so git needs
+# an identity -- and none of this machine's own git configuration, which is not the test's to read
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+export GIT_AUTHOR_NAME="lvl smoke" GIT_AUTHOR_EMAIL="smoke@example.com"
+export GIT_COMMITTER_NAME="lvl smoke" GIT_COMMITTER_EMAIL="smoke@example.com"
 RUN=("${BINARY}" --smoke --frames=2000 --hidden --memory=256 --screenshot=final.png)
 if [[ -z "${DISPLAY:-}" ]]; then
   RUN=(xvfb-run -a -s "-screen 0 1600x900x24" "${RUN[@]}")
@@ -32,13 +37,13 @@ grep -v "(Debug:" "${LOG}" || true
 fail() { echo "FAIL: $1"; exit 1; }
 grep -q "Smoke test complete" "${LOG}" || fail "smoke session did not complete"
 grep -q "Exited cleanly" "${LOG}" || fail "no clean exit"
-# The session ends through "Save and quit": the open level -- by then the member that "Save and
-# switch" switched to -- is saved on the way out. Matched from "Smoke test complete" onwards
+# The session ends through "Save and quit": the open level -- by then the member File > New made in
+# the project, after "Save and switch" switched to demo -- is saved on the way out. Matched from "Smoke test complete" onwards
 # rather than in the last few lines, because saving a level into the tree can CHANGE THE INDEX
 # and the manifest is then written after it, taking its tilesets, rules and scatter profiles with
 # it. That is the documented behaviour, so a fixed-size tail makes this fail whenever the final
 # save happens to record something.
-sed -n '/Smoke test complete/,$p' "${LOG}" | grep -q "Saved level 'smoke_project/levels/demo.json'" ||
+sed -n '/Smoke test complete/,$p' "${LOG}" | grep -q "Saved level 'smoke_project/levels/smoke_new.json'" ||
   fail "did not save before quitting"
 if grep -q "(Error:" "${LOG}"; then fail "errors were logged"; fi
 for f in lvl_demo_atlas.png smoke.json smoke.lvlb smoke.png smoke_preview.png smoke.tileset.json smoke.wfc.json \
@@ -60,7 +65,8 @@ if grep -q '^  "tilesets"' smoke_project/levels/demo.json; then
   fail "a member level was saved standalone, not in project scope"
 fi
 # The UI layout is kept in the user's config, not in the working directory, and says which windows
-# were open as the session left them (the last smoke step closes the mini-preview and opens Weather)
+# were open as the session left them (the layout steps close the mini-preview and open Weather, and
+# nothing after them changes either)
 LAYOUT="${XDG_CONFIG_HOME}/lvl/layout.ini"
 [[ -s "${LAYOUT}" ]] || fail "the UI layout was not written to the user's config"
 [[ ! -e imgui.ini ]] || fail "ImGui wrote its own imgui.ini into the working directory"

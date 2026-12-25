@@ -37,6 +37,10 @@ namespace lvl::editor
 namespace
 {
 
+constexpr ImVec4 kErrorColor{1.0F, 0.45F, 0.4F, 1.0F};
+/// The browser has no processes to run git in, so the window is not offered there
+constexpr bool vcs_ui = !web::kAvailable;
+
 /// Fractions of the total memory given to each arena
 void reserve_memory(App& app)
 {
@@ -56,6 +60,8 @@ void reserve_memory(App& app)
   memory::push(m.root, m.split, total / 100 * 1, "split");
   // Sprite atlases, decoded on demand while a sprite window is open (see kResidentSpriteAtlases)
   memory::push(m.root, m.sprites, total / 100 * 5, "sprites");
+  // The version history the Version control window shows: names and short lines of text
+  memory::push(m.root, m.vcs, total / 1000 * 4, "vcs");
   memory::push(m.root, m.jobs, "jobs");
   LVL_LOG_INFO() << "Reserved " << memory::Bytes{total} << " for the editor";
 }
@@ -223,6 +229,98 @@ void refresh_level_entry(App& app, std::string_view file, bool* index_changed = 
   }
 }
 
+/// Makes <code>name</code> one no member of <code>project</code> already has ("untitled" -> "untitled-2")
+void unique_level_name(const project::Project& project, Name& name)
+{
+  if (name.empty())
+  {
+    name.assign("untitled");
+  }
+  const Name base = name;
+  for (int n = 2; project::find_level(project, name.view()) != project::kNoLevel and n < 1000; ++n)
+  {
+    name.assign(format<Name::capacity() + 1>("%s-%d", base.c_str(), n));
+  }
+}
+
+/**
+ * @brief Where a new member level named <code>name</code> is written, relative to the project root
+ *
+ * <code>levels/&lt;name&gt;.json</code>, or <code>-2</code>, <code>-3</code>... after it when a file of
+ * that name is already there: the file might belong to a level the index does not list, and creating
+ * a level must never overwrite one.
+ */
+Status new_member_file(const project::Project& project, std::string_view name, Path& out)
+{
+  for (int n = 1; n < 1000; ++n)
+  {
+    // Copied out, since format's buffer is shared by every later call of that size
+    const FixedString<Name::capacity() + 8> stem{
+      (n == 1)
+        ? std::string_view{name}
+        : std::string_view{format<Name::capacity() + 8>("%.*s-%d", static_cast<int>(name.size()), name.data(), n)}};
+    LVL_RETURN_IF_ERROR(project::project_file(project::Folder::kLevels, stem.view(), ".json", out));
+    Path absolute;
+    LVL_RETURN_IF_ERROR(project::resolve(project.root.view(), out.view(), absolute));
+    if (!file::exists(absolute.c_str()) and project::find_level_by_file(project, out.view()) == project::kNoLevel)
+    {
+      return Status::okay();
+    }
+  }
+  return Status::error("no free file name for '%.*s' in levels/", static_cast<int>(name.size()), name.data());
+}
+
+/**
+ * @brief Replaces the open level with a new, empty member of the open project
+ *
+ * The project is what the level draws on, so it stays exactly as it is -- tilesets, atlases,
+ * catalogs, rule sets and the other members -- and the new level carries on with the rule set the
+ * last one used. It is saved into levels/ at once: saving into the tree is what makes a level a
+ * member, and finish_job then rewrites the manifest because the index has grown.
+ */
+void new_member_level(App& app, const level::Settings& settings)
+{
+  Path relative;
+  Path absolute;
+  if (Status s = new_member_file(*app.project, settings.name.view(), relative); !s.ok)
+  {
+    report(app, s);
+    return;
+  }
+  if (Status s = project::resolve(app.project->root.view(), relative.view(), absolute); !s.ok)
+  {
+    report(app, s);
+    return;
+  }
+  const Name rules = app.level->rules;
+  level::create_default(*app.level, settings);
+  app.level->rules = rules;
+  app.undo.clear();
+  app.path.clear();
+  app.modified = false;
+  app.layer = 1;
+  app.entity = level::kNullEntity;
+  app.view.fit = true;
+  app.view.season = 0;
+  // The overlay textures and the mini-preview describe the level that was open
+  invalidate_view(app);
+  update_title(app);
+  file_action(app, FileAction::kSaveLevel, absolute.c_str());
+}
+
+/// Creates the level the New level prompt asked for: a member of the open project, or a bare level
+void create_new_level(App& app, const level::Settings& settings)
+{
+  if (app.project_path.empty())
+  {
+    new_level(app, settings);
+  }
+  else
+  {
+    new_member_level(app, settings);
+  }
+}
+
 /**
  * @brief Finds the project folder that holds <code>path</code>, if any
  *
@@ -326,6 +424,7 @@ void finish_job(App& app)
         app.exit_after_save = false;
         app.switch_after_save = false;
         app.switch_to = project::kNoLevel;
+        app.new_after_save = false;
         report(app, job.result);
       },
       [&app](jobs::Background<LoadLevelJob>& bg) {
@@ -581,6 +680,37 @@ void finish_job(App& app)
         app.reload_atlases_after_job = true;
         LVL_LOG_INFO_FMT("Split the ground out of %zu tile(s) into %s", job.split_count, job.path.c_str());
       },
+      [&app](jobs::Background<GitJob>& bg) {
+        auto& job = bg.job();
+        if (!job.result.ok)
+        {
+          report(app, job.result);
+          return;
+        }
+        switch (job.operation)
+        {
+        case GitOperation::kInit:
+          LVL_LOG_INFO() << "Started version control in '" << job.root << "'";
+          break;
+        case GitOperation::kCommit:
+          LVL_LOG_INFO() << "Committed a version: " << job.message.view().substr(0, job.message.view().find('\n'));
+          app.version.message.clear();
+          break;
+        case GitOperation::kPush:
+          LVL_LOG_INFO() << "Pushed " << job.summary;
+          break;
+        case GitOperation::kAddRemote:
+          LVL_LOG_INFO() << "Added remote '" << job.remote << "' (" << job.url << ")";
+          app.version.remote_url.clear();
+          break;
+        case GitOperation::kRestore:
+          LVL_LOG_INFO() << "Restored the project's files to " << job.hash.view().substr(0, 7);
+          // The files under the open project are not the ones it was read from any more. Reopening
+          // needs the job slot, so it waits for the tail.
+          app.version.reopen_after_job = true;
+          break;
+        }
+      },
     },
     app.job);
   app.job.emplace<std::monostate>();
@@ -609,6 +739,23 @@ void finish_job(App& app)
     app.switch_after_save = false;
     switch_to_level(app, index);
   }
+  if (app.switch_after_save and app.new_after_save)
+  {
+    app.switch_after_save = false;
+    app.new_after_save = false;
+    create_new_level(app, app.new_settings);
+  }
+  if (app.version.reopen_after_job)
+  {
+    // A restore rewrote the project's files: read them back, coming back to the level that was open
+    // if the restored project still has it
+    app.version.reopen_after_job = false;
+    app.reopen_level = app.level->settings.name;
+    const Path manifest = app.project_path;
+    file_action(app, FileAction::kOpenProject, manifest.c_str());
+  }
+  // Whatever the job was, it may have written into the project folder
+  app.version.stale = true;
   update_title(app);
 }
 
@@ -772,9 +919,12 @@ void exit_prompt(App& app)
   {
     return;
   }
-  const bool switching = app.switch_to != project::kNoLevel;
+  const bool switching = app.switch_to != project::kNoLevel or app.new_after_save;
   ImGui::Text("'%s' has unsaved changes.", app.path.empty() ? app.level->settings.name.c_str() : app.path.c_str());
-  ImGui::TextUnformatted(switching ? "Save them before opening the other level?" : "Save them before quitting?");
+  ImGui::TextUnformatted(
+    !switching             ? "Save them before quitting?"
+      : app.new_after_save ? "Save them before starting a new level?"
+                           : "Save them before opening the other level?");
   ImGui::Spacing();
   const char* save_label = switching ? (app.path.empty() ? "Save as... and switch" : "Save and switch")
                                      : (app.path.empty() ? "Save as... and quit" : "Save and quit");
@@ -795,7 +945,13 @@ void exit_prompt(App& app)
   {
     ImGui::CloseCurrentPopup();
     app.confirm_exit = false;
-    if (switching)
+    if (switching and app.new_after_save)
+    {
+      app.new_after_save = false;
+      app.modified = false;
+      create_new_level(app, app.new_settings);
+    }
+    else if (switching)
     {
       const std::size_t index = app.switch_to;
       app.switch_to = project::kNoLevel;
@@ -813,6 +969,7 @@ void exit_prompt(App& app)
     ImGui::CloseCurrentPopup();
     app.confirm_exit = false;
     app.switch_to = project::kNoLevel;
+    app.new_after_save = false;
   }
   ImGui::EndPopup();
 }
@@ -1224,6 +1381,11 @@ void new_level_popup(App& app, bool open)
   if (open)
   {
     settings = level::Settings{};
+    // A member is addressed by name, so the default must not already be one
+    if (!app.project_path.empty())
+    {
+      unique_level_name(*app.project, settings.name);
+    }
     ImGui::OpenPopup("New level");
   }
   if (ImGui::BeginPopupModal("New level", nullptr, ImGuiWindowFlags_AlwaysAutoResize))
@@ -1240,11 +1402,40 @@ void new_level_popup(App& app, bool open)
     settings.extents.height = std::clamp(settings.extents.height, 1, 4096);
     settings.cell_width = std::clamp(settings.cell_width, 1, 512);
     settings.cell_height = std::clamp(settings.cell_height, 1, 512);
+
+    // With a project open the level joins it: it keeps the project's tilesets, catalogs and rules,
+    // and is written into levels/ straight away so the project lists it
+    bool can_create = true;
+    if (!app.project_path.empty())
+    {
+      Path file;
+      if (settings.name.empty())
+      {
+        can_create = false;
+        ImGui::TextColored(kErrorColor, "A member level needs a name.");
+      }
+      else if (project::find_level(*app.project, settings.name.view()) != project::kNoLevel)
+      {
+        can_create = false;
+        ImGui::TextColored(kErrorColor, "'%s' is already a level of this project.", settings.name.c_str());
+      }
+      else if (const Status s = new_member_file(*app.project, settings.name.view(), file); !s.ok)
+      {
+        can_create = false;
+        ImGui::TextColored(kErrorColor, "%s", s.message.c_str());
+      }
+      else
+      {
+        ImGui::TextDisabled("Joins project '%s' as %s", app.project->name.c_str(), file.c_str());
+      }
+    }
+    ImGui::BeginDisabled(!can_create);
     if (ImGui::Button("Create"))
     {
-      new_level(app, settings);
+      request_new_level(app, settings);
       ImGui::CloseCurrentPopup();
     }
+    ImGui::EndDisabled();
     ImGui::SameLine();
     if (ImGui::Button("Cancel"))
     {
@@ -1286,6 +1477,8 @@ void resize_popup(App& app, bool open)
 }
 
 }  // namespace
+
+void save_open(App& app) { save(app); }
 
 void refresh_semantics(App& app)
 {
@@ -1615,6 +1808,15 @@ void main_menu(App& app)
       {
         open_file_dialog(app, FileAction::kSaveProjectAs);
       }
+      if constexpr (vcs_ui)
+      {
+        if (ImGui::MenuItem("Version control...", nullptr, false, !app.project_path.empty()))
+        {
+          app.version.open = true;
+          app.version.stale = true;
+          ImGui::SetWindowFocus("Version control");
+        }
+      }
       if (ImGui::MenuItem(
             "Compact catalogs",
             nullptr,
@@ -1775,6 +1977,14 @@ void main_menu(App& app)
       ImGui::MenuItem("Object animations", nullptr, &app.animation.open);
       ImGui::MenuItem("Weather", nullptr, &app.weather.open);
       ImGui::SetItemTooltip("The full-screen effects this project draws, and the patterns a region follows");
+      if constexpr (vcs_ui)
+      {
+        if (ImGui::MenuItem("Version control", nullptr, &app.version.open) and app.version.open)
+        {
+          app.version.stale = true;
+        }
+        ImGui::SetItemTooltip("The project folder's history, kept in git: commit, push and restore versions");
+      }
       ImGui::MenuItem("Tile metadata", nullptr, &app.panels.tile_meta);
       ImGui::MenuItem("Catalogs & seasons", nullptr, &app.panels.catalogs);
       ImGui::MenuItem("Project", nullptr, &app.panels.project);
@@ -1863,6 +2073,9 @@ std::size_t smoke_opaque_pixels(const App& app, level::TileIndex tile)
   }
   return count;
 }
+
+/// The first scripted step after the version control ones, which a machine without git skips to
+constexpr int kSmokeAfterVersionControl = 108;
 
 /// One scripted action per idle frame (see App::smoke); closes the editor when done
 void smoke(App& app)
@@ -5121,6 +5334,258 @@ void smoke(App& app)
     app.weather.open = true;
     break;
   }
+  case 96: {
+    // File > New with a project open makes a new member of that project, rather than an empty
+    // project that the next save writes over the manifest. The default name already steers clear of
+    // the members the project has.
+    project::Project& pr = *app.project;
+    if (app.project_path.empty() or pr.tilesets.empty())
+    {
+      report(app, Status::error("the scripted session should have a project with tilesets open by now"));
+      break;
+    }
+    Name suggested{pr.levels.front().name.view()};
+    unique_level_name(pr, suggested);
+    if (project::find_level(pr, suggested.view()) != project::kNoLevel)
+    {
+      report(app, Status::error("the suggested name for a new level is already a member's"));
+    }
+    app.smoke_check.tilesets = pr.tilesets.size();
+    app.smoke_check.semantics = pr.levels.size();
+    app.smoke_check.project_path.assign(app.project_path.view());
+    // Unsaved changes in the open level go through the prompt switching uses, before anything is
+    // replaced; the session answers it with "Discard", which is the branch exit_prompt takes
+    app.modified = true;
+    const level::Settings settings{.name = "smoke_new", .extents = {24, 16}};
+    request_new_level(app, settings);
+    if (!app.confirm_exit or !app.new_after_save or app.level->settings.name == settings.name)
+    {
+      report(app, Status::error("a new level replaced unsaved changes without asking"));
+      break;
+    }
+    app.confirm_exit = false;
+    app.new_after_save = false;
+    app.modified = false;
+    create_new_level(app, app.new_settings);
+    break;
+  }
+  case 97: {
+    // The save the new level started has run: the project is the one that was open, with what it
+    // had, and the new level is a member written into levels/ in project scope -- and the manifest
+    // on disk already says so, so the association survives without another Ctrl+S
+    const project::Project& pr = *app.project;
+    if (app.project_path != app.smoke_check.project_path or pr.tilesets.size() != app.smoke_check.tilesets)
+    {
+      report(app, Status::error("a new level did not keep the project it was made in"));
+      break;
+    }
+    if (app.assets.textures[0].id == 0)
+    {
+      report(app, Status::error("a new member level threw away the project's decoded atlases"));
+    }
+    const std::size_t member = project::find_level(pr, "smoke_new");
+    if (member == project::kNoLevel or pr.levels.size() != app.smoke_check.semantics + 1)
+    {
+      report(app, Status::error("a new level in a project did not become one of its members"));
+      break;
+    }
+    if (pr.levels[member].file.view() != "levels/smoke_new.json" or app.modified or app.path.empty())
+    {
+      report(app, Status::error("a new member level was not saved into levels/"));
+    }
+    memory::Scope scope{app.memory.frame};
+    char* text = nullptr;
+    std::size_t size = 0;
+    if (const Status read = file::read(app.project_path.c_str(), app.memory.frame, text, size); !read.ok)
+    {
+      report(app, read);
+      break;
+    }
+    const std::string_view manifest{text, size};
+    if (
+      manifest.find("levels/smoke_new.json") == std::string_view::npos or
+      manifest.find("\"tilesets\"") == std::string_view::npos)
+    {
+      report(app, Status::error("the manifest on disk does not list the new member beside the tilesets"));
+    }
+    if (const Status read = file::read(app.path.c_str(), app.memory.frame, text, size); !read.ok)
+    {
+      report(app, read);
+      break;
+    }
+    if (std::string_view{text, size}.find("\"tilesets\"") != std::string_view::npos)
+    {
+      report(app, Status::error("a new member level was written standalone"));
+    }
+    break;
+  }
+  case 98: {
+    // Version control, through the window's own commands. The project folder is not in a repository
+    // yet -- unless the session is running inside someone's checkout, whose history is not the
+    // test's to write to, or on a machine with no git: either way the steps are skipped, and say so.
+    app.version.open = true;
+    refresh_version(app);
+    const vcs::Snapshot& s = app.version.snapshot;
+    if (!s.git or s.repository)
+    {
+      LVL_LOG_INFO() << "Smoke: skipping version control (" << (s.git ? "already inside a repository" : "no git")
+                     << ")";
+      app.version.open = false;
+      app.smoke_step = kSmokeAfterVersionControl;
+      break;
+    }
+    app.version.ignore_artifacts = true;
+    init_version(app);
+    break;
+  }
+  case 99: {
+    const ImGuiWindow* win = ImGui::FindWindowByName("Version control");
+    if (win == nullptr or !win->Active)
+    {
+      report(app, Status::error("the version control window is not on screen"));
+      break;
+    }
+    refresh_version(app);
+    const vcs::Snapshot& s = app.version.snapshot;
+    if (!s.repository or !s.initial or !s.prefix.empty())
+    {
+      report(app, Status::error("starting version control did not make the project folder a repository"));
+      break;
+    }
+    bool manifest = false;
+    bool member = false;
+    for (std::size_t i = 0; i < s.change_count; ++i)
+    {
+      manifest = manifest or s.changes[i].path.view() == "project.json";
+      member = member or s.changes[i].path.view() == "levels/smoke_new.json";
+      if (s.changes[i].path.view().substr(0, 10) == "artifacts/")
+      {
+        report(app, Status::error("the artifacts folder was not left out of the history"));
+      }
+    }
+    if (!manifest or !member)
+    {
+      report(app, Status::error("the project's files are not listed as changes to commit"));
+      break;
+    }
+    app.version.message.assign("First version of the smoke project");
+    commit_version(app);
+    break;
+  }
+  case 100: {
+    refresh_version(app);
+    const vcs::Snapshot& s = app.version.snapshot;
+    if (s.commit_count != 1 or s.change_count != 0 or !app.version.message.empty())
+    {
+      report(app, Status::error("committing did not make one version of every change"));
+      break;
+    }
+    // A remote on the local disk, beside the project, stands in for GitHub
+    if (const Status made = vcs::init_bare("smoke_remote.git", app.memory.frame); !made.ok)
+    {
+      report(app, made);
+      break;
+    }
+    app.version.remote_name.assign("origin");
+    app.version.remote_url.assign("../smoke_remote.git");
+    add_version_remote(app);
+    break;
+  }
+  case 101: {
+    refresh_version(app);
+    const vcs::Snapshot& s = app.version.snapshot;
+    if (s.remote_count != 1 or !s.upstream.empty())
+    {
+      report(app, Status::error("adding a remote did not leave one remote and no upstream yet"));
+      break;
+    }
+    push_version(app);
+    break;
+  }
+  case 102: {
+    refresh_version(app);
+    const vcs::Snapshot& s = app.version.snapshot;
+    if (s.upstream.empty() or s.ahead != 0)
+    {
+      report(app, Status::error("the first push did not set an upstream and send the version"));
+      break;
+    }
+    // Something worth a second version: the level's seed, saved the way Ctrl+S saves
+    app.smoke_check.semantics = static_cast<std::size_t>(app.level->settings.seed);
+    app.level->settings.seed += 1000;
+    app.modified = true;
+    save_open(app);
+    break;
+  }
+  case 103: {
+    refresh_version(app);
+    const vcs::Snapshot& s = app.version.snapshot;
+    if (s.change_count != 1 or s.changes[0].path.view() != "levels/smoke_new.json")
+    {
+      report(app, Status::error("saving the level did not show it, and only it, as changed"));
+      break;
+    }
+    app.version.message.assign("Reseed the new level");
+    commit_version(app);
+    break;
+  }
+  case 104: {
+    refresh_version(app);
+    const vcs::Snapshot& s = app.version.snapshot;
+    if (s.commit_count != 2 or s.ahead != 1)
+    {
+      report(app, Status::error("the second version is not one ahead of the remote"));
+      break;
+    }
+    // Back to the first version: the files are put back and the project reopened from them, on the
+    // level that was open
+    app.version.restore = s.commits[1].hash;
+    restore_version(app);
+    break;
+  }
+  case 105: {
+    if (app.level->settings.name.view() != "smoke_new" or app.project_path != app.smoke_check.project_path)
+    {
+      report(app, Status::error("restoring a version did not reopen the project on the level that was open"));
+      break;
+    }
+    if (app.level->settings.seed != app.smoke_check.semantics or app.modified)
+    {
+      report(app, Status::error("the reopened level is not the one the restored version holds"));
+      break;
+    }
+    refresh_version(app);
+    const vcs::Snapshot& s = app.version.snapshot;
+    // The history is untouched; the restore is a change waiting to be committed
+    if (s.commit_count != 2 or s.change_count != 1)
+    {
+      report(app, Status::error("a restore rewrote the history rather than leaving a change to commit"));
+      break;
+    }
+    app.version.message.assign("Back to the first seed");
+    commit_version(app);
+    break;
+  }
+  case 106: {
+    refresh_version(app);
+    const vcs::Snapshot& s = app.version.snapshot;
+    if (s.commit_count != 3 or s.change_count != 0 or s.ahead != 2)
+    {
+      report(app, Status::error("the restore was not committed as a third version"));
+      break;
+    }
+    push_version(app);
+    break;
+  }
+  case 107: {
+    refresh_version(app);
+    if (app.version.snapshot.ahead != 0)
+    {
+      report(app, Status::error("pushing to the upstream left versions behind"));
+    }
+    app.version.open = false;
+    break;
+  }
   default:
     // Finish through "Save and quit": the editor exits once the save succeeds
     LVL_LOG_INFO() << "Smoke test complete";
@@ -5206,8 +5671,12 @@ void invalidate_layer(App& app, std::size_t layer)
 
 void new_level(App& app, const level::Settings& settings)
 {
-  // The new level shares nothing with the old one, so its project starts empty too
+  // The new level shares nothing with the old one, so its project starts empty too -- and it is not
+  // the project on disk any more. Keeping its manifest named here is what had the next Ctrl+S write
+  // this empty project over it, losing its tilesets, catalogs, rules and member index.
   project::reset(*app.project);
+  app.project_path.clear();
+  app.project_modified = false;
   release_sprite_atlases(app);
   app.sprite.sheet = 0;
   app.sprite.sequence = 0;
@@ -5409,6 +5878,7 @@ void frame(App& app)
   sprite_window(app);
   animation_window(app);
   weather_window(app);
+  version_window(app);
   if (kWfcUi and app.panels.neighbors)
   {
     neighbors_window(app);
@@ -5471,6 +5941,19 @@ void request_switch(App& app, std::size_t index)
   }
   // The same prompt quitting uses: the open document is about to be replaced either way
   app.switch_to = index;
+  app.confirm_exit = true;
+}
+
+void request_new_level(App& app, const level::Settings& settings)
+{
+  if (!app.modified)
+  {
+    create_new_level(app, settings);
+    return;
+  }
+  // The same prompt switching uses: the open document is about to be replaced
+  app.new_settings = settings;
+  app.new_after_save = true;
   app.confirm_exit = true;
 }
 
@@ -5679,8 +6162,11 @@ void file_action(App& app, FileAction action, const char* path)
       }
       else
       {
-        switch_to_level(app, 0, true);
+        // A reopen comes back to the level that was open, if the project still has it
+        const std::size_t first = project::find_level(*app.project, app.reopen_level.view());
+        switch_to_level(app, (first == project::kNoLevel) ? 0 : first, true);
       }
+      app.reopen_level.clear();
     }
     break;
   case FileAction::kSaveProjectAs:
@@ -5690,6 +6176,8 @@ void file_action(App& app, FileAction action, const char* path)
       {
         app.project_path.assign(path);
         app.project_modified = false;
+        // What the Version control window lists as changed has just changed
+        app.version.stale = true;
       }
       return s;
     });

@@ -15,6 +15,7 @@
 // C++ Standard Library
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <variant>
 
 // LVL
@@ -30,6 +31,7 @@
 #include "lvl/procgen/wfc.hpp"
 #include "lvl/project/project.hpp"
 #include "lvl/render/compose.hpp"
+#include "lvl/vcs/git.hpp"
 
 namespace lvl::editor
 {
@@ -359,6 +361,48 @@ struct SplitTilesJob
   void run(jobs::Progress& progress);
 };
 
+/// What a GitJob does to the project's repository
+enum class GitOperation : std::uint8_t
+{
+  kInit,
+  kCommit,
+  kPush,
+  kAddRemote,
+  kRestore,
+};
+
+/**
+ * @brief One change to the project's version history (see vcs/git.hpp)
+ *
+ * A job, unlike reading the history, because these can take a while for reasons that have nothing
+ * to do with the project's size: a push waits on the network, a commit runs the user's hooks. The
+ * progress dialog's Cancel ends git and anything it started. The project folder is the job's input,
+ * not the document, so this reads nothing the UI thread could be changing.
+ */
+struct GitJob
+{
+  GitOperation operation = GitOperation::kCommit;
+  /// The project folder
+  Path root;
+  /// kCommit: what changed
+  FixedString<2048> message;
+  /// kInit: leave artifacts/ out of the history
+  bool ignore_artifacts = true;
+  /// kAddRemote: the remote to add; kPush: where to push a branch that has no upstream yet
+  Name remote;
+  Path url;
+  /// kPush: the branch's state when the push was asked for (its arrays are not used)
+  vcs::Snapshot state;
+  /// kRestore: the version to put the project's files back to
+  FixedString<41> hash;
+  JobMemory* memory = nullptr;
+  Status result;
+  /// What git said was done, for the log
+  FixedString<512> summary;
+
+  void run(jobs::Progress& progress);
+};
+
 using JobSlot = std::variant<
   std::monostate,
   jobs::Background<SaveLevelJob>,
@@ -370,6 +414,7 @@ using JobSlot = std::variant<
   jobs::Background<WfcJob>,
   jobs::Background<RescanProjectJob>,
   jobs::Background<CompactCatalogsJob>,
-  jobs::Background<SplitTilesJob>>;
+  jobs::Background<SplitTilesJob>,
+  jobs::Background<GitJob>>;
 
 }  // namespace lvl::editor

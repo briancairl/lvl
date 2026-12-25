@@ -338,6 +338,31 @@ void animation_window(App& app);
 /// The Weather window (View > Weather)
 void weather_window(App& app);
 
+/// The Version control window (View > Version control) -- see version.cpp
+void version_window(App& app);
+
+/// Re-reads the project folder's version history into the window (synchronously: a few small processes)
+void refresh_version(App& app);
+
+/**
+ * @name Version control commands
+ *
+ * What the window's buttons do, from what the window holds (its message, its remote fields, the
+ * version chosen to restore); each starts a GitJob. The scripted session calls these, so the code
+ * it exercises is the code a click runs.
+ * @{
+ */
+void init_version(App& app);
+void commit_version(App& app);
+void add_version_remote(App& app);
+void push_version(App& app);
+/// Restores <code>VersionWindow::restore</code>; refused while the editor has unsaved changes
+void restore_version(App& app);
+/** @} */
+
+/// What Ctrl+S does: the manifest (when there is a project folder), then the level
+void save_open(App& app);
+
 /// One axis of a weather effect's screen tiling: where the repeat starts, and where it stops
 struct WeatherSpan
 {
