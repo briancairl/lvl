@@ -1010,6 +1010,11 @@ struct App
   level::TerrainId terrain = 0;
   /// Height-step rules: the terrain being edited
   level::StepTerrainId step_terrain = 0;
+  /// Height-step rules: how a 6x3 palette block is read (which nine-slice is on the left)
+  level::StepOrder step_wide_order = level::StepOrder::kUpsFirst;
+  /// Height-step rules: how a 3x6 palette block is read (gft's alternating rows, or one nine-slice
+  /// over the other); the size alone cannot tell them apart
+  level::StepArrangement step_tall = {level::StepLayout::kStacked, level::StepOrder::kUpsFirst};
   /// What the last auto-tiled stroke did
   AutoTileStatus auto_tile_status;
 

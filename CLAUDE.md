@@ -840,13 +840,24 @@ level really owes the game is the **levels**, not the tiles.
   eight neighbors, so a half-painted stroke would draw cliffs the next cell takes away. Drawing
   also clears the `step <k>` layers of levels the cells have dropped out of, so lowering the top
   level leaves no cliffs standing.
-- **`level::StepType`** is the vocabulary: 18 tiles, in either of two block shapes
-  (`level::StepLayout`). Three across and six down is how gft's own sheets hold them, an *outward*
-  row and an *inward* row alternating; six across and three down is the same eighteen as two 3x3
-  blocks side by side, the step-ups on the left and the step-downs on the right, which is easier to
-  read off a tileset. Outward is the rim of ground standing above its neighbors (its edges, its
-  convex corners, and the flat middle); inward is where that rim turns back on itself around a
-  hole. The rules window draws its slots in whichever shape the palette selection is.
+- **`level::StepType`** is the vocabulary: 18 tiles, which are two nine-slices -- *outward* (the
+  step-ups: the rim of ground standing above its neighbors, its edges, its convex corners and the
+  flat middle) and *inward* (the step-downs: where that rim turns back on itself around a hole).
+  A tileset may lay them out in any of three shapes (`level::StepLayout`): three across and six
+  down with an outward row and an inward row alternating, which is how gft's own sheets hold them;
+  six across and three down with the two nine-slices side by side; or three across and six down
+  with one nine-slice over the other. `level::StepOrder` says which nine-slice comes first (left,
+  or on top), and the two together are a `level::StepArrangement`, which `step_type_at` and
+  `learn_step_layout` read a block through.
+
+  **The size of a block cannot say which arrangement it is** -- gft's alternating rows and one
+  nine-slice over the other are both 3x6, and either size may put the step-ups first or second --
+  so the rules window's Height steps tab has **toggles** for it: "Step-ups left / right" for a 6x3
+  block and "Alternating rows (gft) / Step-ups above / Step-ups beneath" for a 3x6 one
+  (`App::step_wide_order`, `App::step_tall`, read through `editor::step_arrangement`). gft's
+  alternating rows are offered only step-ups first, since that is the one order gft has. The
+  toggles follow the shape the slots are drawn in, so they can be set before a block is taken, and
+  the slots are drawn in that shape and order, so they sit as the tileset does.
 - **`level::step_type_of`** is gft's table, ported. Each neighbor is *level with*, *below* or *above*
   this cell, and the tile follows from the whole eight-neighbor pattern. Every one of gft's cases
   leaves the "a neighbor is above me" group empty, so the table reduces to a map from "which
@@ -2039,7 +2050,7 @@ one check to mark required:
   below it, precedence following the level's order and not the caller's list, a subset of the layers,
   the unmatched cells cleared or kept, no layers named at all, and the tile read as drawn in the
   season -- clearing a tileset's references, portals/paths/routes, WFC
-  rule learning, rules from a palette layout, a step terrain read from either block shape, batch
+  rule learning, rules from a palette layout, a step terrain read from either block shape and from every arrangement (alternating rows in either order, the nine-slices side by side or one over the other, step-ups first or second, and a block whose size is not the arrangement's refused), batch
   tile and constraint edits (scatter weight included), a tile group filed under a folder still found
   by name and keeping that folder when it is replaced, tile groups spanning one packed cell table
   (replaced by name, removed with the table compacted, holes and cells outside the footprint, a
@@ -2195,7 +2206,7 @@ one check to mark required:
   additive pass keeping a cell blocked by hand and the replacing one clearing it), a thirteen-tile
   terrain taken from one palette selection and painted (the
   auto-tiling tab), a masked fill (scattered over a height band, stable when re-run, weighted shares and a
-  weight of zero, and with the scatter off), a heightmap terraced, tidied and its steps drawn onto a layer per level (the
+  weight of zero, and with the scatter off), a step block read in each arrangement the Height steps toggles offer, through the lookup the tab uses, a heightmap terraced, tidied and its steps drawn onto a layer per level (the
   layers added by the cut itself, each holding its own ground and nothing below it, every cell's tile the one its level's shape calls for, nothing left that the tiles cannot express, no terrace left
   drawn hard against the one above it, the blocked cells the ones at the foot of
   a step, and redrawing changing nothing, then a square painted a level higher by hand through

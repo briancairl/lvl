@@ -75,17 +75,45 @@ enum class StepType : std::uint8_t
 inline constexpr std::size_t kStepTypeCount = 18;
 
 /**
- * @brief The two shapes a step terrain's eighteen tiles may be laid out in
+ * @brief The shapes a step terrain's eighteen tiles may be laid out in
  *
- * <code>kStacked</code> is how gft's own sheets hold them: three across and six down, an outward
- * row and an inward row alternating. <code>kSideBySide</code> is the same eighteen as two 3x3
- * blocks next to each other, six across and three down -- the step-ups on the left, the
- * step-downs on the right -- which is the easier one to read off a tileset.
+ * The eighteen are two nine-slices: the step-ups (outward: the rim of ground standing above its
+ * neighbors) and the step-downs (inward: that rim turned back on itself around a hole). A tileset
+ * may put them in any of three shapes:
+ *
+ * - <code>kStacked</code> is how gft's own sheets hold them: three across and six down, an
+ *   outward row and an inward row alternating.
+ * - <code>kSideBySide</code> is the two nine-slices next to each other, six across and three down.
+ * - <code>kOverUnder</code> is one nine-slice above the other, three across and six down -- the
+ *   same size as <code>kStacked</code>, so the size of a block cannot tell the two apart and the
+ *   user has to say which it is.
+ *
+ * Which nine-slice comes first (left, or top) is <code>StepOrder</code>.
  */
 enum class StepLayout : std::uint8_t
 {
   kStacked,
   kSideBySide,
+  kOverUnder,
+};
+
+/**
+ * @brief Which of the two nine-slices a block puts first: on the left, or on top
+ *
+ * In <code>kStacked</code> it is which kind of row comes first, so <code>kUpsFirst</code> is gft's
+ * own order.
+ */
+enum class StepOrder : std::uint8_t
+{
+  kUpsFirst,
+  kDownsFirst,
+};
+
+/// A block shape and the order its two nine-slices come in: everything needed to read one
+struct StepArrangement
+{
+  StepLayout layout = StepLayout::kStacked;
+  StepOrder order = StepOrder::kUpsFirst;
 };
 
 inline constexpr int kStackedWidth = 3;
@@ -93,7 +121,22 @@ inline constexpr int kStackedHeight = 6;
 inline constexpr int kSideBySideWidth = 6;
 inline constexpr int kSideBySideHeight = 3;
 
-/// The layout a block of this size is, or nothing if it is neither
+constexpr int step_block_width(StepLayout layout)
+{
+  return (layout == StepLayout::kSideBySide) ? kSideBySideWidth : kStackedWidth;
+}
+
+constexpr int step_block_height(StepLayout layout)
+{
+  return (layout == StepLayout::kSideBySide) ? kSideBySideHeight : kStackedHeight;
+}
+
+/**
+ * @brief The layout a block of this size is, or nothing if it is neither
+ *
+ * Three across and six down answers <code>kStacked</code>, since that is gft's order; the same size
+ * may equally be <code>kOverUnder</code>, which only the user can say.
+ */
 constexpr bool step_layout_of(int width, int height, StepLayout& out)
 {
   if (width == kStackedWidth and height == kStackedHeight)
@@ -110,21 +153,37 @@ constexpr bool step_layout_of(int width, int height, StepLayout& out)
 }
 
 /**
- * @brief Which of the eighteen tiles sits at (x, y) of a block in this layout
+ * @brief Which of the eighteen tiles sits at (x, y) of a block in this arrangement
  *
- * Stacked is simply read across and down. Side by side puts the outward rows (0, 2, 4 of the
- * stacked sheet) in the left 3x3 and the inward rows (1, 3, 5) in the right one, so each 3x3 reads
- * as a nine-slice of its own.
+ * Every shape is read as three things: which nine-slice the tile is in (outward rows 0, 2, 4 of
+ * <code>StepType</code>, or inward rows 1, 3, 5), and its row and column within that nine-slice.
+ * Stacked in gft's order is therefore simply read across and down.
  */
-constexpr std::size_t step_type_at(StepLayout layout, int x, int y)
+constexpr std::size_t step_type_at(StepArrangement arrangement, int x, int y)
 {
-  if (layout == StepLayout::kStacked)
+  int half = 0;
+  int row = y;
+  int column = x;
+  switch (arrangement.layout)
   {
-    return static_cast<std::size_t>(y * kStackedWidth + x);
+  case StepLayout::kStacked:
+    half = y % 2;
+    row = y / 2;
+    break;
+  case StepLayout::kSideBySide:
+    half = x / kStackedWidth;
+    column = x % kStackedWidth;
+    break;
+  case StepLayout::kOverUnder:
+    half = y / kSideBySideHeight;
+    row = y % kSideBySideHeight;
+    break;
   }
-  const int half = (x < kStackedWidth) ? 0 : 1;
-  const int column = x - half * kStackedWidth;
-  return static_cast<std::size_t>((y * 2 + half) * kStackedWidth + column);
+  if (arrangement.order == StepOrder::kDownsFirst)
+  {
+    half = 1 - half;
+  }
+  return static_cast<std::size_t>((row * 2 + half) * kStackedWidth + column);
 }
 
 /**
@@ -213,12 +272,18 @@ StepTerrainId step_terrain_at(const StepRules& rules, int level);
 StepTerrainId step_terrain_of(const StepRules& rules, TileRef tile);
 
 /**
- * @brief Reads a terrain's eighteen tiles out of one palette selection
+ * @brief Reads a terrain's eighteen tiles out of one palette selection, arranged as given
  *
- * The selection is either block shape (see <code>StepLayout</code>): three across and six down as
- * gft's sheets hold them, or six across and three down with the step-ups on the left and the
- * step-downs on the right. A block of any other shape is refused. Returns how many tiles were
- * taken (18, or 0).
+ * A selection whose size is not the arrangement's block size is refused and leaves the terrain
+ * alone. Returns how many tiles were taken (18, or 0).
+ */
+std::size_t learn_step_layout(StepTerrain& terrain, const Grid<TileRef>& layout, StepArrangement arrangement);
+
+/**
+ * @brief Reads a terrain's eighteen tiles out of one palette selection, arranged as its size says
+ *
+ * Three across and six down is read in gft's order, six across and three down with the step-ups on
+ * the left (see <code>step_layout_of</code>). A block of any other shape is refused.
  */
 std::size_t learn_step_layout(StepTerrain& terrain, const Grid<TileRef>& layout);
 

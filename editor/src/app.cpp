@@ -2686,6 +2686,55 @@ void smoke(App& app)
         rule_set(app).steps.terrains[level::add_step_terrain(rule_set(app).steps, "ground")];
       terrain.level_lo = 0;
       terrain.level_hi = 255;
+      // Every arrangement the Height steps tab's toggles offer, read through the lookup the tab
+      // uses: each block numbers its cells by position, so where the flat step-up middle came
+      // from says whether the toggle was honoured
+      {
+        struct Toggle
+        {
+          level::StepLayout shape;
+          level::StepOrder wide;
+          level::StepArrangement tall;
+          int flat_x;
+          int flat_y;
+          const char* what;
+        };
+        using level::StepArrangement;
+        using level::StepLayout;
+        using level::StepOrder;
+        static constexpr Toggle kToggles[] = {
+          {StepLayout::kSideBySide, StepOrder::kUpsFirst, {}, 1, 1, "step-ups left"},
+          {StepLayout::kSideBySide, StepOrder::kDownsFirst, {}, 4, 1, "step-ups right"},
+          {StepLayout::kStacked, {}, {StepLayout::kStacked, StepOrder::kUpsFirst}, 1, 2, "alternating rows"},
+          {StepLayout::kStacked, {}, {StepLayout::kOverUnder, StepOrder::kUpsFirst}, 1, 1, "step-ups above"},
+          {StepLayout::kStacked, {}, {StepLayout::kOverUnder, StepOrder::kDownsFirst}, 1, 4, "step-ups beneath"},
+        };
+        for (const Toggle& t : kToggles)
+        {
+          app.step_wide_order = t.wide;
+          app.step_tall = t.tall;
+          const int w = level::step_block_width(t.shape);
+          const int h = level::step_block_height(t.shape);
+          level::Grid<level::TileRef> block{app.memory.frame};
+          block.assign(level::Extents{w, h}, level::kEmptyTile);
+          for (int by = 0; by < h; ++by)
+          {
+            for (int bx = 0; bx < w; ++bx)
+            {
+              block.at(bx, by) = level::TileRef{tileset, static_cast<level::TileIndex>(by * w + bx)};
+            }
+          }
+          if (
+            level::learn_step_layout(terrain, block, step_arrangement(app, t.shape)) != level::kStepTypeCount or
+            terrain.tiles[static_cast<std::size_t>(level::StepType::kFlat)] !=
+              level::TileRef{tileset, static_cast<level::TileIndex>(t.flat_y * w + t.flat_x)})
+          {
+            report(app, Status::error(format<96>("the %s step block was not read as arranged", t.what)));
+          }
+        }
+        app.step_wide_order = StepOrder::kUpsFirst;
+        app.step_tall = StepArrangement{};
+      }
       // Through the side-by-side block, so the layout the palette offers is covered too
       level::Grid<level::TileRef> block{app.memory.frame};
       block.assign(level::Extents{level::kSideBySideWidth, level::kSideBySideHeight}, level::kEmptyTile);
@@ -2693,7 +2742,7 @@ void smoke(App& app)
       {
         for (int bx = 0; bx < level::kSideBySideWidth; ++bx)
         {
-          const std::size_t type = level::step_type_at(level::StepLayout::kSideBySide, bx, by);
+          const std::size_t type = level::step_type_at(level::StepArrangement{level::StepLayout::kSideBySide}, bx, by);
           block.at(bx, by) = level::TileRef{tileset, static_cast<level::TileIndex>(type)};
         }
       }
