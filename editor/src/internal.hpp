@@ -666,6 +666,22 @@ template <typename BodyT> bool batch_field(const char* id, bool& on, BodyT&& bod
 /// Edits an image::Rgba with an ImGui color picker; returns true if changed
 bool color_edit(const char* label, image::Rgba& color);
 
+/**
+ * @brief A small "?" button that shows <code>text</code> in a pop-up when clicked, and only then
+ *
+ * How a panel explains itself: what it is for and how to use it live behind this rather than as
+ * text in the panel, so the panel shows its controls and its state and nothing else. Status,
+ * results and warnings are not descriptions and stay visible. <code>id</code> scopes the button
+ * and its pop-up, since one window may hold several. The text is drawn as is, not formatted.
+ * Returns true while the pop-up is open.
+ */
+bool info_button(const char* id, const char* text);
+
+/// <code>ImGui::SeparatorText(label)</code> with an <code>info_button</code> at the right end of its
+/// line, scoped by the label (by what follows "###" in it, when the label carries a count that
+/// changes); returns true while the pop-up is open
+bool info_header(const char* label, const char* text);
+
 /// Text input over a FixedString; returns true if changed
 template <std::size_t N> bool input_text(const char* label, FixedString<N>& s)
 {

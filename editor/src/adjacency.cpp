@@ -81,13 +81,16 @@ void neighbor_thumb(const App& app, WfcTileId b, float size, bool on)
 void palette_layout_section(App& app)
 {
   WfcRules& rules = rule_set(app).wfc;
-  ImGui::SeparatorText("From the palette layout");
+  info_header(
+    "From the palette layout",
+    "Ctrl/shift+click tiles in the palette to make the way they are laid out there a rule: every pair of "
+    "selected tiles sitting next to each other in the palette may sit next to each other on the map, in that "
+    "direction.\n\n\"Allow what it shows\" merges those pairs into the rules. \"Only what it shows\" also "
+    "forbids every other tile on the sides where the layout puts a neighbor.");
   if (selection_size(app) < 2)
   {
-    ImGui::TextDisabled("Ctrl/shift+click tiles in the palette to make the way they are laid out there a rule");
     if (selection_size(app) == 1)
     {
-      ImGui::SameLine();
       deselect_all_button(app, "wfc_layout");
     }
     return;
@@ -137,13 +140,14 @@ void batch_constraints_section(App& app)
   WfcRules& rules = rule_set(app).wfc;
   WfcTileEdit& edit = app.wfc_batch;
   const auto tiles = selected_rule_tiles(app, app.memory.frame);
-  ImGui::SeparatorText("Batch constraints");
+  info_header(
+    "Batch constraints",
+    "Ctrl+click rule tiles above (or several palette tiles) to constrain them together. The ticked fields are "
+    "written to every selected rule tile.");
   if (tiles.size() < 2)
   {
-    ImGui::TextDisabled("Ctrl+click rule tiles above (or several palette tiles) to constrain them together");
     if (app.selection.count > 0)
     {
-      ImGui::SameLine();
       deselect_all_button(app, "wfc_batch");
     }
     return;
@@ -523,6 +527,13 @@ bool terrain_list(App& app)
   }
   ImGui::SameLine();
   ImGui::TextDisabled("%zu terrain(s)", rules.terrains.size());
+  ImGui::SameLine();
+  info_button(
+    "auto_tiling",
+    "A terrain is a named set of tiles -- water, a path, grass -- that the Auto tool (T) paints as the middle of "
+    "a shape and borders with its edges and corners.\n\nAdd one, then give it the tiles of its edges and "
+    "corners: the usual way is to select the 3x3 block of a tileset's nine-slice in the palette and take it "
+    "under \"From the palette layout\".");
   if (rules.terrains.empty())
   {
     return changed;
@@ -558,9 +569,10 @@ bool terrain_list(App& app)
 /// A terrain's tiles taken from the palette selection (a nine-slice, inner corners, or one tile)
 bool terrain_layout_section(App& app, AutoTerrain& terrain)
 {
-  ImGui::SeparatorText("From the palette layout");
-  ImGui::TextDisabled("Select the 3x3 block of edges and outer corners, the 2x2 block of inner corners beside\n"
-                      "it, or both at once; tiles selected with them become alternative middles");
+  info_header(
+    "From the palette layout###terrain_layout",
+    "Select the 3x3 block of edges and outer corners, the 2x2 block of inner corners beside it, or both at "
+    "once; tiles selected with them become alternative middles.");
   if (selection_size(app) < 2)
   {
     if (selection_size(app) == 1)
@@ -609,8 +621,7 @@ void auto_tile_body(App& app)
   bool changed = terrain_list(app);
   if (rule_set(app).auto_tiles.terrains.empty())
   {
-    ImGui::TextDisabled("No terrains yet. Add one, then give it the tiles of its edges and corners -- the usual\n"
-                        "way is to select the 3x3 block of a tileset's nine-slice and take it below.");
+    ImGui::TextDisabled("No terrains yet.");
     app.modified |= changed;
     return;
   }
@@ -639,8 +650,11 @@ void auto_tile_body(App& app)
   {
     filled += (find_variant(terrain, mask) == nullptr) ? 0U : 1U;
   }
-  ImGui::SeparatorText(format<96>("Tiles per pattern (%zu of %zu)", filled, masks.size()));
-  ImGui::TextDisabled("The lines show where the terrain ends. Click a slot to use the palette tile.");
+  info_header(
+    format<96>("Tiles per pattern (%zu of %zu)###patterns", filled, masks.size()),
+    "One slot per pattern of neighbors the terrain tells apart. The lines show where the terrain ends.\n\n"
+    "Click a slot to use the palette tile, ctrl+click to add it to the slot's pool (a cell picks one of the "
+    "pool by its position), right-click to clear. A dark slot has no tile, so the nearest pattern's is used.");
   constexpr float kSlot = 40.0F;
   ImGui::BeginChild("patterns", ImVec2{0, 0}, ImGuiChildFlags_Borders);
   const float width = ImGui::GetContentRegionAvail().x;
@@ -776,6 +790,13 @@ bool step_terrain_list(App& app)
   }
   ImGui::SameLine();
   ImGui::TextDisabled("%zu terrain(s)", rules.terrains.size());
+  ImGui::SameLine();
+  info_button(
+    "height_steps",
+    "Ground cut into whole height levels, with a cliff drawn wherever two levels meet. Fill a map with them in "
+    "Generate > Height steps.\n\nAdd a terrain, give it the band of levels it covers, then select a tileset's "
+    "step block in the palette (3 across and 6 down, as gft's sheets hold it, or 6 across and 3 down) and take "
+    "it.");
   if (rules.terrains.empty())
   {
     return changed;
@@ -821,11 +842,9 @@ bool step_terrain_list(App& app)
 void steps_body(App& app)
 {
   bool changed = step_terrain_list(app);
-  ImGui::TextDisabled("Ground cut into whole height levels, with a cliff drawn wherever two levels meet.\n"
-                      "Fill a map with them in Generate > Height steps.");
   if (rule_set(app).steps.terrains.empty())
   {
-    ImGui::TextDisabled("No terrains yet. Add one, then select a tileset's 3-wide, 6-tall step block and take it.");
+    ImGui::TextDisabled("No terrains yet.");
     app.modified |= changed;
     return;
   }
@@ -896,8 +915,7 @@ void adjacency_body(App& app)
   palette_layout_section(app);
   if (rules.tiles.empty())
   {
-    ImGui::TextDisabled("No rule tiles. Select tiles in the palette and add them, or learn from a tile layer "
-                        "(Generate > WFC).");
+    ImGui::TextDisabled("No rule tiles yet: add palette tiles, or learn them from a tile layer (Generate > WFC).");
     app.modified |= changed;
     return;
   }
@@ -930,7 +948,11 @@ void adjacency_body(App& app)
   batch_constraints_section(app);
 
   // Adjacency: per direction, which tiles may sit on that side of the selected tile
-  ImGui::SeparatorText("Allowed neighbors (click, or drag over several, to toggle)");
+  info_header(
+    "Allowed neighbors",
+    "Per direction, which tiles may sit on that side of the selected tile. Click a neighbor to allow or forbid "
+    "it, or drag over several to set them all to what the first one became.\n\nRules are symmetric: allowing "
+    "B east of A also allows A west of B.");
   const WfcTileId a = app.wfc_tile;
   ImGui::Checkbox("Preview pairs", &app.wfc_preview);
   if (ImGui::IsItemHovered())
@@ -951,7 +973,6 @@ void adjacency_body(App& app)
     }
     changed |= neighbor_row(app, a, d);
   }
-  ImGui::TextDisabled("Rules are symmetric: allowing B east of A also allows A west of B.");
   app.modified |= changed;
 }
 

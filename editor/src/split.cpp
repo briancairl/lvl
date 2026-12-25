@@ -323,11 +323,6 @@ void split_window(App& app)
     return;
   }
 
-  ImGui::TextWrapped("Cut the flat ground out of a tile -- the skirt around a tree's base, a doorstep, a shadow -- "
-                     "into a tile of its own, so a game can draw it under the characters walking on it while the "
-                     "rest of the tile still sorts among them.");
-  ImGui::Separator();
-
   if (ImGui::Button("Take the palette selection"))
   {
     if (const Status s = take_split_selection(app); !s.ok)
@@ -352,10 +347,19 @@ void split_window(App& app)
   }
   ImGui::SetItemTooltip("Let go of the working set and its mask.");
   ImGui::EndDisabled();
+  ImGui::SameLine();
+  info_button(
+    "split",
+    "Cut the flat ground out of a tile -- the skirt around a tree's base, a doorstep, a shadow -- into a tile of "
+    "its own, so a game can draw it under the characters walking on it while the rest of the tile still sorts "
+    "among them.\n\n"
+    "Select tiles in the palette and take them here, then paint over their ground: left-drag paints it, "
+    "right-drag takes it away, and \"Pick similar colours\" takes the pixels of the colour clicked. Splitting appends "
+    "the ground tiles to the atlas as new rows, so no existing tile moves.");
 
   if (app.split.count == 0)
   {
-    ImGui::TextDisabled("Select tiles in the palette, then take them here.");
+    ImGui::TextDisabled("No tiles taken yet.");
     ImGui::End();
     return;
   }
@@ -405,7 +409,7 @@ void split_window(App& app)
                         "tiles outside the working set.");
   ImGui::EndDisabled();
 
-  ImGui::TextDisabled("Left-drag paints ground, right-drag takes it away. %zu tile(s).", app.split.count);
+  ImGui::TextDisabled("%zu tile(s)", app.split.count);
 
   ImGui::BeginChild("##split_tiles", ImVec2{0, -ImGui::GetFrameHeightWithSpacing() * 1.6F}, ImGuiChildFlags_Borders);
   const int tw = app.split.tile_width;

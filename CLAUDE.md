@@ -1718,6 +1718,24 @@ height each means a list is always where it was. They are resizable (`ImGuiChild
 because the right height is a fact about the level rather than about the editor, and ImGui keeps
 what each is dragged to in the `.ini`, so it is set once rather than every session.
 
+### Panels explain themselves behind an info button
+
+**What a panel is for and how to use it is not text in the panel.** It is behind a small "?"
+(`info_button`, or `info_header` for a `SeparatorText` with the "?" at the right end of its line),
+and it shows in a pop-up **only when clicked** -- hovering does nothing, so the "?" never puts a
+tooltip over the controls beside it. A panel shows its controls and its state and nothing else.
+
+What stays visible is what describes *this* level rather than the panel: counts and the last run's
+results ("Last fill: ..."), warnings and red "names nothing" entries, short empty states ("No
+terrains yet."), and the text of a modal dialog, which is read before it is answered. Help for one
+control stays its hover tooltip, since that takes no room. A description that used to be a line of
+`TextDisabled` under a heading belongs in that heading's `info_header`; one for a whole window goes
+in an `info_button` at the end of its first row.
+
+`info_button` takes an id and `info_header` is scoped by its label, after `###` when the label
+carries a count that changes -- the same id rule the rest of the editor follows, since a window
+holds several. The text is drawn unformatted, so a `%` in it is just a `%`.
+
 ### Marker types, and what a game places at them
 
 A **marker** is a named place with a `type`, and the type is the half of it a game reads: the name
@@ -2135,7 +2153,8 @@ a layer written to the project's artifacts folder as a PNG; an atlas chosen from
   dragged either way round and then redrawing that region rather than making another, and the
   object properties window drawn and titled for the region it is showing, that window and the
   Weather window each drawn under a save job (the state in which a window that ends itself twice
-  aborts); then "Save and quit"
+  aborts); the Layers panel's info pop-up drawn by the panel itself once opened under the id
+  its button opens it with, and nothing open before it; then "Save and quit"
   ends the session. It requires no
   errors logged; the final frame and exports are kept as test outputs.
 - `//tools:convert_test`.

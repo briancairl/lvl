@@ -430,6 +430,14 @@ void sprite_window(App& app)
     open_file_dialog(app, FileAction::kSaveSpriteSheet);
   }
   ImGui::EndDisabled();
+  ImGui::SameLine();
+  info_button(
+    "sprite_sheets",
+    "A sprite sheet is named frame sequences cut out of an atlas, written in gft's own format: what a character "
+    "walking or a sword swinging is drawn from. Every sequence's frames are boxed on the atlas in a colour of "
+    "its own, the selected one in yellow.\n\n"
+    "A sequence name is global to the game, so two sheets defining one name is reported here. A sheet is named "
+    "after its file.");
 
   if (ImGui::BeginPopupModal("New sprite sheet", nullptr, ImGuiWindowFlags_AlwaysAutoResize))
   {
@@ -469,7 +477,7 @@ void sprite_window(App& app)
   SpriteSheet* sheet_ptr = open_sheet(app);
   if (sheet_ptr == nullptr)
   {
-    ImGui::TextDisabled("The project has no sprite sheets yet. Make one, or import a gft sprite file.");
+    ImGui::TextDisabled("The project has no sprite sheets yet.");
     ImGui::End();
     return;
   }
