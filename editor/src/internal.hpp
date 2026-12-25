@@ -9,6 +9,7 @@
 
 // C++ Standard Library
 #include <string_view>
+#include <utility>
 
 // Dear ImGui
 #include <imgui.h>
@@ -587,21 +588,37 @@ std::size_t path_segments(std::string_view path);
  */
 memory::Vector<level::GroupId> group_order(const level::TileSet& tileset, memory::Arena& arena);
 
+/// The first <code>n</code> '/'-separated segments of <code>path</code> ("a/b/c", 2 -> "a/b")
+std::string_view path_prefix(std::string_view path, std::size_t n);
+
+/**
+ * @brief Every folder the tileset's groups are filed under, and every folder those lie in, sorted
+ *
+ * "nature/trees" lists "nature" too, since that is a folder in the tree whether or not a group sits
+ * in it directly. Returned in <code>arena</code>, as views into the groups' folder names, so they
+ * hold only until a group is re-filed. The top level is not listed.
+ */
+memory::Vector<std::string_view> group_folders(const level::TileSet& tileset, memory::Arena& arena);
+
 /**
  * @brief Draws <code>count</code> groups of <code>order</code> as a folder tree, leaves through <code>fn</code>
  *
- * <code>fn(level::GroupId)</code> draws one group's own row, so the Tilesets panel and the Scatter
- * tab share the tree and differ only in what a leaf looks like. <code>depth</code> is how many of
- * the folder's segments have already been consumed, so a call starts at 0; the run of groups at each
- * segment is contiguous because <code>order</code> is sorted, which is the whole trick.
+ * <code>fn(level::GroupId)</code> draws one group's own row, so the Tile groups window and the
+ * Scatter tab share the tree and differ only in what a leaf looks like. <code>folder(path)</code> is
+ * called right after each folder's tree node is submitted, with the folder's whole path, so a caller
+ * can hang a drag source, a drop target or a menu on that node; the Scatter tab passes nothing.
+ * <code>depth</code> is how many of the folder's segments have already been consumed, so a call
+ * starts at 0; the run of groups at each segment is contiguous because <code>order</code> is sorted,
+ * which is the whole trick.
  */
-template <typename Fn>
+template <typename Fn, typename FolderFn>
 void group_tree(
   const level::TileSet& tileset,
   const level::GroupId* order,
   std::size_t count,
   std::size_t depth,
-  Fn&& fn)
+  Fn&& fn,
+  FolderFn&& folder)
 {
   std::size_t i = 0;
   // A folder's own groups come first, then each subfolder as one run
@@ -618,14 +635,45 @@ void group_tree(
     {
       ++end;
     }
-    if (ImGui::TreeNode(format<128>("%.*s##folder%zu_%zu", static_cast<int>(segment.size()), segment.data(), depth, i)))
+    const bool open =
+      ImGui::TreeNode(format<128>("%.*s##folder%zu_%zu", static_cast<int>(segment.size()), segment.data(), depth, i));
+    folder(path_prefix(tileset.groups[order[i]].folder.view(), depth + 1));
+    if (open)
     {
-      group_tree(tileset, order + i, end - i, depth + 1, fn);
+      group_tree(tileset, order + i, end - i, depth + 1, fn, folder);
       ImGui::TreePop();
     }
     i = end;
   }
 }
+
+/// <code>group_tree</code> with nothing hung on the folder nodes
+template <typename Fn>
+void group_tree(
+  const level::TileSet& tileset,
+  const level::GroupId* order,
+  std::size_t count,
+  std::size_t depth,
+  Fn&& fn)
+{
+  group_tree(tileset, order, count, depth, std::forward<Fn>(fn), [](std::string_view) {});
+}
+
+/**
+ * @brief Renames group <code>group</code> of the open tileset, carrying every scatter object naming it along
+ *
+ * The model does the work (<code>project::rename_group</code>); this reports a refusal, marks the
+ * project modified and says how many scatter objects followed, since they are in another panel.
+ */
+bool rename_group(App& app, level::GroupId group, std::string_view name);
+
+/// Files group <code>group</code> of the open tileset under <code>folder</code> (tidied); what the
+/// row's "Move to" menu and a drop of the row onto a folder both do
+bool move_group(App& app, level::GroupId group, std::string_view folder);
+
+/// Moves folder <code>from</code> of the open tileset, and every folder inside it, into
+/// <code>into</code> (see <code>level::move_group_folder</code>); what a dropped folder does
+bool move_group_folder(App& app, std::string_view from, std::string_view into);
 
 /// Footprint of <code>paint_stamp</code>, without building it (for the cursor's hover preview)
 level::Extents stamp_extents(const App& app);

@@ -200,6 +200,41 @@ std::size_t path_segments(std::string_view path)
   return 1 + static_cast<std::size_t>(std::count(path.begin(), path.end(), '/'));
 }
 
+std::string_view path_prefix(std::string_view path, std::size_t n)
+{
+  std::size_t at = 0;
+  for (std::size_t i = 0; i < n; ++i)
+  {
+    const std::size_t slash = path.find('/', at);
+    if (slash == std::string_view::npos)
+    {
+      return path;
+    }
+    at = slash + 1;
+  }
+  return (at == 0) ? std::string_view{} : path.substr(0, at - 1);
+}
+
+memory::Vector<std::string_view> group_folders(const TileSet& tileset, memory::Arena& arena)
+{
+  auto out = memory::make_vector<std::string_view>(arena);
+  for (const TileGroup& group : tileset.groups)
+  {
+    const std::string_view folder = group.folder.view();
+    const std::size_t segments = path_segments(folder);
+    for (std::size_t n = 1; n <= segments; ++n)
+    {
+      const std::string_view prefix = path_prefix(folder, n);
+      if (std::find(out.begin(), out.end(), prefix) == out.end())
+      {
+        out.push_back(prefix);
+      }
+    }
+  }
+  std::sort(out.begin(), out.end());
+  return out;
+}
+
 memory::Vector<GroupId> group_order(const TileSet& tileset, memory::Arena& arena)
 {
   auto out = memory::make_vector<GroupId>(arena);

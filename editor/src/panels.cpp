@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstring>
 
 // Dear ImGui
 #include <imgui.h>
@@ -587,6 +588,60 @@ void layers_panel(App& app)
 // Tile groups
 // -------------------------------------------------------------------------------------------------
 
+bool rename_group(App& app, const GroupId group, const std::string_view name)
+{
+  std::size_t rebound = 0;
+  if (const Status renamed = project::rename_group(*app.project, app.tileset, group, name, &rebound); !renamed.ok)
+  {
+    report(app, renamed);
+    return false;
+  }
+  if (rebound > 0)
+  {
+    LVL_LOG_INFO() << "Renamed tile group to '" << name << "'; " << rebound << " scatter object(s) naming it followed";
+  }
+  app.project_modified = true;
+  return true;
+}
+
+bool move_group(App& app, const GroupId group, const std::string_view folder)
+{
+  project::Project& pr = *app.project;
+  if (app.tileset >= pr.tilesets.size())
+  {
+    return false;
+  }
+  TileSet& ts = pr.tilesets[app.tileset];
+  if (group >= ts.groups.size())
+  {
+    return false;
+  }
+  const Name was = ts.groups[group].folder;
+  file_group(ts, group, folder);
+  if (ts.groups[group].folder != was)
+  {
+    app.project_modified = true;
+  }
+  return true;
+}
+
+bool move_group_folder(App& app, const std::string_view from, const std::string_view into)
+{
+  project::Project& pr = *app.project;
+  if (app.tileset >= pr.tilesets.size())
+  {
+    return false;
+  }
+  std::size_t moved = 0;
+  if (const Status status = level::move_group_folder(pr.tilesets[app.tileset], from, into, &moved); !status.ok)
+  {
+    report(app, status);
+    return false;
+  }
+  app.project_modified = app.project_modified or moved > 0;
+  return true;
+}
+
 namespace
 {
 
@@ -671,7 +726,158 @@ void new_group_section(App& app, TileSet& ts)
   }
 }
 
-/// The tileset's groups as a folder tree, so a tileset with a hundred of them stays pickable
+/// Drag-and-drop payload types of the Tile groups tree (ImGui allows 32 characters)
+constexpr const char* kGroupPayload = "LVL_TILE_GROUP";
+constexpr const char* kGroupFolderPayload = "LVL_TILE_GROUP_FOLDER";
+
+/// A group row being dragged: which tileset's tree it came from, since the window can switch
+struct GroupPayload
+{
+  std::size_t tileset = 0;
+  GroupId group = kNoGroup;
+};
+
+/// A folder node being dragged, carried by its whole path
+struct GroupFolderPayload
+{
+  std::size_t tileset = 0;
+  Name folder;
+};
+
+/**
+ * @brief A re-filing asked for while the tree is drawn, applied once it has been
+ *
+ * The tree walks the groups in folder order and decides where each folder's run ends by comparing
+ * folders, so re-filing a group in the middle of the walk would change the runs under it.
+ */
+struct GroupMove
+{
+  enum class Kind
+  {
+    kNone,
+    kGroup,
+    kFolder,
+  };
+  Kind kind = Kind::kNone;
+  GroupId group = kNoGroup;
+  Name from;
+  Name into;
+};
+
+/**
+ * @brief Accepts a group or a folder dropped on the target being built, to be filed under <code>folder</code>
+ *
+ * Call between a successful <code>BeginDragDropTarget</code> (or its custom form) and
+ * <code>EndDragDropTarget</code>. A folder dropped onto itself or one of its own subfolders cannot go
+ * there, so that drop is claimed and does nothing: claiming it keeps the tree's background, which
+ * files whatever is dropped on it at the top level, from taking it instead.
+ */
+void accept_group_drop(const App& app, std::string_view folder, GroupMove& move)
+{
+  if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(kGroupPayload))
+  {
+    GroupPayload dropped;
+    std::memcpy(&dropped, payload->Data, sizeof(dropped));
+    if (dropped.tileset == app.tileset)
+    {
+      move = GroupMove{.kind = GroupMove::Kind::kGroup, .group = dropped.group, .into = folder};
+    }
+    return;
+  }
+  const ImGuiPayload* held = ImGui::GetDragDropPayload();
+  if (held == nullptr or !held->IsDataType(kGroupFolderPayload))
+  {
+    return;
+  }
+  GroupFolderPayload dragged;
+  std::memcpy(&dragged, held->Data, sizeof(dragged));
+  const bool fits = dragged.tileset == app.tileset and !in_folder(folder, dragged.folder.view());
+  const ImGuiPayload* payload =
+    ImGui::AcceptDragDropPayload(kGroupFolderPayload, fits ? 0 : ImGuiDragDropFlags_AcceptNoDrawDefaultRect);
+  if (payload != nullptr and fits)
+  {
+    move = GroupMove{.kind = GroupMove::Kind::kFolder, .from = dragged.folder, .into = folder};
+  }
+}
+
+/// The last item as a drop target filing what is dropped on it under <code>folder</code>
+void group_drop_target(const App& app, std::string_view folder, GroupMove& move)
+{
+  if (ImGui::BeginDragDropTarget())
+  {
+    accept_group_drop(app, folder, move);
+    ImGui::EndDragDropTarget();
+  }
+}
+
+/// A group row's right-click menu: rename it, or file it under another folder or a new one
+void group_row_menu(App& app, const TileSet& ts, GroupId id, GroupMove& move)
+{
+  if (!ImGui::BeginPopupContextItem("##group_menu"))
+  {
+    return;
+  }
+  const TileGroup& group = ts.groups[id];
+  if (ImGui::MenuItem("Rename..."))
+  {
+    app.group_renaming = id;
+    app.group_rename = group.name;
+  }
+  ImGui::SetItemTooltip("Every scatter object naming it follows the new name.");
+  if (ImGui::BeginMenu("Move to"))
+  {
+    if (ImGui::IsWindowAppearing())
+    {
+      app.group_new_folder = group.folder;
+    }
+    if (ImGui::MenuItem("(top level)", nullptr, group.folder.empty(), !group.folder.empty()))
+    {
+      move = GroupMove{.kind = GroupMove::Kind::kGroup, .group = id};
+    }
+    memory::Scope scope{app.memory.frame};
+    const auto folders = group_folders(ts, app.memory.frame);
+    for (std::size_t i = 0; i < folders.size(); ++i)
+    {
+      const std::string_view folder = folders[i];
+      const bool here = group.folder == folder;
+      if (ImGui::MenuItem(
+            format<96>("%.*s##%zu", static_cast<int>(folder.size()), folder.data(), i), nullptr, here, !here))
+      {
+        move = GroupMove{.kind = GroupMove::Kind::kGroup, .group = id, .into = folder};
+      }
+    }
+    ImGui::Separator();
+    ImGui::TextDisabled("New folder");
+    ImGui::SetNextItemWidth(180.0F);
+    const bool entered = ImGui::InputTextWithHint(
+      "##new_folder",
+      "nature/trees",
+      app.group_new_folder.data,
+      app.group_new_folder.kMaxLength + 1,
+      ImGuiInputTextFlags_EnterReturnsTrue);
+    ImGui::SetItemTooltip("'/'-separated, so \"nature/trees\" is a folder \"trees\" inside \"nature\"");
+    const Name target = normalize_folder(app.group_new_folder.view());
+    ImGui::SameLine();
+    ImGui::BeginDisabled(target.empty());
+    const bool clicked = ImGui::Button("Move##new_folder");
+    ImGui::EndDisabled();
+    if ((entered or clicked) and !target.empty())
+    {
+      move = GroupMove{.kind = GroupMove::Kind::kGroup, .group = id, .into = target};
+      ImGui::CloseCurrentPopup();
+    }
+    ImGui::EndMenu();
+  }
+  ImGui::EndPopup();
+}
+
+/**
+ * @brief The tileset's groups as a folder tree, so a tileset with a hundred of them stays pickable
+ *
+ * Groups and folders are dragged to re-file them: onto a folder files them inside it, onto a group
+ * files them beside it, and onto the empty part of the list files them at the top level. A group's
+ * right-click menu renames it or moves it to a folder chosen from a list or typed in.
+ */
 void groups_tree(App& app, TileSet& ts)
 {
   if (ts.groups.empty())
@@ -679,29 +885,135 @@ void groups_tree(App& app, TileSet& ts)
     ImGui::TextDisabled("This tileset has no groups.");
     return;
   }
-  memory::Scope tree_scope{app.memory.frame};
-  const auto order = group_order(ts, app.memory.frame);
-  group_tree(ts, order.data(), order.size(), 0, [&app, &ts](GroupId id) {
-    const TileGroup& group = ts.groups[id];
-    ImGui::PushID(static_cast<int>(id));
-    if (delete_button("Remove this tile group"))
+  GroupMove move;
+  {
+    memory::Scope tree_scope{app.memory.frame};
+    const auto order = group_order(ts, app.memory.frame);
+    const auto leaf = [&app, &ts, &move](GroupId id) {
+      const TileGroup& group = ts.groups[id];
+      ImGui::PushID(static_cast<int>(id));
+      if (delete_button("Remove this tile group"))
+      {
+        request_delete(
+          app,
+          PendingDelete{
+            .kind = DeleteKind::kTileGroup,
+            .index = id,
+            .owner = app.tileset,
+            .what = format<128>("tile group '%s'", group.name.c_str()),
+            .detail = "Only the group goes; the tiles it stamped onto the map stay where they are."});
+      }
+      const bool chosen = app.group.tileset == app.tileset and app.group.group == id;
+      if (ImGui::Selectable(
+            format<96>("%s  (%d x %d)", group.name.c_str(), group.size.width, group.size.height), chosen))
+      {
+        choose_group(app, chosen ? kNoGroup : id);
+      }
+      if (ImGui::BeginDragDropSource())
+      {
+        const GroupPayload payload{.tileset = app.tileset, .group = id};
+        ImGui::SetDragDropPayload(kGroupPayload, &payload, sizeof(payload));
+        ImGui::Text("Move '%s'", group.name.c_str());
+        ImGui::EndDragDropSource();
+      }
+      // Dropped on a group, it goes beside it, which is the folder that group is in
+      group_drop_target(app, group.folder.view(), move);
+      group_row_menu(app, ts, id, move);
+      ImGui::PopID();
+    };
+    const auto folder = [&app, &move](std::string_view path) {
+      if (ImGui::BeginDragDropSource())
+      {
+        GroupFolderPayload payload{.tileset = app.tileset};
+        payload.folder = path;
+        ImGui::SetDragDropPayload(kGroupFolderPayload, &payload, sizeof(payload));
+        ImGui::Text("Move folder '%.*s'", static_cast<int>(path.size()), path.data());
+        ImGui::EndDragDropSource();
+      }
+      group_drop_target(app, path, move);
+    };
+    group_tree(ts, order.data(), order.size(), 0, leaf, folder);
+  }
+  // The rest of the list is the top level, as a target behind every row: ImGui hands a drop to the
+  // smallest target under the mouse, so a row or a folder still takes what is dropped on it
+  ImGuiWindow* list = ImGui::GetCurrentWindow();
+  if (ImGui::BeginDragDropTargetCustom(list->InnerRect, ImGui::GetID("##top_level")))
+  {
+    accept_group_drop(app, std::string_view{}, move);
+    ImGui::EndDragDropTarget();
+  }
+  switch (move.kind)
+  {
+  case GroupMove::Kind::kGroup:
+    move_group(app, move.group, move.into.view());
+    break;
+  case GroupMove::Kind::kFolder:
+    move_group_folder(app, move.from.view(), move.into.view());
+    break;
+  case GroupMove::Kind::kNone:
+    break;
+  }
+}
+
+/**
+ * @brief The "Rename tile group" prompt, which a group row's "Rename..." opens
+ *
+ * A field and a button rather than a name edited in place: a rename rewrites the scatter objects
+ * naming the group, and the names typed on the way to the one meant could be another group's.
+ */
+void rename_group_popup(App& app, const TileSet& ts)
+{
+  if (app.group_renaming != kNoGroup and !ImGui::IsPopupOpen("Rename tile group"))
+  {
+    ImGui::OpenPopup("Rename tile group");
+  }
+  if (!ImGui::BeginPopupModal("Rename tile group", nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+  {
+    return;
+  }
+  bool close = app.group_renaming >= ts.groups.size();
+  if (!close)
+  {
+    const Name& had = ts.groups[app.group_renaming].name;
+    ImGui::Text("Rename '%s' to:", had.c_str());
+    if (ImGui::IsWindowAppearing())
     {
-      request_delete(
-        app,
-        PendingDelete{
-          .kind = DeleteKind::kTileGroup,
-          .index = id,
-          .owner = app.tileset,
-          .what = format<128>("tile group '%s'", group.name.c_str()),
-          .detail = "Only the group goes; the tiles it stamped onto the map stay where they are."});
+      ImGui::SetKeyboardFocusHere();
     }
-    const bool chosen = app.group.tileset == app.tileset and app.group.group == id;
-    if (ImGui::Selectable(format<96>("%s  (%d x %d)", group.name.c_str(), group.size.width, group.size.height), chosen))
+    ImGui::SetNextItemWidth(260.0F);
+    const bool entered = ImGui::InputText(
+      "##name", app.group_rename.data, app.group_rename.kMaxLength + 1, ImGuiInputTextFlags_EnterReturnsTrue);
+    const bool same = app.group_rename == had;
+    const bool taken = !app.group_rename.empty() and !same and find_group(ts, app.group_rename.view()) != kNoGroup;
+    const bool ready = !app.group_rename.empty() and !same and !taken;
+    if (taken)
     {
-      choose_group(app, chosen ? kNoGroup : id);
+      ImGui::TextColored(
+        ImVec4{1.0F, 0.45F, 0.4F, 1.0F}, "This tileset already has a group called '%s'.", app.group_rename.c_str());
     }
-    ImGui::PopID();
-  });
+    ImGui::TextDisabled("Every scatter object naming it follows.");
+    ImGui::BeginDisabled(!ready);
+    if (
+      (ImGui::Button("Rename") or (entered and ready)) and
+      rename_group(app, app.group_renaming, app.group_rename.view()))
+    {
+      close = true;
+    }
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    // Enter on the name it already has is a rename to nothing, which is a cancel
+    if (ImGui::Button("Cancel") or ImGui::IsKeyPressed(ImGuiKey_Escape) or (entered and same))
+    {
+      close = true;
+    }
+  }
+  if (close)
+  {
+    app.group_renaming = kNoGroup;
+    app.group_rename.clear();
+    ImGui::CloseCurrentPopup();
+  }
+  ImGui::EndPopup();
 }
 
 /// The chosen group's name, folder and footprint, drawn as it will be stamped (a hole is a gap)
@@ -713,10 +1025,14 @@ void chosen_group_section(App& app, TileSet& ts)
     return;
   }
   ImGui::SeparatorText(group->name.c_str());
-  if (input_text("Name##group", ts.groups[app.group.group].name))
+  // Renamed through the prompt, as from the row's menu: a rename rewrites the scatter objects naming
+  // the group, so it happens once, when asked for, and never onto another group's name
+  if (ImGui::Button("Rename..."))
   {
-    app.project_modified = true;
+    app.group_renaming = app.group.group;
+    app.group_rename = group->name;
   }
+  ImGui::SetItemTooltip("Every scatter object naming it follows the new name.");
   if (input_text("Folder##group", ts.groups[app.group.group].folder))
   {
     app.project_modified = true;
@@ -724,7 +1040,13 @@ void chosen_group_section(App& app, TileSet& ts)
   if (ImGui::IsItemHovered())
   {
     ImGui::SetTooltip("Where this group is filed in the list, '/'-separated (\"nature/trees\"). Organisation "
-                      "only: a group is found by name, so re-filing it breaks nothing that points at it.");
+                      "only: a group is found by name, so re-filing it breaks nothing that points at it.\n\n"
+                      "Dragging the group onto a folder in the list, or its right-click menu, does the same.");
+  }
+  // Tidied once typing is done rather than per keystroke, which would eat the '/' before a subfolder
+  if (ImGui::IsItemDeactivatedAfterEdit())
+  {
+    file_group(ts, app.group.group, ts.groups[app.group.group].folder.view());
   }
   const float thumb = 24.0F;
   for (int y = 0; y < group->size.height; ++y)
@@ -773,7 +1095,10 @@ void groups_section(App& app, TileSet& ts)
     "New group",
     "A tile group is several tiles stamped onto the map as one thing -- a house, a tree, a rock. Pick its tiles "
     "in the palette, name it, then add it; an empty cell in the selection is a hole the stamp leaves alone.\n\n"
-    "Shift+G in the Tilesets panel does the same without leaving it.");
+    "Shift+G in the Tilesets panel does the same without leaving it.\n\n"
+    "In the list below, drag a group or a whole folder onto a folder to file it there, onto a group to file it "
+    "beside that one, or onto the empty part of the list to bring it to the top level. Right-click a group to "
+    "rename it or move it to a folder, new or existing.");
   new_group_section(app, ts);
   ImGui::SeparatorText(format<64>("%zu group%s", ts.groups.size(), ts.groups.size() == 1 ? "" : "s"));
   // Scrolls, and can be dragged taller or shorter: the tree is the part that grows without bound
@@ -781,6 +1106,8 @@ void groups_section(App& app, TileSet& ts)
     "groups", ImVec2{0, 10 * ImGui::GetTextLineHeightWithSpacing()}, ImGuiChildFlags_Borders | ImGuiChildFlags_ResizeY);
   groups_tree(app, ts);
   ImGui::EndChild();
+  // At the window's level, since a modal cannot open inside the row's menu that asked for it
+  rename_group_popup(app, ts);
   chosen_group_section(app, ts);
 }
 

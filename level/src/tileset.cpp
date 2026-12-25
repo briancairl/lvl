@@ -6,6 +6,7 @@
 
 // C++ Standard Library
 #include <algorithm>
+#include <array>
 
 // LVL
 #include "lvl/level/tileset.hpp"
@@ -216,6 +217,143 @@ void remove_group(TileSet& tileset, GroupId index)
   {
     g.first -= (g.first > first) ? removed : 0;
   }
+}
+
+namespace
+{
+
+std::string_view trimmed(std::string_view s)
+{
+  while (!s.empty() and s.front() == ' ')
+  {
+    s.remove_prefix(1);
+  }
+  while (!s.empty() and s.back() == ' ')
+  {
+    s.remove_suffix(1);
+  }
+  return s;
+}
+
+/// The last '/'-separated segment of a tidy folder
+std::string_view last_segment(std::string_view folder)
+{
+  const std::size_t slash = folder.rfind('/');
+  return (slash == std::string_view::npos) ? folder : folder.substr(slash + 1);
+}
+
+}  // namespace
+
+Name normalize_folder(std::string_view folder)
+{
+  // Built in a buffer of the input's own size, which a tidied folder never outgrows
+  std::array<char, Name::kMaxLength + 1> out{};
+  std::size_t length = 0;
+  std::size_t at = 0;
+  while (at <= folder.size())
+  {
+    const std::size_t slash = std::min(folder.find('/', at), folder.size());
+    const std::string_view segment = trimmed(folder.substr(at, slash - at));
+    const std::size_t need = segment.size() + ((length > 0) ? 1 : 0);
+    if (!segment.empty() and length + need <= Name::kMaxLength)
+    {
+      if (length > 0)
+      {
+        out[length++] = '/';
+      }
+      std::copy(segment.begin(), segment.end(), out.begin() + static_cast<std::ptrdiff_t>(length));
+      length += segment.size();
+    }
+    at = slash + 1;
+  }
+  return Name{std::string_view{out.data(), length}};
+}
+
+bool in_folder(std::string_view folder, std::string_view ancestor)
+{
+  if (ancestor.empty())
+  {
+    return true;
+  }
+  return folder.size() >= ancestor.size() and folder.substr(0, ancestor.size()) == ancestor and
+    (folder.size() == ancestor.size() or folder[ancestor.size()] == '/');
+}
+
+bool file_group(TileSet& tileset, const GroupId index, std::string_view folder)
+{
+  if (index >= tileset.groups.size())
+  {
+    return false;
+  }
+  tileset.groups[index].folder = normalize_folder(folder);
+  return true;
+}
+
+Status move_group_folder(TileSet& tileset, std::string_view from_, std::string_view into_, std::size_t* moved)
+{
+  if (moved != nullptr)
+  {
+    *moved = 0;
+  }
+  const Name from = normalize_folder(from_);
+  const Name into = normalize_folder(into_);
+  if (from.empty())
+  {
+    return Status::error("the top level is not a folder that can be moved");
+  }
+  if (in_folder(into.view(), from.view()))
+  {
+    return Status::error("a folder cannot be moved into itself");
+  }
+  // "nature/trees/oaks" moved with "nature/trees" into "props" is "props/trees/oaks": what goes is
+  // the moved folder's own name and everything after it
+  const std::string_view keep = last_segment(from.view());
+  const std::size_t parent = from.size() - keep.size();
+  const auto destination = [&](std::string_view folder, Name& out) {
+    const std::string_view rest = folder.substr(parent);
+    const std::string_view head = into.view();
+    const std::size_t length = head.size() + (head.empty() ? 0 : 1) + rest.size();
+    if (length > Name::kMaxLength)
+    {
+      return false;
+    }
+    std::array<char, Name::kMaxLength + 1> buffer{};
+    auto end = std::copy(head.begin(), head.end(), buffer.begin());
+    if (!head.empty())
+    {
+      *end++ = '/';
+    }
+    std::copy(rest.begin(), rest.end(), end);
+    out = Name{std::string_view{buffer.data(), length}};
+    return true;
+  };
+  // Every new folder is worked out before any is written, so a refusal moves nothing
+  Name scratch;
+  for (const TileGroup& group : tileset.groups)
+  {
+    if (in_folder(group.folder.view(), from.view()) and !destination(group.folder.view(), scratch))
+    {
+      return Status::error(
+        "moving folder '%s' would make a folder name longer than %zu characters",
+        from.c_str(),
+        static_cast<std::size_t>(Name::kMaxLength));
+    }
+  }
+  std::size_t count = 0;
+  for (TileGroup& group : tileset.groups)
+  {
+    if (in_folder(group.folder.view(), from.view()))
+    {
+      destination(group.folder.view(), scratch);
+      group.folder = scratch;
+      ++count;
+    }
+  }
+  if (moved != nullptr)
+  {
+    *moved = count;
+  }
+  return Status::okay();
 }
 
 void apply_group_baselines(TileSet& tileset, const GroupId index)

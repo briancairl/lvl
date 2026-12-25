@@ -355,6 +355,66 @@ TEST_F(LevelModel, TileGroupsSpanOneCellTable)
   EXPECT_EQ(group_cell(ts, ts.groups[0], 2, 2), 18);
 }
 
+TEST_F(LevelModel, TileGroupsAreReFiledByFolder)
+{
+  // A typed folder is made tidy, since the tree splits it on '/'
+  EXPECT_EQ(normalize_folder("/nature//trees/ "), std::string_view{"nature/trees"});
+  EXPECT_EQ(normalize_folder(" a / b "), std::string_view{"a/b"});
+  EXPECT_EQ(normalize_folder("///"), std::string_view{""});
+  EXPECT_TRUE(in_folder("nature/trees", "nature"));
+  EXPECT_TRUE(in_folder("nature", "nature"));
+  EXPECT_TRUE(in_folder("nature", ""));
+  EXPECT_FALSE(in_folder("naturestuff", "nature")) << "a prefix of a segment is not a parent folder";
+  EXPECT_FALSE(in_folder("nature", "nature/trees"));
+
+  TileSets tilesets = memory::make_vector<TileSet>(arena);
+  tilesets.emplace_back(arena);
+  auto& ts = tilesets.back();
+  ts.slice = SliceParams{.tile_width = 16, .tile_height = 16};
+  ts.image_width = 16 * 4;
+  ts.image_height = 16 * 2;
+  reslice(ts);
+  const TileIndex one[] = {3};
+  const GroupId oak = set_group(ts, "oak", Extents{1, 1}, one);
+  const GroupId pine = set_group(ts, "pine", Extents{1, 1}, one);
+  const GroupId moss = set_group(ts, "moss", Extents{1, 1}, one);
+  const GroupId hut = set_group(ts, "hut", Extents{1, 1}, one);
+  ASSERT_NE(hut, kNoGroup);
+
+  // Filing a group keeps everything but its folder, so what names it still finds it
+  EXPECT_TRUE(file_group(ts, oak, "nature/ trees/"));
+  EXPECT_EQ(ts.groups[oak].folder, std::string_view{"nature/trees"});
+  EXPECT_EQ(find_group(ts, "oak"), oak);
+  EXPECT_FALSE(file_group(ts, 99, "x"));
+  file_group(ts, pine, "nature/trees/conifers");
+  file_group(ts, moss, "nature");
+  file_group(ts, hut, "naturestuff");
+
+  // A folder moves with everything inside it and keeps its own name
+  std::size_t moved = 0;
+  ASSERT_TRUE(move_group_folder(ts, "nature/trees", "props", &moved).ok);
+  EXPECT_EQ(moved, 2U);
+  EXPECT_EQ(ts.groups[oak].folder, std::string_view{"props/trees"});
+  EXPECT_EQ(ts.groups[pine].folder, std::string_view{"props/trees/conifers"});
+  EXPECT_EQ(ts.groups[moss].folder, std::string_view{"nature"}) << "the parent stays where it was";
+  EXPECT_EQ(ts.groups[hut].folder, std::string_view{"naturestuff"});
+  // ...and to the top level
+  ASSERT_TRUE(move_group_folder(ts, "props/trees", "", &moved).ok);
+  EXPECT_EQ(ts.groups[oak].folder, std::string_view{"trees"});
+  EXPECT_EQ(ts.groups[pine].folder, std::string_view{"trees/conifers"});
+
+  // A folder cannot go inside itself, the top level is not a folder to move, and a move that would
+  // overflow a name is refused whole rather than truncating one
+  EXPECT_FALSE(move_group_folder(ts, "trees", "trees/conifers").ok);
+  EXPECT_FALSE(move_group_folder(ts, "trees", "trees").ok);
+  EXPECT_FALSE(move_group_folder(ts, "", "props").ok);
+  const std::string_view deep = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";  // 61
+  EXPECT_FALSE(move_group_folder(ts, "trees", deep, &moved).ok);
+  EXPECT_EQ(moved, 0U);
+  EXPECT_EQ(ts.groups[oak].folder, std::string_view{"trees"});
+  EXPECT_EQ(ts.groups[pine].folder, std::string_view{"trees/conifers"});
+}
+
 TEST_F(LevelModel, TileGroupsAreRefusedAndRepaired)
 {
   TileSets tilesets = memory::make_vector<TileSet>(arena);

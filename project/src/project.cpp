@@ -582,6 +582,60 @@ Status rename_sequence(
   return Status::okay();
 }
 
+Status rename_group(
+  Project& project,
+  const std::size_t tileset,
+  const level::GroupId group,
+  const std::string_view name,
+  std::size_t* rebound)
+{
+  if (rebound != nullptr)
+  {
+    *rebound = 0;
+  }
+  if (tileset >= project.tilesets.size() or group >= project.tilesets[tileset].groups.size())
+  {
+    return Status::error("there is no such tile group to rename");
+  }
+  if (name.empty())
+  {
+    return Status::error("a tile group needs a name, since that is what a scatter profile names");
+  }
+  if (name.size() > Name::kMaxLength)
+  {
+    return Status::error("that name is too long for a tile group");
+  }
+  level::TileSet& ts = project.tilesets[tileset];
+  level::TileGroup& renamed = ts.groups[group];
+  if (renamed.name == name)
+  {
+    return Status::okay();
+  }
+  if (level::find_group(ts, name) != level::kNoGroup)
+  {
+    return Status::error(
+      "tileset '%s' already has a group called '%.*s'", ts.name.c_str(), static_cast<int>(name.size()), name.data());
+  }
+  const Name was = renamed.name;
+  renamed.name.assign(name);
+  // A scatter object names the tileset as well as the group, so a group of the same name in another
+  // tileset is a different group and stays as it is
+  std::size_t count = 0;
+  for (ScatterObject& object : project.scatter_objects)
+  {
+    if (object.tileset == ts.name and object.group == was)
+    {
+      object.group.assign(name);
+      ++count;
+    }
+  }
+  if (rebound != nullptr)
+  {
+    *rebound = count;
+  }
+  return Status::okay();
+}
+
 void check_level_files(Project& project)
 {
   for (LevelEntry& entry : project.levels)
