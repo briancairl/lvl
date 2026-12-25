@@ -24,6 +24,7 @@
 #include "lvl/core/random.hpp"
 #include "lvl/core/visitor.hpp"
 #include "lvl/editor/app.hpp"
+#include "lvl/editor/config.hpp"
 #include "lvl/editor/web.hpp"
 #include "lvl/level/io.hpp"
 #include "lvl/procgen/autotile.hpp"
@@ -1792,6 +1793,13 @@ void main_menu(App& app)
       ImGui::MenuItem("Log", nullptr, &app.panels.log);
       ImGui::MenuItem("Style editor", nullptr, &app.panels.style);
       ImGui::MenuItem("ImGui demo", nullptr, &app.panels.demo);
+      ImGui::Separator();
+      if (ImGui::MenuItem("Reset layout"))
+      {
+        app.layout.reset = true;
+      }
+      ImGui::SetItemTooltip("Dock the windows where a first run puts them, and open only the ones open by default.\n"
+                            "Where each window is and which are open is otherwise kept between sessions.");
       ImGui::EndMenu();
     }
     // Season selector, right of the menus
@@ -5021,6 +5029,63 @@ void smoke(App& app)
     }
     break;
   }
+  case 92: {
+    // The UI layout: a window closed and another opened is a change ImGui cannot see for itself,
+    // so it has to mark the layout as wanting a write -- or closing a panel would never be saved
+    app.panels.log = false;
+    app.weather.open = true;
+    save_layout(app);
+    if (ImGui::GetCurrentContext()->SettingsDirtyTimer <= 0.0F)
+    {
+      report(app, Status::error("closing a window did not mark the UI layout as changed"));
+      break;
+    }
+    // Written as it is on the way out, to the user's config rather than the working directory
+    save_layout(app, true);
+    memory::Scope scope{app.memory.frame};
+    char* text = nullptr;
+    std::size_t size = 0;
+    if (const Status read = file::read(config_path(kLayoutFile).c_str(), app.memory.frame, text, size); !read.ok)
+    {
+      report(app, read);
+      break;
+    }
+    const std::string_view ini{text, size};
+    if (ini.find("[Docking]") == std::string_view::npos or ini.find("[Window][Viewport]") == std::string_view::npos)
+    {
+      report(app, Status::error("the UI layout file does not carry ImGui's docking and windows"));
+    }
+    if (ini.find("\nlog=0\n") == std::string_view::npos or ini.find("\nweather=1\n") == std::string_view::npos)
+    {
+      report(app, Status::error("the UI layout file does not say which windows are open"));
+    }
+    // And read back as loading it does: the flags flipped since are put back as the file has them
+    app.panels.log = true;
+    app.weather.open = false;
+    if (!read_layout_windows(app, ini) or app.panels.log or !app.weather.open)
+    {
+      report(app, Status::error("the UI layout's open windows did not read back as written"));
+    }
+    // View > Reset layout, applied at the top of the next frame, before the panels draw
+    app.layout.reset = true;
+    break;
+  }
+  case 93: {
+    const ImGuiWindow* log = ImGui::FindWindowByName("Log");
+    if (app.layout.reset or !app.panels.log or app.weather.open)
+    {
+      report(app, Status::error("resetting the layout did not put back the default windows"));
+    }
+    else if (log == nullptr or log->DockId == 0)
+    {
+      report(app, Status::error("resetting the layout did not dock the Log window again"));
+    }
+    // Left different from the defaults, so the next launch (up_down_test.sh runs one) can tell a
+    // layout read back from one it built itself
+    app.panels.minimap = false;
+    app.weather.open = true;
+    break;
+  }
   default:
     // Finish through "Save and quit": the editor exits once the save succeeds
     LVL_LOG_INFO() << "Smoke test complete";
@@ -5168,6 +5233,8 @@ Status initialize(App& app, const MemoryConfig& config, const char* path)
     }
   }
   style::activate(app.style_reference);
+  // Where the windows were docked and which were open, as the last session left them
+  load_layout(app);
   new_level(app, level::Settings{});
   if constexpr (web::kAvailable)
   {
@@ -5225,6 +5292,8 @@ void shutdown(App& app)
   }
   release(app.minimap_texture);
   save_file_dialog_places(app);
+  // Whatever moved in the last few seconds has not been written yet
+  save_layout(app, true);
   app.level->~Level();
   app.spare->~Level();
   app.project->~Project();
@@ -5247,6 +5316,8 @@ void frame(App& app)
   // Either flag arms the browser's "leave site?" prompt, as either arms the editor's own
   web::set_unsaved_changes(app.modified or app.project_modified);
   const ImGuiID dockspace = ImGui::DockSpaceOverViewport(0, nullptr, ImGuiDockNodeFlags_PassthruCentralNode);
+  // A layout the last session left (load_layout) already has the dock tree, so it is built only
+  // on a first run -- or when View > Reset layout asks for the first run's layout back
   static bool layout_done = false;
   if (!layout_done)
   {
@@ -5255,6 +5326,13 @@ void frame(App& app)
     {
       dock_layout(dockspace);
     }
+  }
+  if (app.layout.reset)
+  {
+    app.layout.reset = false;
+    reset_layout_windows(app);
+    dock_layout(dockspace);
+    LVL_LOG_INFO() << "Reset the UI layout";
   }
   main_menu(app);
   shortcuts(app);
@@ -5333,6 +5411,7 @@ void frame(App& app)
   {
     smoke(app);
   }
+  save_layout(app);
   ++app.frame_count;
   if (app.max_frames > 0 and app.frame_count >= app.max_frames)
   {

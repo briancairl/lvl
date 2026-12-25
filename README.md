@@ -56,6 +56,9 @@ portal and a spawn marker, the tileset palette and tile metadata with seasonal v
 - **UI style profiles**: Dear ImGui's style editor with presets (lvl, dark, light, classic) and a
   font scale. Profiles save/load as JSON, and a default profile (`~/.config/lvl/style.json`) is
   applied at startup.
+- **The window layout is kept between sessions**: where each panel is docked and which are open
+  (`~/.config/lvl/layout.ini`, or the page's storage in the browser). View > Reset layout puts the
+  first run's layout back.
 - **Unsaved changes are never lost by accident**: quitting with unsaved changes asks whether to save
   first (in the browser, closing the tab shows the "leave site?" prompt).
 - **Parallel load/save** (layers encoded and decoded concurrently) and background generation and

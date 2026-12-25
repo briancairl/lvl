@@ -4,6 +4,7 @@
 # exports, then a project written to disk, a second level, a switch, a compaction, a rescan and an
 # asset copied in, a member reopened by its file, a tileset imported from outside the tree and a
 # save-and-switch) through the same code paths as the UI, and exits cleanly with no errors logged.
+# Then it starts the editor again, which has to come back with the UI layout the session left.
 #
 # The session's own assertions are in app.cpp's smoke(); this checks what it left on disk, which is
 # the half that running `lvl --smoke` by hand does not.
@@ -13,6 +14,10 @@ BINARY="$(realpath "$1")"
 # file says which report and why it is not ours. Ignored by builds that are not sanitized.
 export TSAN_OPTIONS="suppressions=$(realpath "$2")${TSAN_OPTIONS:+:${TSAN_OPTIONS}}"
 cd "${TEST_TMPDIR:-$(mktemp -d)}"
+# The per-user settings (recent files, bookmarks, the UI layout) go in a folder of the test's own,
+# so a run by hand neither reads the user's layout nor overwrites it
+export XDG_CONFIG_HOME="${PWD}/config"
+rm -rf "${XDG_CONFIG_HOME}"
 RUN=("${BINARY}" --smoke --frames=2000 --hidden --memory=256 --screenshot=final.png)
 if [[ -z "${DISPLAY:-}" ]]; then
   RUN=(xvfb-run -a -s "-screen 0 1600x900x24" "${RUN[@]}")
@@ -54,6 +59,28 @@ ls smoke_project/rules/*.rules.json >/dev/null 2>&1 || fail "the project wrote n
 if grep -q '^  "tilesets"' smoke_project/levels/demo.json; then
   fail "a member level was saved standalone, not in project scope"
 fi
+# The UI layout is kept in the user's config, not in the working directory, and says which windows
+# were open as the session left them (the last smoke step closes the mini-preview and opens Weather)
+LAYOUT="${XDG_CONFIG_HOME}/lvl/layout.ini"
+[[ -s "${LAYOUT}" ]] || fail "the UI layout was not written to the user's config"
+[[ ! -e imgui.ini ]] || fail "ImGui wrote its own imgui.ini into the working directory"
+windows() { sed -n '/^\[lvl\]\[Windows\]$/,/^$/p' "$1"; }
+windows "${LAYOUT}" | grep -qx "minimap=0" || fail "the UI layout does not record the mini-preview closed"
+windows "${LAYOUT}" | grep -qx "weather=1" || fail "the UI layout does not record the Weather window open"
+FIRST="$(windows "${LAYOUT}")"
+# A second launch reads it back: had it built the defaults instead, the mini-preview would be open
+# and Weather closed when it writes the layout again on the way out
+AGAIN=("${BINARY}" --frames=20 --hidden --memory=256)
+if [[ -z "${DISPLAY:-}" ]]; then
+  AGAIN=(xvfb-run -a -s "-screen 0 1600x900x24" "${AGAIN[@]}")
+fi
+if ! "${AGAIN[@]}" >"${LOG}" 2>&1; then
+  cat "${LOG}"
+  fail "the editor did not start again over the layout the session left"
+fi
+grep -q "Restored the UI layout from '${LAYOUT}'" "${LOG}" || fail "the second launch did not read the UI layout"
+if grep -q "(Error:" "${LOG}"; then cat "${LOG}"; fail "errors were logged starting over the saved layout"; fi
+[[ "$(windows "${LAYOUT}")" == "${FIRST}" ]] || fail "the second launch did not keep the windows the first left open"
 if [[ -n "${TEST_UNDECLARED_OUTPUTS_DIR:-}" ]]; then
   cp final.png smoke.png smoke_preview.png "${TEST_UNDECLARED_OUTPUTS_DIR}/"
 fi

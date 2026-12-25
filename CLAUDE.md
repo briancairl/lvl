@@ -110,7 +110,7 @@ allocations, GL/GLFW, `std::thread` bookkeeping, and `std::filesystem` in the fi
 | `//project` | `paths`: the folder tree a project owns (`Folder`, `subfolder`/`resolve`/`relativize`, `ensure_tree`, `plan_copy`/`apply_copy` for copying an asset in). `model`: `Project` (the tilesets its levels draw from, the `RuleSet`s they auto-tile with (`find_rules`/`add_rules`/`intern_rules`/`rules_of`/`remove_rules`), the seasons they follow and the semantic/material catalogs their cells index, the tileset/rule-set files it owns, the `ScatterProfile`s its levels are populated from (`find_scatter`/`add_scatter`/`remove_scatter`/`add_scatter_object`/`remove_scatter_object`/`validate_scatter`), the `WeatherEffect`s and `WeatherPattern`s its regions draw their weather from (`find_weather_effect`/`add_weather_effect`/`remove_weather_effect`, the four for patterns, `add_weather_tier`/`remove_weather_tier` and `weather_of`), the `SpriteSheet`s its objects are drawn from and the `AnimationSet`s that bind their actions to sequences (`find_sprite_sheet`/`add_sprite_sheet`/`intern_sprite_sheet`/`remove_sprite_sheet` and the four for sets, plus `find_sequence`/`duplicate_sequence`/`rename_sequence`), and a `LevelEntry` index of its member levels), `portal_link`. `io`: the `project.json` manifest |
 | `//procgen` | `noise` (heightmaps), `watershed` (erosion, flow routing, rivers/lakes/tunnels; a river's bed widens with the flow it gathers past the threshold and tapers into the terrain over its banks), `wfc` (solver), `autotile` (`paint_terrain`: a terrain and its border; `autotile`: the WFC-scored fallback), `fill` (`fill_masked`: a whole-map fill masked by the other layers), `scatter` (`scatter_groups`: tile groups placed over an area, whole and clear of each other), `steps` (`terrace`: a heightmap cut into whole levels; `tidy_levels`: squaring them into shapes the tiles can draw; `tile_steps`: the cliffs between them), `shape` (`apply_pyramid`: a mound stamped over a rectangle; `smooth_scalar`/`blurred_at`: a heightmap box-blurred) |
 | `//render` | `preview` (`colorize`: a layer as one RGBA pixel per cell, used by the editor's overlays, the layer export and the mini-preview; a tile's pixel is its atlas tile's alpha-weighted mean color with its mean *coverage* as the alpha, so a part-transparent tile lets the layers under it through there as it does when drawn from the atlas), `compose` (full map PNG, mini-preview, `export_layer_png`) |
-| `//editor` | `undo`, `jobs` (background jobs, incl. `RescanProjectJob` and `CompactCatalogsJob`), `style` (ImGui style profiles <-> JSON), `editor` (UI: `app.cpp` menus/jobs/dialogs/demo level, `viewport.cpp` canvas and tools, `panels.cpp`, `generate.cpp` the Generate panel's tabs (heightmap, water-shedding, WFC, fill, scatter, height steps), `panels.cpp` (including the Project panel: members, tilesets, rule sets), `adjacency.cpp` the Tile adjacency rules window, `neighbors.cpp` the pop-out drag-and-drop neighbor editor, `platform.cpp` window/GL/ImGui, `file_dialog.cpp` file dialogs, `recent.cpp` the recent levels, `deletion.cpp` delete buttons, `split.cpp` the Split tiles window, `sprites.cpp` the Sprite sheets window, `animation.cpp` the Object animations window, `weather.cpp` the Weather window, `web.cpp` browser file upload/download), `config` (`config_path`/`write_config`: per-user settings files), `lvl` binary, `web` (wasm) |
+| `//editor` | `undo`, `jobs` (background jobs, incl. `RescanProjectJob` and `CompactCatalogsJob`), `style` (ImGui style profiles <-> JSON), `editor` (UI: `app.cpp` menus/jobs/dialogs/demo level, `viewport.cpp` canvas and tools, `panels.cpp`, `generate.cpp` the Generate panel's tabs (heightmap, water-shedding, WFC, fill, scatter, height steps), `panels.cpp` (including the Project panel: members, tilesets, rule sets), `adjacency.cpp` the Tile adjacency rules window, `neighbors.cpp` the pop-out drag-and-drop neighbor editor, `platform.cpp` window/GL/ImGui, `file_dialog.cpp` file dialogs, `recent.cpp` the recent levels, `layout.cpp` the UI layout kept between sessions, `deletion.cpp` delete buttons, `split.cpp` the Split tiles window, `sprites.cpp` the Sprite sheets window, `animation.cpp` the Object animations window, `weather.cpp` the Weather window, `web.cpp` browser file upload/download), `config` (`config_path`/`write_config`: per-user settings files), `lvl` binary, `web` (wasm) |
 | `//tools` | `lvl_convert` |
 | `//platform/web` | HTML shell, browser smoke test |
 | `//third_party` | BUILD files and patches for `http_archive` dependencies |
@@ -490,6 +490,36 @@ Choosing a level entry replaces the open document just as "Open..." does.
 The positional command-line argument takes a level, a project manifest or a project **folder**, told
 apart by whether there is a `project.json` to be found -- one existence check, because a project is
 where its manifest is. `--project=DIR` is the same thing said explicitly, through the same code.
+
+### The UI layout
+
+Where every window is docked, and which windows are open, is kept between sessions in
+`config_path("layout.ini")` (`editor/src/layout.cpp`); in the browser, whose file system is gone
+with the tab, it is the page's `localStorage` (`web::stored_layout`/`store_layout`).
+
+**ImGui is not let write the file itself** (`io.IniFilename` is null on every platform). It would
+write `imgui.ini` into whatever folder the editor was started from -- for `bazel run` a runfiles
+folder -- which is a different file for every way of starting it, so the layout seemed not to be
+kept at all. `load_layout` reads the file once, before the first frame, and `save_layout` writes it
+through `write_config` (atomic, and it makes the settings folder) whenever ImGui says the layout
+has changed, and once more on the way out (`shutdown`). A layout found in `./imgui.ini` and nowhere
+else is taken over once, so nobody loses the one they had.
+
+**Which windows are open is the editor's half, and rides in the same file.** A panel being open is
+an App flag (`App::panels`, and the `open` of the Split tiles, Sprite sheets, Object animations and
+Weather windows, and `App::properties_window`), which ImGui never sees -- so ImGui's own file alone
+brings every closed panel back next session. A settings handler (one of the function pointers ImGui
+demands) writes them as a `[lvl][Windows]` section, `key=0|1`, one key per window. The keys are
+never renamed, and an unknown key or a malformed line is skipped, so a file from a build with more
+or fewer windows still reads. ImGui does not know when one of those flags changes either, so
+`save_layout` compares them with what was last read or written (`Layout::saved_windows`, a bit
+each) and marks the layout dirty itself -- which writes it a few seconds later, as a moved splitter
+is.
+
+The dock tree is built by `dock_layout` only when the layout that was read has none (a first run).
+**View > Reset layout** (`Layout::reset`) builds it again at the top of the next frame and puts the
+default set of windows back (`reset_layout_windows`), which is the way out of a layout that has
+gone wrong now that one outlives the session.
 
 ### Quitting
 
@@ -2135,9 +2165,16 @@ a layer written to the project's artifacts folder as a PNG; an atlas chosen from
   dragged either way round and then redrawing that region rather than making another, and the
   object properties window drawn and titled for the region it is showing, that window and the
   Weather window each drawn under a save job (the state in which a window that ends itself twice
-  aborts); then "Save and quit"
+  aborts); the UI layout (closing a window marking it changed, the file written to the user's
+  config with ImGui's docking and windows and which of them are open, that section read back as
+  loading reads it, and View > Reset layout re-docking the Log window and putting the default
+  windows back); then "Save and quit"
   ends the session. It requires no
-  errors logged; the final frame and exports are kept as test outputs.
+  errors logged; the final frame and exports are kept as test outputs. The script gives the
+  session a config folder of its own (`XDG_CONFIG_HOME`), checks the layout was written there and
+  not as `./imgui.ini`, then **starts the editor a second time**, which has to read it back: the
+  session leaves the mini-preview closed and the Weather window open, and the second launch must
+  write them the same way on its way out, which defaults it built itself would not.
 - `//tools:convert_test`.
 
 ## Style
@@ -2163,5 +2200,5 @@ third-party, then `// LVL`. Enums that are (de)serialized specialize `lvl::EnumN
   toolchain's `wasm_exceptions` feature; native toolchains ignore it.
 - `docs/editor.png` (README) is `lvl --demo --frames=40 --screenshot=docs/editor.png` under
   `xvfb-run -s "-screen 0 1600x900x24"`, with `HOME` pointed at an empty directory (so no personal
-  style profile applies) and no `imgui.ini` in the working directory. Regenerate it when the UI
+  style profile or UI layout applies). Regenerate it when the UI
   changes noticeably.

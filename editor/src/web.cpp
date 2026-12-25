@@ -49,6 +49,18 @@ EM_JS(int, lvl_web_uploaded, (), { return Module.lvlUploaded || 0; });
 EM_JS(void, lvl_web_set_unsaved, (int unsaved), {
   window.onbeforeunload = unsaved ? (e) => { e.preventDefault(); e.returnValue = ''; return ''; } : null;
 });
+EM_JS(int, lvl_web_stored_layout, (char* out, int capacity), {
+  let text = null;
+  try { text = window.localStorage.getItem('lvl.layout'); } catch (e) {}
+  if (text === null) { return 0; }
+  if (out && capacity > 0) { stringToUTF8(text, out, capacity); }
+  return lengthBytesUTF8(text);
+});
+
+EM_JS(void, lvl_web_store_layout, (const char* text), {
+  // Storage can be refused (private browsing, a full quota); the layout is then not kept
+  try { window.localStorage.setItem('lvl.layout', UTF8ToString(text)); } catch (e) {}
+});
 // clang-format on
 
 #endif  // defined(__EMSCRIPTEN__)
@@ -73,6 +85,13 @@ void set_unsaved_changes(bool unsaved)
   }
 }
 
+std::size_t stored_layout(char* out, std::size_t capacity)
+{
+  return static_cast<std::size_t>(lvl_web_stored_layout(out, static_cast<int>(capacity)));
+}
+
+void store_layout(const char* text) { lvl_web_store_layout(text); }
+
 void poll([[maybe_unused]] App& app)
 {
   static int seen = 0;
@@ -90,6 +109,10 @@ void request_upload([[maybe_unused]] const char* directory) {}
 void offer_download([[maybe_unused]] const char* path) {}
 
 void set_unsaved_changes([[maybe_unused]] bool unsaved) {}
+
+std::size_t stored_layout([[maybe_unused]] char* out, [[maybe_unused]] std::size_t capacity) { return 0; }
+
+void store_layout([[maybe_unused]] const char* text) {}
 
 void poll([[maybe_unused]] App& app) {}
 

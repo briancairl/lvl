@@ -72,6 +72,7 @@ cc_library(
         "src/file_dialog.cpp",
         "src/generate.cpp",
         "src/internal.hpp",
+        "src/layout.cpp",
         "src/neighbors.cpp",
         "src/panels.cpp",
         "src/platform.cpp",

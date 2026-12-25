@@ -156,6 +156,45 @@ void close_file_dialog(App& app);
 /// Writes the file dialog's bookmarks to the user's config
 void save_file_dialog_places(App& app);
 
+/// Name of the UI layout file in the user's config (see config_path)
+inline constexpr std::string_view kLayoutFile = "layout.ini";
+
+/**
+ * @brief Reads the UI layout the last session left: where the windows are docked and which are open
+ *
+ * Call once, after the ImGui context exists and before the first frame. Registers the settings
+ * section that carries which windows are open, so it must run before anything else reads an .ini.
+ * A missing file is a first run and leaves the defaults; a file that will not read is logged and
+ * ignored, since a layout is never worth refusing to start over.
+ */
+void load_layout(App& app);
+
+/**
+ * @brief Writes the UI layout to the user's config once ImGui says it has changed (or always, with
+ *        <code>force</code>)
+ *
+ * Called every frame. A window opened or closed marks the layout changed, so it is written a few
+ * seconds later as ImGui writes a moved splitter.
+ */
+void save_layout(App& app, bool force = false);
+
+/// Puts back the default set of open windows (the docking is rebuilt by the caller)
+void reset_layout_windows(App& app);
+
+/// Which windows are open, one bit each, in the order the layout file lists them
+std::uint32_t layout_windows(App& app);
+
+/**
+ * @brief Applies the open-window section of an .ini's text to the App, as loading it does
+ *
+ * Only that section is read, so it can be called mid-frame -- loading a whole .ini there would
+ * replace the docking under windows already drawn. The scripted session uses it to check that what
+ * <code>save_layout</code> writes is what <code>load_layout</code> reads back.
+ *
+ * @return whether the text had the section
+ */
+bool read_layout_windows(App& app, std::string_view ini);
+
 /// Reads the recent levels from the user's config (once; later calls do nothing)
 void load_recent_files(App& app);
 

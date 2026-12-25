@@ -106,9 +106,10 @@ Status initialize(const PlatformConfig& config)
   ImGui_ImplGlfw_InitForOpenGL(window, true);
 #if defined(__EMSCRIPTEN__)
   ImGui_ImplGlfw_InstallEmscriptenCallbacks(window, "#canvas");
-  // No persistent layout file in the browser
-  io.IniFilename = nullptr;
 #endif  // defined(__EMSCRIPTEN__)
+  // The layout is read and written by the editor, in the user's config (see layout.cpp), not by
+  // ImGui into whatever folder the editor was started from
+  io.IniFilename = nullptr;
   ImGui_ImplOpenGL3_Init(glsl_version);
   LVL_LOG_INFO() << "Platform initialized (ImGui " << ImGui::GetVersion() << ")";
   return Status::okay();

@@ -717,6 +717,22 @@ struct Panels
 };
 
 /**
+ * @brief The UI layout kept between sessions (see layout.cpp)
+ *
+ * Where the windows are docked is ImGui's own state; which of them are open is the editor's
+ * (<code>Panels</code> and the windows' own <code>open</code> flags), and ImGui does not save that.
+ * Both go into one file, so a window closed in one session stays closed in the next.
+ */
+struct Layout
+{
+  /// Which windows were open when the layout was last read or written, one bit each; a change
+  /// is what tells ImGui the layout needs writing, since it cannot see these flags itself
+  std::uint32_t saved_windows = 0;
+  /// View > Reset layout: dock the windows as on a first run and open the ones open by default
+  bool reset = false;
+};
+
+/**
  * @brief What the tileset palette draws over its tiles
  *
  * Tile metadata is edited one tile at a time (or a selection at a time), so "which tiles have I not
@@ -957,6 +973,8 @@ struct App
   bool minimap_dirty = true;
 
   Panels panels;
+  /// Where the windows are docked and which are open, kept between sessions
+  Layout layout;
   /// What the tileset palette draws over its tiles (collision, semantic type, material)
   PaletteOverlay palette_overlay;
   /// The style as last loaded/saved/applied from a preset ("Revert" in the style editor)
