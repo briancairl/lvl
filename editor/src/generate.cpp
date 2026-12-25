@@ -190,10 +190,11 @@ void watershed_section(App& app)
   ImGui::DragFloat("River depth", &p.river_depth, 0.001F, 0.0F, 1.0F, "%.3f");
   ImGui::DragFloat("Carve", &p.carve, 0.01F, 0.0F, 4.0F);
   ImGui::DragFloat("River width", &p.river_width, 0.02F, 0.0F, 8.0F, "%.2f cells");
+  ImGui::SetItemTooltip("Half-width gained per doubling of flow past the threshold");
   ImGui::DragFloat("Max river width", &p.river_width_max, 0.1F, 0.0F, 64.0F, "%.1f cells");
   ImGui::DragFloat("Bank width", &p.bank_width, 0.05F, 0.0F, 16.0F, "%.2f cells");
+  ImGui::SetItemTooltip("How far the river bed tapers into the terrain over its banks");
   ImGui::SliderInt("Channel smoothing", &p.channel_smoothing, 0, 8);
-  ImGui::TextDisabled("Half-width gained per doubling of flow past the threshold, and the taper");
   enum_combo("Depressions", p.mode);
   if (p.mode == procgen::DepressionMode::kFillLakes)
   {
@@ -202,7 +203,7 @@ void watershed_section(App& app)
   else
   {
     ImGui::DragFloat("Tunnel threshold", &p.tunnel_threshold, 0.005F, 0.0F, 10.0F, "%.3f");
-    ImGui::TextDisabled("Breach cuts deeper than this become tunnels");
+    ImGui::SetItemTooltip("Breach cuts deeper than this become tunnels");
   }
   ImGui::Checkbox("Mark river/lake/tunnel in semantic layer", &g.watershed_semantics);
   seed_input(app);
@@ -265,7 +266,8 @@ void wfc_section(App& app)
   }
   else
   {
-    ImGui::TextDisabled("Region: whole map (drag with the Select tool to limit)");
+    ImGui::TextDisabled("Region: whole map");
+    ImGui::SetItemTooltip("Drag a region with the Select tool to limit it");
   }
   seed_input(app);
   if (ImGui::Button("Generate tiles (WFC)", ImVec2{-1, 0}))
@@ -417,7 +419,11 @@ void fill_section(App& app)
     return;
   }
 
-  ImGui::SeparatorText("Tiles");
+  info_header(
+    "Tiles",
+    "The palette selection is what fills: pick one tile in the palette, or ctrl+click several to scatter them. "
+    "Scattered, each cell picks one of them by its position and the seed, weighted by the tiles' scatter "
+    "weights, so filling again writes the same tiles and only the seed moves them.");
   memory::Scope scope{app.memory.frame};
   auto tiles = memory::make_vector<TileRef>(app.memory.frame);
   auto weights = memory::make_vector<float>(app.memory.frame);
@@ -434,7 +440,6 @@ void fill_section(App& app)
   if (tiles.empty())
   {
     ImGui::TextColored(ImVec4{1.0F, 0.6F, 0.3F, 1.0F}, "No tile to fill with");
-    ImGui::TextDisabled("Pick one in the palette, or ctrl+click several to scatter them.");
   }
   else if (tiles.size() == 1)
   {
@@ -503,7 +508,8 @@ void fill_section(App& app)
   }
   else
   {
-    ImGui::TextDisabled("(whole map; drag with the Select tool to limit)");
+    ImGui::TextDisabled("(whole map)");
+    ImGui::SetItemTooltip("Drag a region with the Select tool to limit it");
   }
 
   seed_input(app);
@@ -536,16 +542,18 @@ void scatter_section(App& app)
   project::Project& pr = *app.project;
   Generators& g = app.generators;
 
-  ImGui::SeparatorText("Profile");
+  info_header(
+    "Profile",
+    "A scatter profile remembers the objects it places and the criteria for where they go, and is saved with the "
+    "project in a file of its own. A project holds as many as it likes; one is edited and run at a time.");
   if (pr.scatter.empty())
   {
-    ImGui::TextDisabled("No scatter profiles yet. A profile remembers its objects and its criteria.");
+    ImGui::TextDisabled("No scatter profiles yet.");
   }
   else
   {
     // A project holds as many profiles as it likes and one is edited and run at a time, so which
     // one that is comes first
-    ImGui::TextDisabled("%zu profile(s) in this project; one is edited and run at a time.", pr.scatter.size());
     g.scatter_profile = std::min(g.scatter_profile, pr.scatter.size() - 1);
     if (ImGui::BeginCombo("Profile", pr.scatter[g.scatter_profile].name.c_str()))
     {
@@ -631,8 +639,11 @@ void scatter_section(App& app)
     return;
   }
 
-  ImGui::SeparatorText("Objects");
-  ImGui::TextDisabled("The tile groups it may place, each with its share of the placements.");
+  info_header(
+    "Objects",
+    "The tile groups the profile may place, each with its share of the placements. Each is placed whole or not "
+    "at all.\n\nObjects overlap neither each other nor the cells the criteria rule out, so a crowded area "
+    "places fewer than asked for.");
   project::ScatterObject* objects = project::objects_of(pr, profile);
   float total = 0.0F;
   for (std::uint32_t i = 0; objects != nullptr and i < profile.count; ++i)
@@ -806,7 +817,8 @@ void scatter_section(App& app)
   }
   else
   {
-    ImGui::TextDisabled("(whole map; drag with the Select tool to limit)");
+    ImGui::TextDisabled("(whole map)");
+    ImGui::SetItemTooltip("Drag a region with the Select tool to limit it");
   }
   app.project_modified = app.project_modified or changed;
 
@@ -815,8 +827,6 @@ void scatter_section(App& app)
   {
     apply_scatter(app);
   }
-  ImGui::TextDisabled("Objects overlap neither each other nor the cells the criteria rule out, so a "
-                      "crowded area places fewer than asked for.");
   const procgen::ScatterResult& result = g.scatter_result;
   if (result.placed > 0 or result.unplaced > 0 or result.rejected > 0)
   {
@@ -850,8 +860,7 @@ void steps_section(App& app)
       app.rules_mode = RulesMode::kSteps;
       ImGui::SetWindowFocus("Tile adjacency rules");
     }
-    ImGui::SameLine();
-    ImGui::TextDisabled("opens the Height steps tab");
+    ImGui::SetItemTooltip("Opens the Height steps tab of the Tile adjacency rules window");
     return;
   }
   ImGui::Text("%zu step terrain(s)", rule_set(app).steps.terrains.size());
@@ -1001,7 +1010,7 @@ void steps_section(App& app)
   {
     ImGui::TextColored(
       ImVec4{1.0F, 0.6F, 0.3F, 1.0F}, "The level layer holds one level, so there are no steps to draw");
-    ImGui::TextDisabled("Cut the heightmap into levels above. A flat or empty heightmap gives one level.");
+    ImGui::SetItemTooltip("Cut the heightmap into levels above. A flat or empty heightmap gives one level.");
   }
   else
   {
