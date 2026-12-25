@@ -228,6 +228,10 @@ void file_dialog(App& app);
 void style_panel(App& app);
 /// The tile adjacency rules window: the rule tiles, their constraints and their allowed neighbors
 void adjacency_window(App& app);
+/// How a palette block of this shape is read for a height-step terrain, as the toggles in the
+/// rules window's Height steps tab say (a 3x6 block may be gft's alternating rows or one nine-slice
+/// over the other, and either size may put the step-ups first or second)
+[[nodiscard]] level::StepArrangement step_arrangement(const App& app, level::StepLayout shape);
 /// The pop-out neighbor editor: drag tiles into the eight sides around a rule tile
 void neighbors_window(App& app);
 

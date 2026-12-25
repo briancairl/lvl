@@ -154,10 +154,11 @@ StepTerrainId step_terrain_of(const StepRules& rules, TileRef tile)
   return kNoStepTerrain;
 }
 
-std::size_t learn_step_layout(StepTerrain& terrain, const Grid<TileRef>& layout)
+std::size_t learn_step_layout(StepTerrain& terrain, const Grid<TileRef>& layout, StepArrangement arrangement)
 {
-  StepLayout shape = StepLayout::kStacked;
-  if (!step_layout_of(layout.extents.width, layout.extents.height, shape))
+  if (
+    layout.extents.width != step_block_width(arrangement.layout) or
+    layout.extents.height != step_block_height(arrangement.layout))
   {
     return 0;
   }
@@ -165,10 +166,20 @@ std::size_t learn_step_layout(StepTerrain& terrain, const Grid<TileRef>& layout)
   {
     for (int x = 0; x < layout.extents.width; ++x)
     {
-      terrain.tiles[step_type_at(shape, x, y)] = layout.at(x, y);
+      terrain.tiles[step_type_at(arrangement, x, y)] = layout.at(x, y);
     }
   }
   return kStepTypeCount;
+}
+
+std::size_t learn_step_layout(StepTerrain& terrain, const Grid<TileRef>& layout)
+{
+  StepArrangement arrangement;
+  if (!step_layout_of(layout.extents.width, layout.extents.height, arrangement.layout))
+  {
+    return 0;
+  }
+  return learn_step_layout(terrain, layout, arrangement);
 }
 
 }  // namespace lvl::level

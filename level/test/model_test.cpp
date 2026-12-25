@@ -448,6 +448,108 @@ TEST_F(LevelModel, StepTerrainReadsEitherBlockShape)
   EXPECT_TRUE(untouched.tiles[0].empty());
 }
 
+TEST_F(LevelModel, StepTerrainReadsEveryArrangement)
+{
+  // A block is built from what each cell should mean -- which nine-slice, which row and column of it
+  // -- and every arrangement must read the type that names
+  struct Case
+  {
+    StepArrangement arrangement;
+    const char* what;
+  };
+  const Case cases[] = {
+    {{StepLayout::kStacked, StepOrder::kUpsFirst}, "alternating rows, step-ups first (gft)"},
+    {{StepLayout::kStacked, StepOrder::kDownsFirst}, "alternating rows, step-downs first"},
+    {{StepLayout::kSideBySide, StepOrder::kUpsFirst}, "step-ups left"},
+    {{StepLayout::kSideBySide, StepOrder::kDownsFirst}, "step-ups right"},
+    {{StepLayout::kOverUnder, StepOrder::kUpsFirst}, "step-ups above"},
+    {{StepLayout::kOverUnder, StepOrder::kDownsFirst}, "step-ups beneath"},
+  };
+  StepRules rules{arena};
+  for (const Case& c : cases)
+  {
+    const int w = step_block_width(c.arrangement.layout);
+    const int h = step_block_height(c.arrangement.layout);
+    Grid<TileRef> block{arena};
+    block.assign(Extents{w, h}, kEmptyTile);
+    const bool ups_first = c.arrangement.order == StepOrder::kUpsFirst;
+    for (int y = 0; y < h; ++y)
+    {
+      for (int x = 0; x < w; ++x)
+      {
+        int first = 0;
+        int row = y;
+        int column = x;
+        if (c.arrangement.layout == StepLayout::kStacked)
+        {
+          first = y % 2;
+          row = y / 2;
+        }
+        else if (c.arrangement.layout == StepLayout::kSideBySide)
+        {
+          first = x / 3;
+          column = x % 3;
+        }
+        else
+        {
+          first = y / 3;
+          row = y % 3;
+        }
+        // 0 is the nine-slice that comes first; outward (step-up) rows are 0, 2, 4 of the types
+        const int inward = ups_first ? first : 1 - first;
+        block.at(x, y) = TileRef{0, static_cast<TileIndex>((row * 2 + inward) * 3 + column)};
+      }
+    }
+    StepTerrain& terrain = rules.terrains[add_step_terrain(rules, c.what)];
+    ASSERT_EQ(learn_step_layout(terrain, block, c.arrangement), kStepTypeCount) << c.what;
+    for (std::size_t i = 0; i < kStepTypeCount; ++i)
+    {
+      EXPECT_EQ(terrain.tiles[i], (TileRef{0, static_cast<TileIndex>(i)})) << c.what << ", type " << i;
+    }
+  }
+
+  // Spot checks against the tileset as a person would see it: the flat middle of the step-ups is
+  // the centre of whichever nine-slice they are in
+  Grid<TileRef> wide{arena};
+  wide.assign(Extents{6, 3}, kEmptyTile);
+  for (int y = 0; y < 3; ++y)
+  {
+    for (int x = 0; x < 6; ++x)
+    {
+      wide.at(x, y) = TileRef{0, static_cast<TileIndex>(y * 6 + x)};
+    }
+  }
+  StepTerrain& right = rules.terrains[add_step_terrain(rules, "ups right")];
+  learn_step_layout(right, wide, {StepLayout::kSideBySide, StepOrder::kDownsFirst});
+  EXPECT_EQ(right.tiles[static_cast<std::size_t>(StepType::kFlat)], (TileRef{0, 10}));
+  EXPECT_EQ(right.tiles[static_cast<std::size_t>(StepType::kNone)], (TileRef{0, 7}));
+  EXPECT_EQ(right.tiles[static_cast<std::size_t>(StepType::kOutwardTopRight)], (TileRef{0, 3}));
+
+  Grid<TileRef> tall{arena};
+  tall.assign(Extents{3, 6}, kEmptyTile);
+  for (int y = 0; y < 6; ++y)
+  {
+    for (int x = 0; x < 3; ++x)
+    {
+      tall.at(x, y) = TileRef{0, static_cast<TileIndex>(y * 3 + x)};
+    }
+  }
+  StepTerrain& beneath = rules.terrains[add_step_terrain(rules, "ups beneath")];
+  learn_step_layout(beneath, tall, {StepLayout::kOverUnder, StepOrder::kDownsFirst});
+  EXPECT_EQ(beneath.tiles[static_cast<std::size_t>(StepType::kFlat)], (TileRef{0, 13}));
+  EXPECT_EQ(beneath.tiles[static_cast<std::size_t>(StepType::kNone)], (TileRef{0, 4}));
+  StepTerrain& above = rules.terrains[add_step_terrain(rules, "ups above")];
+  learn_step_layout(above, tall, {StepLayout::kOverUnder, StepOrder::kUpsFirst});
+  EXPECT_EQ(above.tiles[static_cast<std::size_t>(StepType::kFlat)], (TileRef{0, 4}));
+  EXPECT_EQ(above.tiles[static_cast<std::size_t>(StepType::kInwardTopLeft)], (TileRef{0, 17}));
+
+  // A block whose size is not the arrangement's is refused and leaves the terrain alone
+  StepTerrain& untouched = rules.terrains[add_step_terrain(rules, "untouched")];
+  EXPECT_EQ(learn_step_layout(untouched, wide, {StepLayout::kOverUnder, StepOrder::kUpsFirst}), 0UL);
+  EXPECT_EQ(learn_step_layout(untouched, tall, {StepLayout::kSideBySide, StepOrder::kUpsFirst}), 0UL);
+  EXPECT_TRUE(untouched.tiles[0].empty());
+}
+
 TEST_F(LevelModel, BatchTileEditWritesOnlyTheFieldsItIsGiven)
 {
   Level level{arena};

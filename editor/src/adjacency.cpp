@@ -31,6 +31,13 @@
 
 namespace lvl::editor
 {
+
+level::StepArrangement step_arrangement(const App& app, level::StepLayout shape)
+{
+  return (shape == level::StepLayout::kSideBySide)
+    ? level::StepArrangement{level::StepLayout::kSideBySide, app.step_wide_order}
+    : app.step_tall;
+}
 namespace
 {
 
@@ -795,8 +802,10 @@ bool step_terrain_list(App& app)
     "height_steps",
     "Ground cut into whole height levels, with a cliff drawn wherever two levels meet. Fill a map with them in "
     "Generate > Height steps.\n\nAdd a terrain, give it the band of levels it covers, then select a tileset's "
-    "step block in the palette (3 across and 6 down, as gft's sheets hold it, or 6 across and 3 down) and take "
-    "it.");
+    "step block in the palette and take it.\n\nThe block is two nine-slices, the step-ups and the step-downs, "
+    "in either size: 6 across and 3 down (side by side), or 3 across and 6 down (gft's alternating rows, or one "
+    "above the other). The size cannot say which nine-slice is where, so the toggles above the button do; the "
+    "slots below are drawn the way the toggles read the block.");
   if (rules.terrains.empty())
   {
     return changed;
@@ -858,36 +867,72 @@ void steps_body(App& app)
                       "level, so bands should not overlap.");
   }
 
-  // The 3x6 block, read the way gft's sheets hold it
+  // The palette block, in either size; how it is arranged is the user's to say
   memory::Scope scope{app.memory.frame};
   Grid<TileRef> layout{app.memory.frame};
-  StepLayout shape = StepLayout::kStacked;
+  StepLayout shape = StepLayout::kSideBySide;
   const bool has_block =
     palette_layout(app, layout) and step_layout_of(layout.extents.width, layout.extents.height, shape);
-  ImGui::BeginDisabled(!has_block);
-  if (ImGui::Button(
-        has_block and shape == StepLayout::kSideBySide ? "Take the palette block (step-ups left, step-downs right)"
-                                                       : "Take the palette block"))
+
+  // The toggles follow the shape the slots are drawn in, so they can be set before taking a block
+  // and the slots below show what the choice means
+  if (shape == StepLayout::kSideBySide)
   {
-    learn_step_layout(terrain, layout);
-    changed = true;
-  }
-  ImGui::EndDisabled();
-  ImGui::SameLine();
-  if (!has_block)
-  {
-    ImGui::TextDisabled("select 18 tiles: 6 across and 3 down, or 3 across and 6 down");
+    ImGui::TextUnformatted("6x3:");
+    ImGui::SameLine();
+    int order = static_cast<int>(app.step_wide_order);
+    bool picked = ImGui::RadioButton("Step-ups left", &order, static_cast<int>(StepOrder::kUpsFirst));
+    ImGui::SameLine();
+    picked |= ImGui::RadioButton("Step-ups right", &order, static_cast<int>(StepOrder::kDownsFirst));
+    if (picked)
+    {
+      app.step_wide_order = static_cast<StepOrder>(order);
+    }
   }
   else
   {
-    ImGui::TextDisabled(
-      "%s", (shape == StepLayout::kSideBySide) ? "6 across, 3 down" : "3 across, 6 down (gft's own order)");
+    // gft's alternating rows only ever come step-ups first, so that is one choice rather than two
+    enum Tall : int
+    {
+      kAlternating,
+      kUpsAbove,
+      kUpsBeneath
+    };
+    int tall = (app.step_tall.layout == StepLayout::kStacked) ? kAlternating
+      : (app.step_tall.order == StepOrder::kUpsFirst)         ? kUpsAbove
+                                                              : kUpsBeneath;
+    ImGui::TextUnformatted("3x6:");
+    ImGui::SameLine();
+    bool picked = ImGui::RadioButton("Alternating rows (gft)", &tall, kAlternating);
+    ImGui::SameLine();
+    picked |= ImGui::RadioButton("Step-ups above", &tall, kUpsAbove);
+    ImGui::SameLine();
+    picked |= ImGui::RadioButton("Step-ups beneath", &tall, kUpsBeneath);
+    if (picked)
+    {
+      app.step_tall = (tall == kAlternating) ? StepArrangement{StepLayout::kStacked, StepOrder::kUpsFirst}
+        : (tall == kUpsAbove)                ? StepArrangement{StepLayout::kOverUnder, StepOrder::kUpsFirst}
+                                             : StepArrangement{StepLayout::kOverUnder, StepOrder::kDownsFirst};
+    }
+  }
+  const StepArrangement drawn = step_arrangement(app, shape);
+
+  ImGui::BeginDisabled(!has_block);
+  if (ImGui::Button("Take the palette block"))
+  {
+    learn_step_layout(terrain, layout, drawn);
+    changed = true;
+  }
+  ImGui::EndDisabled();
+  if (!has_block)
+  {
+    ImGui::SameLine();
+    ImGui::TextDisabled("select 18 tiles: 6 across and 3 down, or 3 across and 6 down");
   }
 
-  // The slots are drawn in whichever shape the palette selection is, so they sit as the tileset does
-  const StepLayout drawn = has_block ? shape : StepLayout::kSideBySide;
-  const int block_w = (drawn == StepLayout::kSideBySide) ? kSideBySideWidth : kStackedWidth;
-  const int block_h = (drawn == StepLayout::kSideBySide) ? kSideBySideHeight : kStackedHeight;
+  // The slots are drawn in the shape and order the block is read in, so they sit as the tileset does
+  const int block_w = step_block_width(drawn.layout);
+  const int block_h = step_block_height(drawn.layout);
 
   ImGui::SeparatorText("Tiles");
   constexpr float kSlot = 40.0F;
