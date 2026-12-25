@@ -2041,6 +2041,75 @@ TEST_F(Procgen, ScatterObeysTheBandTheGroundTypeAndTheCollisionMask)
   }
 }
 
+TEST_F(Procgen, ScatterKeepsToOneHeightLevelAndNeverStraddlesACliff)
+{
+  Objects o{doc};
+  // Three terraces: level 0 all round, level 1 a ring inside it and level 2 a plateau in the middle,
+  // so the cells at level 1 are a frame with a hole in it -- a 2x2 house fits along the frame but
+  // never across its edge, where its cells would be on two levels
+  Field f{doc, Extents{20, 20}};
+  Grid<std::uint16_t> levels{doc};
+  levels.assign(f.tiles.extents, std::uint16_t{0});
+  for (int y = 0; y < 20; ++y)
+  {
+    for (int x = 0; x < 20; ++x)
+    {
+      const int ring = std::min({x, y, 19 - x, 19 - y});
+      levels.at(x, y) = static_cast<std::uint16_t>((ring >= 8) ? 2 : (ring >= 3) ? 1 : 0);
+    }
+  }
+  const ScatterObject objects[] = {object(0)};  // the 2x2 house
+  const ScatterResult result = scatter_groups(
+    o.tilesets,
+    objects,
+    1,
+    ScatterMask{.levels = &levels, .level = 1},
+    ScatterParams{.count = 200, .spacing = 0, .attempts = 400},
+    3,
+    scratch,
+    f.tiles);
+  ASSERT_GT(result.placed, 0U);
+  EXPECT_EQ(result.cells, result.placed * 4U);
+  for (int y = 0; y < 20; ++y)
+  {
+    for (int x = 0; x < 20; ++x)
+    {
+      if (!f.tiles.at(x, y).empty())
+      {
+        EXPECT_EQ(levels.at(x, y), 1U) << x << "," << y;
+      }
+    }
+  }
+  // Every house landed whole on the one level: its top-left tile has the other three beside it
+  for (int y = 0; y < 20; ++y)
+  {
+    for (int x = 0; x < 20; ++x)
+    {
+      if (f.tiles.at(x, y) == TileRef{0, 1})
+      {
+        EXPECT_EQ(f.tiles.get(x + 1, y), (TileRef{0, 2})) << x << "," << y;
+        EXPECT_EQ(f.tiles.get(x, y + 1), (TileRef{0, 9})) << x << "," << y;
+        EXPECT_EQ(f.tiles.get(x + 1, y + 1), (TileRef{0, 10})) << x << "," << y;
+      }
+    }
+  }
+
+  // A level no cell is at places nothing, and says every object had no room
+  Field none{doc, Extents{20, 20}};
+  const ScatterResult empty = scatter_groups(
+    o.tilesets,
+    objects,
+    1,
+    ScatterMask{.levels = &levels, .level = 5},
+    ScatterParams{.count = 4, .spacing = 0, .attempts = 20},
+    3,
+    scratch,
+    none.tiles);
+  EXPECT_EQ(empty.placed, 0U);
+  EXPECT_EQ(empty.unplaced, 4U);
+  EXPECT_EQ(drawn(none.tiles), 0U);
+}
+
 TEST_F(Procgen, ScatterRefusesAPlacementWhoseEveryCellDoesNotFit)
 {
   Objects o{doc};

@@ -17,6 +17,11 @@ namespace lvl
  * rather than beside the other objects, because the block is positional and putting them where they
  * belong by kind would move every byte after them -- so a 0.4 file simply has none.
  *
+ * 0.14 lets a scatter profile hold its objects to one height level: every cell of a placement must
+ * be on that terrace of a level layer, so trees go on the plateau and not down the cliff. The test is
+ * appended to the profile's settings, which are positional in binary, so a 0.13 profile simply has
+ * none -- which is what it had. In JSON it is an optional "level" key, omitted while the test is off.
+ *
  * 0.13 lets a region's weather change with the season: beside the pattern it follows all year, it
  * carries a row per season that wants a different one, so "rain all year, arctic in winter" is two
  * patterns reused rather than a third holding both their tiers. A row is its own entity referencing
@@ -78,7 +83,7 @@ namespace lvl
  * happening quietly. Every 0.1 file still loads: it carries them, as they all did.
  */
 inline constexpr int kVersionMajor = 0;
-inline constexpr int kVersionMinor = 13;
+inline constexpr int kVersionMinor = 14;
 inline constexpr int kVersionPatch = 0;
 
 /// Packed version number: <code>major * 10000 + minor * 100 + patch</code>

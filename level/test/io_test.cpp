@@ -809,6 +809,8 @@ TEST_F(LevelIo, StandaloneScatterProfileMovesBetweenProjects)
       .hi = 0.75F,
       .use_semantic = true,
       .semantic = grass,
+      .use_level = true,
+      .level = 3,
       .use_collision = true,
       .blocked = collision::kSolid | collision::kPlatform,
       .only_empty = false,
@@ -839,6 +841,8 @@ TEST_F(LevelIo, StandaloneScatterProfileMovesBetweenProjects)
     EXPECT_TRUE(profile.settings.use_semantic);
     EXPECT_EQ(pr_b->semantics[profile.settings.semantic].name, std::string_view{"grass"});
     EXPECT_NE(profile.settings.semantic, grass);  // the ids differ; the name is what travelled
+    EXPECT_TRUE(profile.settings.use_level);
+    EXPECT_EQ(profile.settings.level, 3U);
     EXPECT_TRUE(profile.settings.use_collision);
     EXPECT_EQ(profile.settings.blocked, collision::kSolid | collision::kPlatform);
     EXPECT_FALSE(profile.settings.only_empty);
@@ -884,6 +888,7 @@ TEST_F(LevelIo, AScatterProfileThatUsesNoOptionalTestCarriesNone)
   const project::ScatterSettings& st = pr_b->scatter[landed].settings;
   EXPECT_FALSE(st.use_band);
   EXPECT_FALSE(st.use_semantic);
+  EXPECT_FALSE(st.use_level);
   EXPECT_FALSE(st.use_collision);
   EXPECT_TRUE(st.only_empty);
   EXPECT_EQ(pr_b->scatter[landed].count, 0U);

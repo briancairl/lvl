@@ -1613,6 +1613,10 @@ void save_scatter_profile(Json& j, const project::Project& project, const projec
   {
     json::write(j, "semantic", project.semantics[st.semantic].name);
   }
+  if (st.use_level)
+  {
+    json::write(j, "level", st.level);
+  }
   if (st.use_collision)
   {
     save_collision(j["blocked"], st.blocked);
@@ -1656,6 +1660,8 @@ bool load_scatter_profile(json::Reader& r, const Json& j, project::Project& proj
     st.use_semantic = true;
     st.semantic = project::intern_semantic(project, entry.view());
   }
+  st.use_level = j.contains("level");
+  r.get_optional(j, "level", st.level);
   st.use_collision = j.contains("blocked");
   if (st.use_collision and !load_collision(r, j["blocked"], st.blocked))
   {

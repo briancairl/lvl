@@ -8,6 +8,8 @@
 
 // C++ Standard Library
 #include <cstddef>
+#include <cstdint>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -18,6 +20,7 @@
 #include <gtest/gtest.h>
 
 // LVL
+#include "lvl/core/binary.hpp"
 #include "lvl/core/file.hpp"
 #include "lvl/core/json.hpp"
 #include "lvl/level/level.hpp"
@@ -788,6 +791,30 @@ void populate(project::Project& p, memory::Arena& scratch, const std::string& ro
 }
 
 }  // namespace
+
+TEST(Scatter, AProfileWrittenBeforeTheLevelTestReadsWithoutOne)
+{
+  Fixture f;
+  // The level test is appended to the settings, so the bytes a 0.13 editor wrote are these minus
+  // the two trailing fields, under a header that says 0.13
+  const project::ScatterSettings now{.count = 9, .use_level = true, .level = 4, .only_empty = false};
+  auto bytes = memory::make_vector<std::uint8_t>(f.scratch);
+  const std::size_t n = binary::serialize(bytes, binary::Kind::kScatter, now);
+  project::ScatterSettings read;
+  ASSERT_TRUE(binary::deserialize(bytes.data(), n, binary::Kind::kScatter, read).ok);
+  EXPECT_TRUE(read.use_level);
+  EXPECT_EQ(read.level, 4U);
+
+  const std::uint32_t older = 1300;
+  std::memcpy(bytes.data() + 4, &older, sizeof(older));
+  const std::size_t m = n - sizeof(std::uint8_t) - sizeof(std::uint16_t);
+  project::ScatterSettings from_old;
+  const Status status = binary::deserialize(bytes.data(), m, binary::Kind::kScatter, from_old);
+  ASSERT_TRUE(status.ok) << status;
+  EXPECT_EQ(from_old.count, 9);
+  EXPECT_FALSE(from_old.only_empty);
+  EXPECT_FALSE(from_old.use_level);
+}
 
 TEST(Scatter, ProfilesAndTheirObjectsSpanOneTable)
 {

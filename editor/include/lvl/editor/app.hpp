@@ -574,6 +574,7 @@ struct Generators
   std::size_t scatter_layer = 0;
   std::size_t scatter_band_layer = 0;
   std::size_t scatter_id_layer = 0;
+  std::size_t scatter_level_layer = 0;
   std::size_t scatter_collision_layer = 0;
   /// Name the next profile gets
   Name scatter_name;

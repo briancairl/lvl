@@ -11,7 +11,7 @@
  * independently, which is right for ground cover and wrong for a thing: a house is several tiles
  * that only mean something together, so a scatter places a whole <code>level::TileGroup</code> at a
  * time and refuses a position where any of its cells would not fit. What "fit" means is the mask --
- * a height band, a ground type, the collision mask, the cells that already have a tile -- plus the
+ * a height band, a height level, a ground type, the collision mask, the cells that already have a tile -- plus the
  * room the objects already placed have taken, which is why this cannot be a per-cell function and
  * has to walk candidate positions instead.
  */
@@ -51,9 +51,11 @@ struct ScatterObject
  *
  * Every test is optional and **every cell of a placement** must pass all of them, which is the
  * difference from <code>FillMask</code>: half a house on the wrong ground is worse than no house.
- * The two layer tests are by plane rather than by layer kind, so the band may be a heightmap or
- * water depth and the ids a semantic or a material layer; every plane given must have the same
- * extents as the tiles being written.
+ * The layer tests are by plane rather than by layer kind, so the band may be a heightmap or water
+ * depth and the ids a semantic or a material layer; every plane given must have the same extents
+ * as the tiles being written. The level test is the one that reads the terraces Height steps cuts,
+ * and it is separate from the id test so an object can be held to one terrace *and* one ground
+ * type -- and since every cell must be on that one level, nothing is placed straddling a cliff.
  */
 struct ScatterMask
 {
@@ -64,6 +66,9 @@ struct ScatterMask
   /// Id layer which must hold <code>id</code> (null: no id test)
   const level::IdGrid* ids = nullptr;
   std::uint16_t id = 0;
+  /// Height-level layer (<code>LayerKind::kLevel</code>) which must hold <code>level</code> (null: no level test)
+  const level::IdGrid* levels = nullptr;
+  std::uint16_t level = 0;
   /// Collision layer no placement may touch (null: no collision test)
   const level::MaskGrid* collision = nullptr;
   /// Which bits of that mask block a placement

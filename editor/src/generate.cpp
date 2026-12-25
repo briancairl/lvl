@@ -815,6 +815,32 @@ void scatter_section(App& app)
     changed |= (static_cast<SemanticId>(id) != st.semantic);
     st.semantic = static_cast<SemanticId>(id);
   }
+  changed |= ImGui::Checkbox("Height level", &st.use_level);
+  if (ImGui::IsItemHovered())
+  {
+    ImGui::SetTooltip("Place only where every cell of the object is on one terrace of a level layer (the one "
+                      "Generate > Height steps cuts), so nothing is placed straddling a cliff");
+  }
+  if (st.use_level)
+  {
+    if (layer_combo("Level layer##scatter", lv, LayerKind::kLevel, g.scatter_level_layer))
+    {
+      ImGui::SetNextItemWidth(120.0F);
+      constexpr std::uint16_t kLowest = 0;
+      changed |= ImGui::DragScalar("Level##scatter", ImGuiDataType_U16, &st.level, 0.05F, &kLowest, nullptr);
+      // A level no cell is at places nothing, which looks exactly like a scatter that is broken
+      const IdGrid& levels = plane<IdGrid>(lv.layers[g.scatter_level_layer]);
+      if (std::find(levels.values.begin(), levels.values.end(), st.level) == levels.values.end())
+      {
+        ImGui::SameLine();
+        ImGui::TextColored(ImVec4{1.0F, 0.6F, 0.3F, 1.0F}, "no cell is at this level");
+      }
+    }
+    else
+    {
+      ImGui::TextColored(ImVec4{1.0F, 0.6F, 0.3F, 1.0F}, "(no level layer; the scatter will refuse to run)");
+    }
+  }
   changed |= ImGui::Checkbox("Clear of the collision mask", &st.use_collision);
   if (ImGui::IsItemHovered())
   {
@@ -1424,6 +1450,27 @@ void apply_scatter(App& app)
   {
     mask.ids = &plane<IdGrid>(lv.layers[g.scatter_id_layer]);
     mask.id = st.semantic;
+  }
+  if (st.use_level)
+  {
+    // Unlike the other layer tests this one is not skipped when the layer is missing: a profile
+    // held to one terrace and run everywhere would drop its objects down every cliff
+    if (g.scatter_level_layer >= lv.layers.size() or lv.layers[g.scatter_level_layer].kind != LayerKind::kLevel)
+    {
+      g.scatter_level_layer = find_layer(lv, LayerKind::kLevel);
+    }
+    if (g.scatter_level_layer >= lv.layers.size())
+    {
+      report(
+        app,
+        Status::error(
+          "scatter profile '%s' places only on height level %u, and this level has no level layer",
+          profile.name.c_str(),
+          static_cast<unsigned>(st.level)));
+      return;
+    }
+    mask.levels = &plane<IdGrid>(lv.layers[g.scatter_level_layer]);
+    mask.level = st.level;
   }
   if (
     st.use_collision and g.scatter_collision_layer < lv.layers.size() and
