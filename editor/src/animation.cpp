@@ -250,9 +250,11 @@ void unknown_bindings(App& app, AnimationSet& set)
   {
     return;
   }
-  ImGui::TextDisabled("Actions and directions this build of lvl has no row for -- a gft that gained\n"
-                      "one, or a file written by hand. They are kept exactly as the file had them.");
   ImGui::PushID("other");
+  info_button(
+    "about",
+    "Actions and directions this build of lvl has no row for -- a gft that gained one, or a file written by hand. "
+    "They are kept exactly as the file had them.");
   for (std::size_t i = 0; i < set.bindings.size(); ++i)
   {
     if (known_binding(set, set.bindings[i]))
@@ -335,6 +337,15 @@ void animation_window(App& app)
     open_file_dialog(app, FileAction::kSaveAnimation);
   }
   ImGui::EndDisabled();
+  ImGui::SameLine();
+  info_button(
+    "object_animations",
+    "Which sprite sequence a gft object plays for each thing it does, facing each way. Each cell is a choice of "
+    "the sequences the project's sprite sheets define; one naming a sequence that is not there is drawn red and "
+    "kept, with the reason as its tooltip.\n\n"
+    "A stem fills a row: \"red_walk\" binds red_walk_up, red_walk_down and the rest, wherever the sequence "
+    "really exists.\n\n"
+    "A cell with nothing bound plays nothing; gft falls back to whatever it was already drawing.");
 
   if (ImGui::BeginPopupModal("New animation set", nullptr, ImGuiWindowFlags_AlwaysAutoResize))
   {
@@ -372,7 +383,7 @@ void animation_window(App& app)
 
   if (pr.animations.empty())
   {
-    ImGui::TextDisabled("The project has no animation sets yet. Make one, or import a gft animation file.");
+    ImGui::TextDisabled("The project has no animation sets yet.");
     ImGui::End();
     return;
   }
@@ -539,7 +550,7 @@ void animation_window(App& app)
       }
     }
     ImGui::SameLine();
-    ImGui::TextDisabled("Nothing plays here; gft falls back to whatever it was already drawing.");
+    ImGui::TextDisabled("Nothing plays here.");
   }
   else
   {

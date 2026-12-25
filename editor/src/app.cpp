@@ -5030,6 +5030,41 @@ void smoke(App& app)
     break;
   }
   case 92: {
+    // A panel explains itself behind an info button. Nothing is shown until it is clicked, so the
+    // pop-up is opened here under the id the click opens it with -- the Layers panel's, scoped as
+    // info_button scopes it -- and the next step checks the panel itself then drew it
+    const ImGuiWindow* win = ImGui::FindWindowByName("Layers");
+    if (win == nullptr or !win->Active or busy(app))
+    {
+      report(app, Status::error("the layers panel is not on screen for its info button to be drawn"));
+      break;
+    }
+    if (ImGui::IsPopupOpen(0U, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel))
+    {
+      report(app, Status::error("a pop-up is already open before any info button was clicked"));
+      break;
+    }
+    ImGui::OpenPopupEx(ImHashStr("##info", 0, ImHashStr("layers", 0, win->ID)));
+    break;
+  }
+  case 93: {
+    // Active only if the panel's own BeginPopup took it this frame and drew the text into it
+    const ImGuiWindow* win = ImGui::FindWindowByName("Layers");
+    char name[24];
+    ImFormatString(
+      name,
+      sizeof(name),
+      "##Popup_%08x",
+      ImHashStr("##info", 0, ImHashStr("layers", 0, (win == nullptr) ? 0 : win->ID)));
+    const ImGuiWindow* popup = ImGui::FindWindowByName(name);
+    if (popup == nullptr or !popup->Active)
+    {
+      report(app, Status::error("the layers panel's info button did not draw its pop-up once opened"));
+    }
+    ImGui::ClosePopupToLevel(0, false);
+    break;
+  }
+  case 94: {
     // The UI layout: a window closed and another opened is a change ImGui cannot see for itself,
     // so it has to mark the layout as wanting a write -- or closing a panel would never be saved
     app.panels.log = false;
@@ -5070,7 +5105,7 @@ void smoke(App& app)
     app.layout.reset = true;
     break;
   }
-  case 93: {
+  case 95: {
     const ImGuiWindow* log = ImGui::FindWindowByName("Log");
     if (app.layout.reset or !app.panels.log or app.weather.open)
     {
@@ -5492,6 +5527,58 @@ bool color_edit(const char* label, image::Rgba& color)
     return true;
   }
   return false;
+}
+
+namespace
+{
+
+/// The "?" itself, and the pop-up it opens; the caller has pushed an id and placed the cursor
+bool info_popup(const char* text, const ImVec4& background)
+{
+  ImGui::PushStyleColor(ImGuiCol_Button, background);
+  ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+  if (ImGui::SmallButton("?"))
+  {
+    ImGui::OpenPopup("##info");
+  }
+  ImGui::PopStyleColor(2);
+  const bool open = ImGui::BeginPopup("##info");
+  if (open)
+  {
+    ImGui::PushTextWrapPos(ImGui::GetFontSize() * 32.0F);
+    ImGui::TextUnformatted(text);
+    ImGui::PopTextWrapPos();
+    ImGui::EndPopup();
+  }
+  return open;
+}
+
+}  // namespace
+
+bool info_button(const char* id, const char* text)
+{
+  ImGui::PushID(id);
+  const bool open = info_popup(text, ImVec4{0, 0, 0, 0});
+  ImGui::PopID();
+  return open;
+}
+
+bool info_header(const char* label, const char* text)
+{
+  // The button sits over the right end of the separator's line, on a background of the window's
+  // own colour so the line does not run through it
+  const float right = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x;
+  ImGui::SeparatorText(label);
+  const ImGuiStyle& style = ImGui::GetStyle();
+  const float width = ImGui::CalcTextSize("?").x + style.FramePadding.x * 2.0F;
+  ImGui::SameLine(right - width);
+  ImGui::SetCursorPosY(ImGui::GetCursorPosY() + style.SeparatorTextPadding.y);
+  // A label whose text changes (a count) names a stable id after "###", as ImGui's own ids do
+  const char* const stable = std::strstr(label, "###");
+  ImGui::PushID((stable == nullptr) ? label : stable);
+  const bool open = info_popup(text, ImGui::GetStyleColorVec4(ImGuiCol_WindowBg));
+  ImGui::PopID();
+  return open;
 }
 
 // -------------------------------------------------------------------------------------------------

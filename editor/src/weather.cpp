@@ -176,6 +176,12 @@ void effects_section(App& app)
     w.new_effect.clear();
   }
   ImGui::EndDisabled();
+  ImGui::SameLine();
+  info_button(
+    "effects",
+    "A weather effect is one sprite sequence tiled across the whole view -- rain, snow, the splashes they make "
+    "-- drifting at a speed, at an opacity and a rate. It is drawn over everything, or on the ground under the "
+    "objects. \"Preview it over the map\" shows it in the viewport, at the scale it is seen at.");
 
   if (p.weather_effects.empty())
   {
@@ -260,10 +266,16 @@ void patterns_section(App& app)
     w.new_pattern.clear();
   }
   ImGui::EndDisabled();
+  ImGui::SameLine();
+  info_button(
+    "patterns",
+    "A weather pattern is what the weather does: tiers of rain_shed, each naming the effects drawn at that "
+    "threshold and what standing in it does. The heaviest tier the shed reaches is the one that draws, and a "
+    "tier naming the season beats an all-year one.\n\nA region names the pattern it follows.");
 
   if (p.weather_patterns.empty())
   {
-    ImGui::TextDisabled("No weather patterns yet. A region names one to follow it.");
+    ImGui::TextDisabled("No weather patterns yet.");
     return;
   }
   ImGui::PushID("patterns");

@@ -147,7 +147,8 @@ void height_tools_section(App& app, std::size_t layer)
   }
   else
   {
-    ImGui::TextDisabled("Whole map (drag a region with the select tool to shape part of it)");
+    ImGui::TextDisabled("Whole map");
+    ImGui::SetItemTooltip("Drag a region with the Select tool to shape part of it");
   }
   if (ImGui::TreeNodeEx("pyramid", ImGuiTreeNodeFlags_DefaultOpen, "Pyramid"))
   {
@@ -210,6 +211,11 @@ void height_tools_section(App& app, std::size_t layer)
       ImGui::SetTooltip("How much of the averaged value each cell takes. 1 is fully smoothed.");
     }
     ImGui::SliderInt("Passes", &sm.iterations, 1, 8);
+    ImGui::SameLine();
+    info_button(
+      "smooth_brush",
+      "The Smooth brush (pick Smooth in the viewport toolbar) does the same averaging under the brush, so one "
+      "stroke takes the roughness out of one hill instead of the whole map.");
     if (ImGui::Button("Smooth heights", ImVec2{-1, 0}))
     {
       smooth_heights(app, layer);
@@ -221,12 +227,6 @@ void height_tools_section(App& app, std::size_t layer)
         g.smooth_result.changed,
         g.smooth_result.cells,
         static_cast<double>(g.smooth_result.max_delta));
-    }
-    ImGui::TextDisabled("Brush: pick Smooth in the viewport toolbar");
-    if (ImGui::IsItemHovered())
-    {
-      ImGui::SetTooltip("The same averaging under the brush, so one stroke takes the roughness out of one hill "
-                        "instead of the whole map.");
     }
     ImGui::TreePop();
   }
@@ -380,9 +380,11 @@ void layers_panel(App& app)
   }
   ImGui::EndDisabled();
   ImGui::SameLine();
-  ImGui::TextDisabled("(?)");
-  ImGui::SetItemTooltip("Hold a layer's name to pick it up, then drag it up or down the list.\n"
-                        "Escape puts it back where it was.");
+  info_button(
+    "layers",
+    "Layers are drawn in the order listed, the top one over the rest. The arrows move the selected layer one "
+    "place.\n\nHold a layer's name to pick it up, then drag it up or down the list. Escape puts it back where it "
+    "was. Reordering clears the undo history.");
   ImGui::Separator();
 
   // Top layer first. Each row's bottom edge is kept, in the order drawn, to say where a dragged
@@ -528,7 +530,10 @@ void layers_panel(App& app)
         }
       }
       // What painting writes on this layer
-      ImGui::SeparatorText("Paint value");
+      info_header(
+        "Paint value",
+        "What painting writes on this layer. For a heightmap or a water layer, the brush's mode, strength and "
+        "value are in the viewport toolbar.");
       switch (layer.kind)
       {
       case LayerKind::kSemantic:
@@ -557,7 +562,6 @@ void layers_panel(App& app)
         break;
       }
       default:
-        ImGui::TextDisabled("Brush mode/strength/value in the viewport toolbar");
         break;
       }
       if (layer.kind == LayerKind::kHeight)
@@ -567,7 +571,8 @@ void layers_panel(App& app)
     }
     else
     {
-      ImGui::TextDisabled("Paint with the tile selected in Tilesets");
+      ImGui::TextDisabled("Paint tile");
+      ImGui::SetItemTooltip("Painting writes the tile selected in the Tilesets palette");
       tile_image(app, app.paint.tile, 32.0F);
     }
   }
@@ -751,7 +756,6 @@ void chosen_group_section(App& app, TileSet& ts)
  */
 void groups_section(App& app, TileSet& ts)
 {
-  ImGui::TextDisabled("Stamped as one thing. Pick the tiles in the palette, name it, then add it.");
   if (app.group.active() and app.group.tileset != app.tileset)
   {
     const project::Project& pr = *app.project;
@@ -765,7 +769,11 @@ void groups_section(App& app, TileSet& ts)
       app.group.clear();
     }
   }
-  ImGui::SeparatorText("New group");
+  info_header(
+    "New group",
+    "A tile group is several tiles stamped onto the map as one thing -- a house, a tree, a rock. Pick its tiles "
+    "in the palette, name it, then add it; an empty cell in the selection is a hole the stamp leaves alone.\n\n"
+    "Shift+G in the Tilesets panel does the same without leaving it.");
   new_group_section(app, ts);
   ImGui::SeparatorText(format<64>("%zu group%s", ts.groups.size(), ts.groups.size() == 1 ? "" : "s"));
   // Scrolls, and can be dragged taller or shorter: the tree is the part that grows without bound
@@ -1126,10 +1134,11 @@ void overlay_controls(App& app)
   {
     ImGui::SetTooltip("Boxes the tiles of each of this tileset's tile groups, in a color of its own, with its name");
   }
-  if (o.any())
-  {
-    ImGui::TextDisabled("A stripe per overlay, top to bottom; struck through in pink where the tile has none.");
-  }
+  ImGui::SameLine();
+  info_button(
+    "overlay",
+    "Draws tile metadata over the atlas: a stripe per overlay, top to bottom; struck through in pink where the "
+    "tile has none. Hover a tile to name each stripe's entry.");
 }
 
 }  // namespace
@@ -1185,7 +1194,8 @@ void tilesets_panel(App& app)
   ImGui::EndDisabled();
   if (pr.tilesets.empty())
   {
-    ImGui::TextDisabled("No tilesets. Create one and choose an atlas image, or File > New demo level.");
+    ImGui::TextDisabled("No tilesets yet.");
+    ImGui::SetItemTooltip("Create one and choose an atlas image, or File > New demo level");
     ImGui::End();
     return;
   }
@@ -1293,9 +1303,6 @@ void tilesets_panel(App& app)
 
   if (ImGui::CollapsingHeader("Animation"))
   {
-    ImGui::TextWrapped("A cycle of tiles drawn one after another on a layer that animates: waves, "
-                       "flowers in wind, a torch. The frames belong to the tileset; the rate "
-                       "belongs to the layer (Layers > Animate).");
     const auto selected = selected_tiles(app, app.memory.frame);
     // Taken from the palette selection, like a tile group, and for the same reason: the palette
     // is already how several tiles are picked, and the frames of a cycle are drawn side by side
@@ -1313,6 +1320,12 @@ void tilesets_panel(App& app)
                           "nothing animates.");
     ImGui::SameLine();
     deselect_all_button(app, "animation");
+    ImGui::SameLine();
+    info_button(
+      "animation",
+      "A cycle of tiles drawn one after another on a layer that animates: waves, flowers in wind, a torch. The "
+      "frames belong to the tileset; the rate belongs to the layer (Layers > Animate).\n\n"
+      "Alt+click a tile in the palette to take the whole cycle it belongs to into the selection.");
 
     if (ts.animations.empty())
     {
@@ -1460,15 +1473,18 @@ void tilesets_panel(App& app)
     ImGui::SetNextItemWidth(120.0F);
     ImGui::SliderFloat("Zoom##palette", &zoom, 0.5F, 6.0F, "%.1fx");
     ImGui::SameLine();
-    ImGui::TextDisabled("click: tile, drag: stamp, ctrl/shift+click: several");
+    info_button(
+      "palette",
+      "Click picks a tile and dragging picks a rectangle of them to paint with. Ctrl+click toggles tiles and "
+      "shift+click extends from the last one clicked; several selected tiles are painted together as laid out "
+      "here, and are what Tile metadata > Batch edit and the rules windows apply to.\n\n"
+      "Alt+click takes the animation cycle a tile belongs to.");
     overlay_controls(app);
     if (selection_size(app) > 0)
     {
       ImGui::Text("%zu tiles selected", selection_size(app));
       ImGui::SameLine();
       deselect_all_button(app, "palette");
-      ImGui::SameLine();
-      ImGui::TextDisabled("(Tile metadata > Batch edit, Generate > WFC rules)");
     }
     if (!tex.valid())
     {
@@ -1670,14 +1686,15 @@ void batch_edit_section(App& app, TileSet& ts)
 {
   const project::Project& pr = *app.project;
   TileEdit& edit = app.batch;
-  ImGui::SeparatorText("Batch edit");
+  info_header(
+    "Batch edit",
+    "Ctrl/shift+click tiles in the palette to edit several of them at once. Each field is behind a checkbox "
+    "saying whether it is applied, and \"Take from tile\" fills the fields from the tile shown above.");
   const std::size_t count = selection_size(app);
   if (count < 2)
   {
-    ImGui::TextDisabled("Ctrl/shift+click tiles in the palette to edit several of them at once");
     if (count == 1)
     {
-      ImGui::SameLine();
       deselect_all_button(app, "batch");
     }
     return;
@@ -1854,8 +1871,7 @@ void tile_meta_panel(App& app)
     changed = true;
   }
 
-  ImGui::SeparatorText("Seasonal variants");
-  ImGui::TextDisabled("Tile and material used instead of this one during a season");
+  info_header("Seasonal variants", "The tile and material used instead of this one during a season.");
   for (std::size_t s = 0; s < pr.seasons.size(); ++s)
   {
     const Season& season = pr.seasons[s];
@@ -1936,8 +1952,6 @@ void catalogs_panel(App& app)
   }
   if (ImGui::CollapsingHeader("Seasons", ImGuiTreeNodeFlags_DefaultOpen))
   {
-    ImGui::TextDisabled(
-      "The project cycles through its seasons in order; tilesets switch to seasonal variants by name.");
     std::uint32_t year = 0;
     for (std::size_t i = 0; i < pr.seasons.size(); ++i)
     {
@@ -1980,6 +1994,9 @@ void catalogs_panel(App& app)
       ImGui::PopID();
     }
     ImGui::TextDisabled("Year: %u days", year);
+    ImGui::SameLine();
+    info_button(
+      "seasons", "The project cycles through its seasons in order; tilesets switch to seasonal variants by name.");
     if (ImGui::SmallButton("Add season") and pr.seasons.size() < 255)
     {
       project::add_season(pr, format<64>("season_%zu", pr.seasons.size() + 1));
@@ -3056,6 +3073,12 @@ void objects_panel(App& app)
     {
       open_file_dialog(app, FileAction::kSavePaths);
     }
+    ImGui::SameLine();
+    info_button(
+      "paths",
+      "Place nodes with the Node tool (N) and join them with the Edge tool (K). Select a node, then \"Route from "
+      "here\" to preview routes.\n\nDouble-click any row in this panel for its properties, or right-click it "
+      "for more.");
     begin_object_list("##graph_list", 5);
     if (lv.graphs.empty())
     {
@@ -3110,7 +3133,6 @@ void objects_panel(App& app)
         changed = true;
       }
     }
-    ImGui::TextDisabled("Tools: Node (N), Edge (K). Select a node, then 'Route from here' to preview routes.");
   }
 
   if (ImGui::CollapsingHeader("Regions", ImGuiTreeNodeFlags_DefaultOpen))
@@ -3141,7 +3163,12 @@ void objects_panel(App& app)
       app.tool = Tool::kRegion;
     }
     ImGui::SetItemTooltip("The Region tool (W): drag a rectangle over the map");
-    ImGui::TextDisabled("Overlapping is normal; the game mixes them by proximity. Right-click one for more.");
+    ImGui::SameLine();
+    info_button(
+      "regions",
+      "A region is a rectangle of the level with a biome, weather, acoustics and ambient tracks. Overlapping is "
+      "normal: the game mixes them by proximity.\n\nDouble-click a row for its properties, or right-click it to "
+      "center on it, redraw it or delete it.");
     begin_object_list("##region_list", 5);
     if (reg.view<Region>().empty())
     {
@@ -3287,7 +3314,6 @@ void objects_panel(App& app)
   // under these lists moves down the panel as they grow, so by the time a list is long the
   // fields are off the bottom, furthest from the row just clicked. Double-click a row, or take
   // "Properties..." from its context menu.
-  ImGui::TextDisabled("Double-click a row for its properties.");
   app.modified |= changed;
   ImGui::End();
 }

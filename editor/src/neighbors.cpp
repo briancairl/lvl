@@ -349,7 +349,6 @@ bool palette(App& app, float width)
   bool changed = false;
   ImGui::BeginChild("palette", ImVec2{width, 0}, ImGuiChildFlags_Borders);
   ImGui::TextUnformatted("Rule tiles");
-  ImGui::TextDisabled("drag onto a side");
   constexpr float kThumb = 36.0F;
   Flow flow{kThumb};
   for (WfcTileId b = 0; b < n; ++b)
@@ -543,7 +542,12 @@ void neighbors_window(App& app)
       }
     }
   }
-  ImGui::TextDisabled("Symmetric: B east of A also puts A west of B. Right-click a side for more.");
+  info_button(
+    "neighbors",
+    "The edited tile is in the middle, with a slot for each side (and corner, when corners are constrained).\n\n"
+    "Drag a rule tile onto a side to allow it there, between sides to move it (Ctrl: copy), back onto the rule "
+    "tiles or right-click it to forbid it, and onto the middle to edit it next. Right-click a side for more.\n\n"
+    "Rules are symmetric: B east of A also puts A west of B.");
   ImGui::EndGroup();
 
   app.modified |= changed;
