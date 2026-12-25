@@ -107,7 +107,7 @@ allocations, GL/GLFW, `std::thread` bookkeeping, and `std::filesystem` in the fi
 |---|---|
 | `//core` | `logging` (`LVL_LOG_*`, `LVL_ASSERT*`, thread-safe line buffering, log history for the UI), `types` (`FixedString`, `overloaded`), `memory`, `file` (atomic `file::Writer`), `json`, `binary`, `jobs` (`parallel_for`, `Background<Job>`, `Progress`, seeded `random`), `image` |
 | `//level` | `model`: `Level`, `Grid<T>`, `Layer` (`LayerKind` → plane type, plus `z_sorted`), tileset slicing and metadata (`TileInfo`, properties, `SeasonalVariant`, `TileGroup` multi-tile stamps), `WfcRules` (side adjacency, plus corner adjacency when `diagonals` is set), `AutoTileRules` (terrains keyed on a neighbor pattern), `StepRules` (terrains keyed on the difference in height level), EnTT objects (portals, regions and their ambient tracks, markers, path nodes/edges). A `Level` is now its settings, layers, path graphs and objects: the tilesets its cells name, the catalogs they index, the seasons it follows and all three kinds of tile rules belong to its `//project`. `for_each_id_cell`/`count_id_cells` and the four `clear_tileset_refs` overloads (one per `Level`/`WfcRules`/`AutoTileRules`/`StepRules`) are the primitives the project drives them through, and `derive_collision`/`derive_materials`/`derive_semantics` take the `TileSets` they read. `weather`: `WeatherEffect` (a sprite sequence tiled across the view, drifting, at an opacity and a rate) and `WeatherPattern` (the `rain_shed` tiers that say which effects draw in which season and what standing in them does), with `tier_at` the lookup a game reads. `sprite`: `SpriteSheet` (named frame sequences cut out of an atlas) and `AnimationSet` (which sequence a gft object plays for each action it performs), in gft's own shapes. `io`: level/tileset/rules/path files in JSON and binary, and sprite sheets / animation sets in gft's own JSON |
-| `//project` | `paths`: the folder tree a project owns (`Folder`, `subfolder`/`resolve`/`relativize`, `ensure_tree`, `plan_copy`/`apply_copy` for copying an asset in). `model`: `Project` (the tilesets its levels draw from, the `RuleSet`s they auto-tile with (`find_rules`/`add_rules`/`intern_rules`/`rules_of`/`remove_rules`), the seasons they follow and the semantic/material catalogs their cells index, the tileset/rule-set files it owns, the `ScatterProfile`s its levels are populated from (`find_scatter`/`add_scatter`/`remove_scatter`/`add_scatter_object`/`remove_scatter_object`/`validate_scatter`), the `WeatherEffect`s and `WeatherPattern`s its regions draw their weather from (`find_weather_effect`/`add_weather_effect`/`remove_weather_effect`, the four for patterns, `add_weather_tier`/`remove_weather_tier` and `weather_of`), the `SpriteSheet`s its objects are drawn from and the `AnimationSet`s that bind their actions to sequences (`find_sprite_sheet`/`add_sprite_sheet`/`intern_sprite_sheet`/`remove_sprite_sheet` and the four for sets, plus `find_sequence`/`duplicate_sequence`), and a `LevelEntry` index of its member levels), `portal_link`. `io`: the `project.json` manifest |
+| `//project` | `paths`: the folder tree a project owns (`Folder`, `subfolder`/`resolve`/`relativize`, `ensure_tree`, `plan_copy`/`apply_copy` for copying an asset in). `model`: `Project` (the tilesets its levels draw from, the `RuleSet`s they auto-tile with (`find_rules`/`add_rules`/`intern_rules`/`rules_of`/`remove_rules`), the seasons they follow and the semantic/material catalogs their cells index, the tileset/rule-set files it owns, the `ScatterProfile`s its levels are populated from (`find_scatter`/`add_scatter`/`remove_scatter`/`add_scatter_object`/`remove_scatter_object`/`validate_scatter`), the `WeatherEffect`s and `WeatherPattern`s its regions draw their weather from (`find_weather_effect`/`add_weather_effect`/`remove_weather_effect`, the four for patterns, `add_weather_tier`/`remove_weather_tier` and `weather_of`), the `SpriteSheet`s its objects are drawn from and the `AnimationSet`s that bind their actions to sequences (`find_sprite_sheet`/`add_sprite_sheet`/`intern_sprite_sheet`/`remove_sprite_sheet` and the four for sets, plus `find_sequence`/`duplicate_sequence`/`rename_sequence`), and a `LevelEntry` index of its member levels), `portal_link`. `io`: the `project.json` manifest |
 | `//procgen` | `noise` (heightmaps), `watershed` (erosion, flow routing, rivers/lakes/tunnels; a river's bed widens with the flow it gathers past the threshold and tapers into the terrain over its banks), `wfc` (solver), `autotile` (`paint_terrain`: a terrain and its border; `autotile`: the WFC-scored fallback), `fill` (`fill_masked`: a whole-map fill masked by the other layers), `scatter` (`scatter_groups`: tile groups placed over an area, whole and clear of each other), `steps` (`terrace`: a heightmap cut into whole levels; `tidy_levels`: squaring them into shapes the tiles can draw; `tile_steps`: the cliffs between them), `shape` (`apply_pyramid`: a mound stamped over a rectangle; `smooth_scalar`/`blurred_at`: a heightmap box-blurred) |
 | `//render` | `preview` (`colorize`: a layer as one RGBA pixel per cell, used by the editor's overlays, the layer export and the mini-preview; a tile's pixel is its atlas tile's alpha-weighted mean color with its mean *coverage* as the alpha, so a part-transparent tile lets the layers under it through there as it does when drawn from the atlas), `compose` (full map PNG, mini-preview, `export_layer_png`) |
 | `//editor` | `undo`, `jobs` (background jobs, incl. `RescanProjectJob` and `CompactCatalogsJob`), `style` (ImGui style profiles <-> JSON), `editor` (UI: `app.cpp` menus/jobs/dialogs/demo level, `viewport.cpp` canvas and tools, `panels.cpp`, `generate.cpp` the Generate panel's tabs (heightmap, water-shedding, WFC, fill, scatter, height steps), `panels.cpp` (including the Project panel: members, tilesets, rule sets), `adjacency.cpp` the Tile adjacency rules window, `neighbors.cpp` the pop-out drag-and-drop neighbor editor, `platform.cpp` window/GL/ImGui, `file_dialog.cpp` file dialogs, `recent.cpp` the recent levels, `deletion.cpp` delete buttons, `split.cpp` the Split tiles window, `sprites.cpp` the Sprite sheets window, `animation.cpp` the Object animations window, `weather.cpp` the Weather window, `web.cpp` browser file upload/download), `config` (`config_path`/`write_config`: per-user settings files), `lvl` binary, `web` (wasm) |
@@ -1217,17 +1217,8 @@ JSON and a `.lvlb` sprite would be a file nothing could load.
 **A sheet's name is its file name's stem** (`red.sprite.json` -> `red`, and gft's own
 `front_movement.json` -> `front_movement`), because the format carries no name field and adding one
 would break the first rule. Reading a file twice therefore interns over the sheet of that name
-rather than beside it -- and **renaming a sheet renames its file**, since the two cannot move apart:
-a sheet left pointing at a file named after what it used to be called comes back under the old name
-the next time that file is read. `project::rename_sprite_sheet` does the model half and hands back
-the file the sheet had, because the model does no I/O; `project::move_file` moves it and
-`editor::rename_sprite_sheet` is the two together. It moves the file **first** and takes the name
-only if that worked, since a sheet renamed in memory while its file stayed put is the state the
-whole thing exists to prevent. A name another sheet already has is refused, and a sequence name is
-independent of its sheet, so no animation binding is touched by a rename.
-
-In the editor it is a field and a button in the Sprite sheets window rather than an editable name
-box, for the same reason: moving a file on every keystroke is not what anyone means by typing.
+rather than beside it. A sheet is not renamed in the editor: its name is its file, and nothing
+addresses a sheet by name anyway -- bindings and effects name *sequences*.
 
 **The `version` key is the one thing lvl adds to gft's format**, and it is the third deliberate
 exception beside the manifest's JSON and these files having no binary counterpart. The rule it
@@ -1308,6 +1299,17 @@ its sequences `<stem>_<direction suffix>` (`red_walk_down`, `red_walk_down_right
 `fill_animation_row` binds every direction whose sequence really exists and says how many it found
 and how many named nothing -- the data already holds the answer, exactly as a tile group's footprint
 already holds each row's baseline. A binding is never written for a sequence that is not there.
+
+**Renaming a sequence takes everything playing it along** (`project::rename_sequence`): every
+animation binding, every set's preview and every weather effect naming it is rewritten to the new
+name, and the editor logs how many followed. A sequence is addressed by name from outside its sheet,
+so a rename that left them behind would be a delete in all but name -- 120 cells to retype. The new
+name is refused if **any** sheet of the project already defines it, since the name is global to the
+game. In the Sprite sheets window it is **Rename...** in a sequence row's right-click menu, which
+opens a "Rename sequence" prompt with the current name to edit (`SpriteWindow::renaming` says which
+sequence it is for; the prompt is opened at the window's level, since a modal cannot open inside a
+menu). It is a prompt and a button rather than a name edited in place: a rename rewrites the
+bindings, and the names typed on the way to the one meant could collide with sequences that exist.
 
 **Deleting a sequence leaves every binding naming it dangling**, rather than clearing them: a
 sequence deleted by mistake is put back, and a binding that quietly emptied itself would not say
@@ -1675,6 +1677,11 @@ panels have drawn, so `Active` is what says a window is really on screen in the 
 running in. `WasActive` works in steps 78-79 only because those windows had already been drawn for
 several frames; a window opened by the step before would read as absent.
 
+And **`SetWindowFocus` on a docked window closes any popup opened in the same frame**: the dock
+applies the tab selection a frame later by focusing the window, and focusing a window closes every
+popup above it. So a step that has to raise a window *and* open a popup in it (the sequence rename
+prompt, steps 87-89) focuses the window one step ahead of opening the popup.
+
 Two further habits keep id conflicts out, and both are load-bearing rather than cosmetic:
 
 - **A helper that labels its own items takes an id from its caller**, since the same window may draw
@@ -1944,10 +1951,10 @@ one check to mark required:
   falling back), and the manifest carrying the effects
   with their drift, repeat and opacity and the patterns with their tiers, seasons and statuses (a
   project whose world never rains writing neither key, so a manifest from before 0.12 reads back
-  unchanged); sprite sheets and animation sets added, found and interned by name, a sheet renamed taking its
-  recorded file with it and handing back the one it had (a name another sheet holds, an empty one
-  and an index past the end all refused, a rename to its own name moving nothing, the sheet beside
-  it untouched) while leaving its sequences and the bindings naming them alone, a sequence found
+  unchanged); sprite sheets and animation sets added, found and interned by name, a sequence
+  renamed taking every binding, set preview and weather effect playing it along (a binding naming
+  another sequence left alone, and a name any sheet already defines, an empty one and an index past
+  the end all refused with nothing moved, and a rename to its own name rebinding nothing), a sequence found
   across every sheet with a duplicate reported (gft asserts on one), the manifest naming each
   sheet's and set's own file and round-tripping their frames and bindings, and two files holding a
   sheet of one name refusing the project;
@@ -2114,9 +2121,12 @@ a layer written to the project's artifacts folder as a PNG; an atlas chosen from
   canvas and covering it, a band anchored inside it rather than one tile off it, where it drew
   nothing), and the manifest
   then written and read back carrying all of it;
-  the open sheet renamed once the project is on disk (findable under the new name alone, the
-  recorded file following it, the file really moved and gone from its old name, and the sequences
-  and the version it carries intact);
+  a sequence renamed through the prompt its row's Rename... opens (the prompt really on screen with
+  the sequence's name to edit, then findable under the new name alone, every binding and weather
+  effect playing it following, a binding naming the deleted sequence left alone, the project marked
+  modified, a name another sequence has refused, and the prompt putting itself away) and the
+  project then written, with the sheet's and the animation set's files both carrying the new name
+  and the sheet's no longer the old;
   the unsaved-changes prompt (cancelled), a dragged layer row landing on the row under the mouse and
   the drop moving it there and keeping it selected, and a row picked up with no button held put
   back rather than dropped, and the topmost tile layer at a cell following a tile copied up onto

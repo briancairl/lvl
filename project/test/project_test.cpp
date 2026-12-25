@@ -1331,67 +1331,81 @@ TEST(Sprites, SheetsAreFoundAddedAndInternedByName)
   EXPECT_EQ(p.sprites[1].name, std::string_view{"green"});
 }
 
-TEST(Sprites, RenamingASheetTakesItsFileWithIt)
+TEST(Sprites, RenamingASequenceTakesEverythingPlayingItAlong)
 {
-  Fixture f;
-  project::Project p{f.project_arena};
-  const std::size_t red = project::add_sprite_sheet(p, "red");
-  const std::size_t blue = project::add_sprite_sheet(p, "blue");
-  ASSERT_NE(red, project::kNoSpriteSheet);
-  ASSERT_NE(blue, project::kNoSpriteSheet);
-  // The file list is only parallel once a save or a load has filled it in, so this stands in for
-  // one: a part added and never written has no file, and the next save gives it one from its name
-  EXPECT_TRUE(p.sprite_files.empty());
-  p.sprite_files.emplace_back();
-  p.sprite_files.emplace_back();
-  ASSERT_TRUE(
-    project::project_file(project::Folder::kSprites, "red", project::kSpriteSheetSuffix, p.sprite_files[red]).ok);
-
-  Path was;
-  ASSERT_TRUE(project::rename_sprite_sheet(p, red, "crimson", was).ok);
-  EXPECT_EQ(p.sprites[red].name, std::string_view{"crimson"});
-  // The name IS the file's stem, so the recorded file follows it -- and the caller is told which
-  // file to move, since the model does no I/O
-  EXPECT_EQ(was, std::string_view{"sprites/red.sprite.json"});
-  EXPECT_EQ(p.sprite_files[red], std::string_view{"sprites/crimson.sprite.json"});
-  EXPECT_EQ(project::find_sprite_sheet(p, "crimson"), red);
-  EXPECT_EQ(project::find_sprite_sheet(p, "red"), project::kNoSpriteSheet);
-  // The sheet beside it is untouched
-  EXPECT_EQ(p.sprites[blue].name, std::string_view{"blue"});
-
-  // A name another sheet already has, and no name at all, are both refused, and nothing moves
-  EXPECT_FALSE(project::rename_sprite_sheet(p, red, "blue", was).ok);
-  EXPECT_FALSE(project::rename_sprite_sheet(p, red, "", was).ok);
-  EXPECT_EQ(p.sprites[red].name, std::string_view{"crimson"});
-  EXPECT_EQ(p.sprite_files[red], std::string_view{"sprites/crimson.sprite.json"});
-  // Renaming a sheet to what it is already called is not an error, and moves nothing
-  ASSERT_TRUE(project::rename_sprite_sheet(p, red, "crimson", was).ok);
-  EXPECT_TRUE(was.empty());
-  EXPECT_FALSE(project::rename_sprite_sheet(p, p.sprites.size(), "nowhere", was).ok);
-}
-
-TEST(Sprites, RenamingASheetLeavesTheSequencesAndTheirBindingsAlone)
-{
-  // A sequence name is global to the game and independent of the sheet that defines it, so a
-  // rename must not disturb one -- which is what keeps every animation binding working
+  // A sequence is addressed by name from outside its sheet, so a rename that left the bindings and
+  // effects naming the old name would be a delete in all but name
   Fixture f;
   project::Project p{f.project_arena};
   const std::size_t red = project::add_sprite_sheet(p, "red");
   const level::FrameGroup group{.rect = {0, 0, 32, 32}};
   ASSERT_NE(level::set_sequence(p.sprites[red], "red_walk_down", &group, 1), level::kNoSequence);
+  ASSERT_NE(level::set_sequence(p.sprites[red], "red_walk_up", &group, 1), level::kNoSequence);
   const std::size_t set = project::add_animation_set(p, "red");
   ASSERT_NE(set, project::kNoAnimationSet);
-  level::AnimationEntry entry;
-  entry.frames = "red_walk_down";
-  ASSERT_NE(level::set_binding(p.animations[set], "Move", "Down", entry), level::kNoBinding);
+  ASSERT_NE(
+    level::set_binding(p.animations[set], "Move", "Down", level::AnimationEntry{.frames = "red_walk_down"}),
+    level::kNoBinding);
+  ASSERT_NE(
+    level::set_binding(p.animations[set], "Idle", "Down", level::AnimationEntry{.frames = "red_walk_down"}),
+    level::kNoBinding);
+  ASSERT_NE(
+    level::set_binding(p.animations[set], "Move", "Up", level::AnimationEntry{.frames = "red_walk_up"}),
+    level::kNoBinding);
+  p.animations[set].has_preview = true;
+  p.animations[set].preview.frames = "red_walk_down";
+  const std::size_t rain = project::add_weather_effect(p, "rain");
+  ASSERT_NE(rain, level::kNoWeatherEffect);
+  p.weather_effects[rain].sequence = "red_walk_down";
 
-  Path was;
-  ASSERT_TRUE(project::rename_sprite_sheet(p, red, "crimson", was).ok);
-  EXPECT_EQ(project::find_sequence(p, "red_walk_down").sheet, red);
-  const std::size_t down = level::find_binding(p.animations[set], "Move", "Down");
-  ASSERT_NE(down, level::kNoBinding);
-  EXPECT_EQ(p.animations[set].bindings[down].entry.frames, std::string_view{"red_walk_down"});
-  EXPECT_TRUE(project::find_sequence(p, p.animations[set].bindings[down].entry.frames.view()).found());
+  std::size_t rebound = 0;
+  ASSERT_TRUE(project::rename_sequence(p, red, 0, "red_stride_down", &rebound).ok);
+  EXPECT_EQ(p.sprites[red].sequences[0].name, std::string_view{"red_stride_down"});
+  EXPECT_FALSE(project::find_sequence(p, "red_walk_down").found());
+  // Two bindings, the preview and the weather effect
+  EXPECT_EQ(rebound, 4U);
+  const level::AnimationSet& a = p.animations[set];
+  EXPECT_EQ(a.bindings[level::find_binding(a, "Move", "Down")].entry.frames, std::string_view{"red_stride_down"});
+  EXPECT_EQ(a.bindings[level::find_binding(a, "Idle", "Down")].entry.frames, std::string_view{"red_stride_down"});
+  EXPECT_EQ(a.preview.frames, std::string_view{"red_stride_down"});
+  EXPECT_EQ(p.weather_effects[rain].sequence, std::string_view{"red_stride_down"});
+  // A binding naming another sequence is left alone, and so is that sequence
+  EXPECT_EQ(a.bindings[level::find_binding(a, "Move", "Up")].entry.frames, std::string_view{"red_walk_up"});
+  EXPECT_EQ(p.sprites[red].sequences[1].name, std::string_view{"red_walk_up"});
+  // The frames are the sequence's, not its name's
+  EXPECT_EQ(level::frame_count(p.sprites[red], p.sprites[red].sequences[0]), 1U);
+}
+
+TEST(Sprites, RenamingASequenceIsRefusedForANameTheGameAlreadyHas)
+{
+  // A sequence name is global to the game, so one defined by ANY sheet is taken
+  Fixture f;
+  project::Project p{f.project_arena};
+  const std::size_t red = project::add_sprite_sheet(p, "red");
+  const std::size_t blue = project::add_sprite_sheet(p, "blue");
+  const level::FrameGroup group{.rect = {0, 0, 32, 32}};
+  ASSERT_NE(level::set_sequence(p.sprites[red], "red_idle", &group, 1), level::kNoSequence);
+  ASSERT_NE(level::set_sequence(p.sprites[red], "red_walk", &group, 1), level::kNoSequence);
+  ASSERT_NE(level::set_sequence(p.sprites[blue], "blue_idle", &group, 1), level::kNoSequence);
+  const std::size_t set = project::add_animation_set(p, "red");
+  ASSERT_NE(
+    level::set_binding(p.animations[set], "Idle", "Down", level::AnimationEntry{.frames = "red_idle"}),
+    level::kNoBinding);
+
+  EXPECT_FALSE(project::rename_sequence(p, red, 0, "red_walk").ok);
+  EXPECT_FALSE(project::rename_sequence(p, red, 0, "blue_idle").ok);
+  EXPECT_FALSE(project::rename_sequence(p, red, 0, "").ok);
+  EXPECT_FALSE(project::rename_sequence(p, red, 2, "nowhere").ok);
+  EXPECT_FALSE(project::rename_sequence(p, p.sprites.size(), 0, "nowhere").ok);
+  // Nothing moved for any of them
+  EXPECT_EQ(p.sprites[red].sequences[0].name, std::string_view{"red_idle"});
+  EXPECT_EQ(p.animations[set].bindings[0].entry.frames, std::string_view{"red_idle"});
+
+  // Its own name is not an error, and changes nothing
+  std::size_t rebound = 99;
+  EXPECT_TRUE(project::rename_sequence(p, red, 0, "red_idle", &rebound).ok);
+  EXPECT_EQ(rebound, 0U);
+  EXPECT_EQ(p.animations[set].bindings[0].entry.frames, std::string_view{"red_idle"});
 }
 
 TEST(Sprites, ASequenceIsFoundAcrossEverySheetAndADuplicateIsReported)

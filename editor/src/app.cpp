@@ -4872,69 +4872,152 @@ void smoke(App& app)
     app.weather.open = false;
     break;
   }
-  case 87: {
-    // Renaming a sheet renames its FILE, because gft's format carries no name and the file's stem
-    // is the name: the two moving apart is the whole fault this guards against, since the sheet
-    // would come back under its old name the next time that file was read. The project is on disk
-    // by now (step 82), so there really is a file to move.
+  case 87:
+    // A docked window whose tab is not selected draws no body, and so would never open the prompt.
+    // Selected a step ahead of it, because the dock applies the selection a frame later by
+    // focusing the window -- which closes every popup above it, the prompt included
+    app.sprite.open = true;
+    ImGui::SetWindowFocus("Sprite sheets");
+    break;
+  case 88: {
+    // A sequence is renamed from its row's context menu, whose "Rename..." arms the prompt exactly
+    // as this does: the sequence it is for, and its current name in the field to be edited
     project::Project& pr = *app.project;
-    const std::size_t sheet = project::find_sprite_sheet(pr, "smoke_sprites");
-    if (sheet == project::kNoSpriteSheet)
+    const project::SequenceRef up = project::find_sequence(pr, "smoke_walk_up");
+    if (!up.found())
     {
-      report(app, Status::error("the sprite sheet went away before it could be renamed"));
+      report(app, Status::error("the sequence went away before it could be renamed"));
       break;
     }
+    app.sprite.sheet = up.sheet;
+    app.sprite.sequence = up.sequence;
+    app.sprite.renaming = up.sequence;
+    app.sprite.rename = pr.sprites[up.sheet].sequences[up.sequence].name;
+    break;
+  }
+  case 89: {
+    // Renaming a sequence carries everything that plays it along: a binding names its sequence, as
+    // a weather effect does, so a rename that left them naming the old name would be a delete in
+    // all but name. By now "smoke_walk_up" is played by bindings (steps 73-74) and by both weather
+    // effects (step 80), and the deleted "smoke_walk_down" is still named by the Move row.
+    project::Project& pr = *app.project;
+    // Active, not WasActive: the panels have drawn this frame by the time a step runs
+    const ImGuiWindow* prompt = ImGui::FindWindowByName("Rename sequence");
+    if (prompt == nullptr or !prompt->Active)
+    {
+      report(app, Status::error("the row's Rename... did not bring up the rename prompt"));
+      break;
+    }
+    const project::SequenceRef up = project::find_sequence(pr, "smoke_walk_up");
+    if (!up.found() or app.sprite.renaming != up.sequence or app.sprite.rename != std::string_view{"smoke_walk_up"})
+    {
+      report(app, Status::error("the rename prompt is not open for the sequence, with its name to edit"));
+      break;
+    }
+    const auto naming = [&pr](std::string_view name) {
+      std::size_t n = 0;
+      for (const level::AnimationSet& set : pr.animations)
+      {
+        for (const level::AnimationBinding& binding : set.bindings)
+        {
+          n += (binding.entry.frames == name) ? 1 : 0;
+        }
+      }
+      for (const level::WeatherEffect& effect : pr.weather_effects)
+      {
+        n += (effect.sequence == name) ? 1 : 0;
+      }
+      return n;
+    };
+    const std::size_t before = naming("smoke_walk_up");
+    const std::size_t dangling = naming("smoke_walk_down");
+    if (before < 3)
+    {
+      report(app, Status::error("expected a binding and two weather effects to play 'smoke_walk_up'"));
+      break;
+    }
+    // What the prompt's Rename button does with what was typed into it
+    app.sprite.rename.assign("smoke_stride_up");
+    app.project_modified = false;
+    if (!rename_sequence(app, app.sprite.renaming, app.sprite.rename.view()))
+    {
+      report(app, Status::error("the sequence could not be renamed"));
+      break;
+    }
+    app.sprite.renaming = level::kNoSequence;
+    if (
+      project::find_sequence(pr, "smoke_walk_up").found() or
+      project::find_sequence(pr, "smoke_stride_up").sequence != up.sequence)
+    {
+      report(app, Status::error("the renamed sequence is not findable under its new name alone"));
+    }
+    if (naming("smoke_walk_up") != 0 or naming("smoke_stride_up") != before)
+    {
+      report(app, Status::error("not everything playing the sequence followed its rename"));
+    }
+    // A binding naming some other sequence -- here one already deleted -- is nobody's to rewrite
+    if (naming("smoke_walk_down") != dangling)
+    {
+      report(app, Status::error("a rename touched a binding naming a different sequence"));
+    }
+    if (!app.project_modified)
+    {
+      report(app, Status::error("renaming a sequence should mark the project modified"));
+    }
+    // A name the project already defines is refused, since gft asserts on two of one name
+    // (a copy of the group, since adding a sequence may move the table it would be read from)
+    const level::FrameGroup group = pr.sprites[up.sheet].groups.front();
+    if (level::set_sequence(pr.sprites[up.sheet], "smoke_taken", &group, 1) == level::kNoSequence)
+    {
+      report(app, Status::error("could not add a second sequence to collide with"));
+      break;
+    }
+    if (project::rename_sequence(pr, up.sheet, up.sequence, "smoke_taken").ok)
+    {
+      report(app, Status::error("a sequence was renamed to a name another one has"));
+    }
+    level::remove_sequence(pr.sprites[up.sheet], level::find_sequence(pr.sprites[up.sheet], "smoke_taken"));
+    break;
+  }
+  case 90:
+    // The prompt saw it had nothing left to rename this frame and put itself away, clearing its
+    // field as it did. Checked before the save, since a window under a job in flight draws nothing
+    if (!app.sprite.rename.empty())
+    {
+      report(app, Status::error("the rename prompt did not put itself away after the rename"));
+    }
+    app.sprite.open = false;
+    // Written to disk, so the next step reads the rename back out of the files themselves
+    file_action(app, FileAction::kSaveProjectAs, app.project_path.c_str());
+    break;
+  case 91: {
+    // The sheet's file holds the new name and not the old, and the animation file plays it
     memory::Scope scope{app.memory.frame};
     char* text = nullptr;
     std::size_t size = 0;
-    if (const Status before =
-          file::read("smoke_project/sprites/smoke_sprites.sprite.json", app.memory.frame, text, size);
-        !before.ok)
+    if (const Status read = file::read("smoke_project/sprites/smoke_sprites.sprite.json", app.memory.frame, text, size);
+        !read.ok)
     {
-      report(app, Status::error("the sheet's own file was not written where the manifest says"));
+      report(app, read);
       break;
     }
-    if (!rename_sprite_sheet(app, sheet, "smoke_renamed"))
-    {
-      report(app, Status::error("the sheet could not be renamed"));
-      break;
-    }
+    const std::string_view sheet{text, size};
     if (
-      project::find_sprite_sheet(pr, "smoke_renamed") != sheet or
-      project::find_sprite_sheet(pr, "smoke_sprites") != project::kNoSpriteSheet)
+      sheet.find("\"smoke_stride_up\"") == std::string_view::npos or
+      sheet.find("\"smoke_walk_up\"") != std::string_view::npos)
     {
-      report(app, Status::error("the renamed sheet is not findable under its new name alone"));
+      report(app, Status::error("the sheet's file does not carry the renamed sequence"));
+    }
+    if (const Status read =
+          file::read("smoke_project/animation/smoke_animation.animation.json", app.memory.frame, text, size);
+        !read.ok)
+    {
+      report(app, read);
       break;
     }
-    if (
-      sheet < pr.sprite_files.size() and
-      pr.sprite_files[sheet] != std::string_view{"sprites/smoke_renamed.sprite.json"})
+    if (std::string_view{text, size}.find("\"smoke_stride_up\"") == std::string_view::npos)
     {
-      report(app, Status::error("the recorded file did not follow the sheet's name"));
-    }
-    // The file really moved: the new one reads and the old one is gone, so a reload finds the sheet
-    // under the name the editor is showing
-    if (const Status moved =
-          file::read("smoke_project/sprites/smoke_renamed.sprite.json", app.memory.frame, text, size);
-        !moved.ok)
-    {
-      report(app, Status::error("the sheet's file was not moved to its new name"));
-      break;
-    }
-    if (file::read("smoke_project/sprites/smoke_sprites.sprite.json", app.memory.frame, text, size).ok)
-    {
-      report(app, Status::error("the sheet's file is still there under its old name as well"));
-    }
-    // And a sequence name is the game's, not the sheet's, so neither it nor the binding naming it
-    // moved with the rename
-    if (!project::find_sequence(pr, "smoke_walk_up").found())
-    {
-      report(app, Status::error("renaming the sheet lost the sequences it defines"));
-    }
-    // The version the file carries is the one thing lvl adds to gft's format
-    if (pr.sprites[sheet].version != level::kSpriteSheetVersion)
-    {
-      report(app, Status::error("the sheet did not come back at the version this build writes"));
+      report(app, Status::error("the animation file does not play the renamed sequence"));
     }
     break;
   }
