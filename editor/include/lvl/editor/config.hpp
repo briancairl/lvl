@@ -3,7 +3,7 @@
  *
  * @file config.hpp
  *
- * Where the editor keeps per-user settings files (style profile, file dialog bookmarks).
+ * Where the editor keeps per-user settings files (style profile, file dialog bookmarks, UI layout).
  */
 #pragma once
 
