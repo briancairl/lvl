@@ -707,6 +707,17 @@ bool tile_uv(const App& app, level::TileRef tile, ImTextureID& texture, ImVec2& 
 /// Draws tile <code>tile</code> of tileset <code>ts</code> as an ImGui image of the given size
 void tile_image(const App& app, level::TileRef tile, float size);
 
+/**
+ * @brief Draws tile group <code>group</code> of tileset <code>tileset</code> as one picture, as it is stamped
+ *
+ * The cells are drawn edge to edge at the tiles' own aspect, each over the ground part split out
+ * of it, so a house looks like the house in the atlas; a hole is left empty. The whole picture is
+ * scaled to fit <code>max_extent</code> pixels on its longer side, at no more than
+ * <code>max_cell</code> pixels a cell, so a large group still fits a tooltip and a small one is not
+ * blown up into a blur. Draws nothing, and returns false, if the tileset has no loaded texture.
+ */
+bool group_image(const App& app, std::size_t tileset, const level::TileGroup& group, float max_extent, float max_cell);
+
 /// ImGui texture id of a texture
 inline ImTextureID texture_id(const Texture& t) { return static_cast<ImTextureID>(t.id); }
 

@@ -524,6 +524,10 @@ void fill_section(App& app)
   }
 }
 
+/// How large a scatter object's hover preview may grow: on its longer side, and per cell
+constexpr float kScatterPreviewExtent = 192.0F;
+constexpr float kScatterPreviewCell = 48.0F;
+
 /**
  * @brief Generate > Scatter: objects dropped over an area, from a saved profile
  *
@@ -689,6 +693,15 @@ void scatter_section(App& app)
         object.group.c_str(),
         g_ref.size.width,
         g_ref.size.height);
+      // A name says little about what will land on the map, so hovering the row shows the object
+      if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip) and ImGui::BeginTooltip())
+      {
+        if (!group_image(app, set, g_ref, kScatterPreviewExtent, kScatterPreviewCell))
+        {
+          ImGui::TextDisabled("The tileset's atlas is not loaded");
+        }
+        ImGui::EndTooltip();
+      }
     }
     ImGui::SameLine();
     ImGui::SetNextItemWidth(90.0F);
@@ -722,12 +735,20 @@ void scatter_section(App& app)
     {
       memory::Scope tree_scope{app.memory.frame};
       const auto order = group_order(*tileset, app.memory.frame);
-      group_tree(*tileset, order.data(), order.size(), 0, [tileset](GroupId id) {
+      group_tree(*tileset, order.data(), order.size(), 0, [&app, tileset](GroupId id) {
         if (ImGui::Selectable(
               format<96>("%s##pick%u", tileset->groups[id].name.c_str(), static_cast<unsigned>(id)),
               static_cast<int>(id) == choice))
         {
           choice = static_cast<int>(id);
+        }
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip) and ImGui::BeginTooltip())
+        {
+          if (!group_image(app, app.tileset, tileset->groups[id], kScatterPreviewExtent, kScatterPreviewCell))
+          {
+            ImGui::TextDisabled("The tileset's atlas is not loaded");
+          }
+          ImGui::EndTooltip();
         }
       });
       ImGui::EndCombo();
