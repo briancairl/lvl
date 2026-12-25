@@ -30,6 +30,7 @@ cc_library(
     strip_include_prefix = "include",
     deps = [
         ":paths",
+        "//core:binary",
         "//core:file",
         "//core:logging",
         "//core:memory",
@@ -67,6 +68,7 @@ cc_test(
         ":io",
         ":model",
         ":paths",
+        "//core:binary",
         "//level:model",
         "@googletest//:gtest_main",
     ],

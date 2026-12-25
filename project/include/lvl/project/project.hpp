@@ -26,6 +26,7 @@
 #include <string_view>
 
 // LVL
+#include "lvl/core/binary.hpp"
 #include "lvl/core/fixed_string.hpp"
 #include "lvl/core/memory.hpp"
 #include "lvl/core/status.hpp"
@@ -145,6 +146,9 @@ struct ScatterSettings
   /// Place only where a semantic layer holds <code>semantic</code>
   bool use_semantic = false;
   level::SemanticId semantic = level::kNoSemantic;
+  /// Place only where every cell of the object is at height level <code>level</code> (a terrace)
+  bool use_level = false;
+  std::uint16_t level = 0;
   /// Place nothing over a cell the collision mask marks
   bool use_collision = true;
   /// Which bits of that mask block a placement
@@ -178,6 +182,12 @@ template <typename S> void serialize(S& s, ScatterSettings& v)
   s.value1b(v.blocked);
   s.value1b(v.only_empty);
   s.value1b(v.region);
+  // Appended in 0.14: the struct is positional, so a 0.13 file's profiles simply have no level test
+  if (binary::has_version(s, 1400))
+  {
+    s.value1b(v.use_level);
+    s.value2b(v.level);
+  }
 }
 
 /**

@@ -3557,6 +3557,60 @@ void smoke(App& app)
         report(app, Status::error(format<160>("the scatter object's preview is %.0f x %.0f", size.x, size.y)));
       }
     }
+    // Held to one height level, through the panel's own command: the terraces cut earlier are the
+    // level layer, and every tile the scatter writes must be on the one asked for. The target layer
+    // is emptied first so every tile on it afterwards is this run's -- the same seed over the huts
+    // already there would otherwise rewrite them in place -- and put back as it was after
+    {
+      level::Level& lv = *app.level;
+      const std::size_t levels_at = level::find_layer(lv, level::LayerKind::kLevel);
+      if (levels_at >= lv.layers.size())
+      {
+        report(app, Status::error("the level has no level layer for the scatter's height-level test"));
+        break;
+      }
+      const level::IdGrid& levels = level::plane<level::IdGrid>(lv.layers[levels_at]);
+      level::TileGrid& tiles = level::plane<level::TileGrid>(lv.layers[layer]);
+      memory::Scope level_scope{app.memory.frame};
+      auto before = memory::make_vector<level::TileRef>(app.memory.frame);
+      before.assign(tiles.values.begin(), tiles.values.end());
+      std::fill(tiles.values.begin(), tiles.values.end(), level::kEmptyTile);
+      project::ScatterSettings& st = pr.scatter[profile].settings;
+      constexpr std::uint16_t kTerrace = 1;
+      st.use_level = true;
+      st.level = kTerrace;
+      g.scatter_level_layer = levels_at;
+      apply_scatter(app);
+      std::size_t written = 0;
+      std::size_t astray = 0;
+      for (std::size_t i = 0; i < tiles.values.size(); ++i)
+      {
+        if (!tiles.values[i].empty())
+        {
+          ++written;
+          astray += (levels.values[i] != kTerrace) ? 1U : 0U;
+        }
+      }
+      if (g.scatter_result.placed == 0 or written != g.scatter_result.cells)
+      {
+        report(
+          app,
+          Status::error(format<160>(
+            "the scatter held to one height level placed %zu objects and left %zu tiles for %zu cells written",
+            g.scatter_result.placed,
+            written,
+            g.scatter_result.cells)));
+      }
+      if (astray != 0)
+      {
+        report(
+          app, Status::error(format<160>("the scatter wrote %zu cells off the height level it was held to", astray)));
+      }
+      st.use_level = false;
+      undo(app);
+      std::copy(before.begin(), before.end(), tiles.values.begin());
+      invalidate_layer(app, layer);
+    }
     break;
   }
   case 44: {

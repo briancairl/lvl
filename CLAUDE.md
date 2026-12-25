@@ -1089,10 +1089,14 @@ any of its cells would not fit** -- half a house on the wrong ground is worse th
 also why it cannot be a per-cell function: where an object fits depends on where the others went, so
 it walks candidate positions instead.
 
-- **The criteria** are a `ScatterMask`, the same kind a `FillMask` holds plus one more: a band of a
+- **The criteria** are a `ScatterMask`, the same kind a `FillMask` holds plus two more: a band of a
   scalar layer, an id on a semantic (or material) layer, the cells that have no tile yet, a region
-  -- and the **collision mask**, so nothing lands in the walls or water the level already blocks
-  (`blocked` says which bits count). Every test applies to every cell of the placement.
+  -- the **collision mask**, so nothing lands in the walls or water the level already blocks
+  (`blocked` says which bits count) -- and a **height level**, one terrace of a `kLevel` layer, so
+  the trees go on the plateau and not down the cliff. Every test applies to every cell of the
+  placement, which for the level test means nothing is ever placed straddling a cliff. It is a
+  test of its own rather than the id test pointed at the level layer, so an object can be held to
+  one terrace *and* one ground type.
 - **No cell is ever written twice.** A candidate's solid cells must be clear of every box already
   placed, gaps included, so nothing is dropped into a tree's gap. A candidate's *own* gaps are not
   tested, so a later object's gap may sit over an earlier object's tile -- two trees interlocking
@@ -1145,7 +1149,18 @@ because that survives the entry being renamed; it therefore moves with the rest 
 name the layers: a project's levels do not have the same layers in the same order, so a profile that
 named them would mean different things in different levels. Which layer the band, the ground type
 and the collision mask are read from is editor state (`Generators::scatter_*`), and
-`editor::apply_scatter` builds the `ScatterMask` from the profile and those layers together. The
+`editor::apply_scatter` builds the `ScatterMask` from the profile and those layers together.
+
+**The height-level test refuses to run without a level layer**, where the ground type and the
+collision mask are skipped. A profile is shared by every level of the project, and one held to a
+terrace and run over a level that has none would drop its objects everywhere -- down every cliff
+the profile exists to keep them off -- which is the quiet failure. The panel says so in amber
+beside the checkbox, and also when no cell of the layer is at the level asked for, since a level
+nothing is at places nothing and looks exactly like a scatter that is broken.
+
+The level is the one field appended to `ScatterSettings`, which is positional in binary, so it is
+guarded by `binary::has_version(s, 1400)` and a 0.13 profile reads with the test off -- which is
+what it had. In JSON it is an optional `"level"` key, omitted while the test is off. The
 profile is written inline in the manifest (it is a handful of names and numbers), with the ground
 type by name and every optional test omitted when it is off.
 
@@ -2134,8 +2149,8 @@ one check to mark required:
   rather than failing, the standalone scope being the
   default and still reading into an empty project, standalone files moving between levels, a
   standalone scatter profile moving into a project with no tilesets and different catalog ids (its
-  ground type interned by name, re-reading it interning rather than duplicating, another profile
-  beside it untouched, and one using no optional test carrying none),
+  ground type interned by name and its height level carried, re-reading it interning rather than
+  duplicating, another profile beside it untouched, and one using no optional test carrying none),
   malformed/truncated files, a level whose layers
   and file are bigger than one worker's share, saves split across waves and saves streamed layer by
   layer (both byte-identical to an unsplit one), a load with worker arenas far too small to stage a
@@ -2183,7 +2198,8 @@ one check to mark required:
   a tile group renamed taking every scatter object naming it along (one naming the same group name
   in another tileset left alone, and a name the tileset has, an empty one and no such group refused
   with nothing moved),
-  scatter profiles (added, found, duplicates and unnamed ones refused, their objects spanning one
+  scatter profiles (added, found, duplicates and unnamed ones refused, a binary profile from 0.13
+  reading with no height-level test, their objects spanning one
   packed table through adds and removes, a profile removed taking its objects and leaving the rest,
   spans that do not pack the table all dropped, and a profile's ground type following a catalog
   compaction), catalog removal retiring
@@ -2201,7 +2217,8 @@ one check to mark required:
   every malformed shape refused).
 - `//procgen`: heightmap shaping (a pyramid square and flat along every ring, round and diamond shapes, the flat top, steps quantized to exact heights with every ring used, one terraced and tiled needing no repair, all five blends, a region leaving the rest of the map alone, an oblong base, a mound half off the map staying half a mound; smoothing a spike and leaving flat ground untouched, the map edge kept, each pass reading what the last left, a wider radius reaching further, and a region written but its surroundings only read); scattered objects (whole groups placed and repeated for a seed, placements that never
   overlap and keep their spacing, the band / ground type / collision mask obeyed, a placement
-  straddling two kinds of ground refused, weighted shares and a weight of zero, what is drawn spared,
+  straddling two kinds of ground refused, every object held to one height level with none across a
+  cliff and a level no cell is at placing nothing, weighted shares and a weight of zero, what is drawn spared,
   a region honoured, and objects it cannot place skipped); masked fills (a height band, a ground type, the two together, the scatter being even
   and staying put under a different mask, scatter weights deciding the shares (a weight of zero,
   negative weights, all-zero and equal weights coming to the same thing), regions and clipping,
@@ -2265,7 +2282,8 @@ one check to mark required:
   tree), the Shift+G New group prompt drawn and cancelled without adding one, and the group deleted
   (which stops the stamping), a scatter profile naming that group placing it over
   the map (every placement whole, none written over another, the profile marking the project
-  modified, and the object's hover preview drawing at the group's shape), exported and read back into the project that already held it by name (replacing it
+  modified, the object's hover preview drawing at the group's shape, and the profile then held to
+  one terrace of the levels cut earlier writing nothing off it), exported and read back into the project that already held it by name (replacing it
   rather than duplicating it, selecting it, and leaving a second profile alone) and then removed with
   its objects, the semantic layer refreshed from two tile layers (the
   topmost winning, dropping it re-reading the one below, and the unmatched cells kept and then

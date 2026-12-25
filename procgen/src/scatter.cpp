@@ -67,6 +67,7 @@ ScatterResult scatter_groups(
   }
   LVL_ASSERT_TRUE(mask.band == nullptr or mask.band->extents == e) << "the band layer is a different size";
   LVL_ASSERT_TRUE(mask.ids == nullptr or mask.ids->extents == e) << "the id layer is a different size";
+  LVL_ASSERT_TRUE(mask.levels == nullptr or mask.levels->extents == e) << "the level layer is a different size";
   LVL_ASSERT_TRUE(mask.collision == nullptr or mask.collision->extents == e)
     << "the collision layer is a different size";
 
@@ -168,6 +169,10 @@ ScatterResult scatter_groups(
           return false;
         }
         if (mask.ids != nullptr and mask.ids->values[i] != mask.id)
+        {
+          return false;
+        }
+        if (mask.levels != nullptr and mask.levels->values[i] != mask.level)
         {
           return false;
         }
