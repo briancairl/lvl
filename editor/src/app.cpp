@@ -2451,7 +2451,7 @@ void smoke(App& app)
     level::AutoTerrain& terrain =
       rule_set(app).auto_tiles.terrains[add_terrain(rule_set(app).auto_tiles, *pr.arena, "demo_path")];
     app.terrain = level::find_terrain(rule_set(app).auto_tiles, "demo_path");
-    if (level::learn_from_layout(terrain, layout) != 13)
+    if (take_terrain_layout(app, terrain, layout) != 13)
     {
       report(app, Status::error("the terrain did not take all thirteen tiles of the palette selection"));
       break;
@@ -2465,6 +2465,41 @@ void smoke(App& app)
     {
       report(app, Status::error("the inner corner did not come from the 2x2 block"));
       break;
+    }
+    // The tab's toggles: a whole 5x3 rectangle dragged over inner corners on the left of the
+    // nine-slice, facing in, read through the call the tab's button makes. Into a terrain of its
+    // own, so the one painted below is untouched
+    {
+      app.selection.clear();
+      for (int y = 0; y < 3; ++y)
+      {
+        for (int x = 0; x < 5; ++x)
+        {
+          app.selection.set(static_cast<level::TileIndex>(y * palette.width + x), true);
+        }
+      }
+      level::Grid<level::TileRef> rect{app.memory.frame};
+      level::AutoTerrain toggled{app.memory.frame};
+      app.terrain_layout = level::AutoTileArrangement{
+        .inner_side = level::InnerCornerSide::kLeft, .facing = level::InnerCornerFacing::kIn};
+      const bool read = palette_layout(app, rect) and take_terrain_layout(app, toggled, rect) == 15;
+      app.terrain_layout = level::AutoTileArrangement{};
+      const auto at = [&](int x, int y) {
+        return level::TileRef{
+          static_cast<level::TileSetId>(app.tileset), static_cast<level::TileIndex>(y * palette.width + x)};
+      };
+      const auto nw_corner = static_cast<level::NeighborMask>(
+        level::mask_of(level::Direction::kEast) | level::mask_of(level::Direction::kSouth) |
+        level::mask_of(level::Direction::kSouthEast));
+      const auto hole_se =
+        static_cast<level::NeighborMask>(level::kAllNeighbors & ~level::mask_of(level::Direction::kSouthEast));
+      const level::AutoVariant* corner = level::find_variant(toggled, nw_corner);
+      const level::AutoVariant* hole = level::find_variant(toggled, hole_se);
+      if (!read or corner == nullptr or corner->tile != at(2, 0) or hole == nullptr or hole->tile != at(0, 0))
+      {
+        report(app, Status::error("the inner-corner toggles did not change how the palette block was read"));
+        break;
+      }
     }
     app.selection.clear();
 

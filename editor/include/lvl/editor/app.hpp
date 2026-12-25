@@ -1016,6 +1016,9 @@ struct App
   RulesMode rules_mode = RulesMode::kAutoTile;
   /// Auto-tiling rules: the terrain being edited
   level::TerrainId terrain = 0;
+  /// Auto-tiling rules: how a palette block is read -- which side of the nine-slice its inner
+  /// corners are on, and which way they face; a block's shape cannot say either
+  level::AutoTileArrangement terrain_layout;
   /// Height-step rules: the terrain being edited
   level::StepTerrainId step_terrain = 0;
   /// Height-step rules: how a 6x3 palette block is read (which nine-slice is on the left)

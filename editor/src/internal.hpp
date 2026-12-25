@@ -272,6 +272,10 @@ void adjacency_window(App& app);
 /// rules window's Height steps tab say (a 3x6 block may be gft's alternating rows or one nine-slice
 /// over the other, and either size may put the step-ups first or second)
 [[nodiscard]] level::StepArrangement step_arrangement(const App& app, level::StepLayout shape);
+/// Takes an auto-tiling terrain's tiles from a palette layout, read as the Auto-tiling tab's
+/// toggles say (<code>App::terrain_layout</code>); logs what it took and reports a layout holding
+/// nothing it understands. Returns how many tiles were taken
+std::size_t take_terrain_layout(App& app, level::AutoTerrain& terrain, const level::Grid<level::TileRef>& layout);
 /// The pop-out neighbor editor: drag tiles into the eight sides around a rule tile
 void neighbors_window(App& app);
 

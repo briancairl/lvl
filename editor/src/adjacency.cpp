@@ -38,6 +38,17 @@ level::StepArrangement step_arrangement(const App& app, level::StepLayout shape)
     ? level::StepArrangement{level::StepLayout::kSideBySide, app.step_wide_order}
     : app.step_tall;
 }
+std::size_t take_terrain_layout(App& app, level::AutoTerrain& terrain, const level::Grid<level::TileRef>& layout)
+{
+  const std::size_t written = level::learn_from_layout(terrain, layout, app.terrain_layout);
+  LVL_LOG_INFO_FMT("Terrain '%s': %zu tile(s) from the palette", terrain.name.c_str(), written);
+  if (written == 0)
+  {
+    report(app, Status::error("the selected tiles hold no 3x3 or 2x2 block to read a terrain from"));
+  }
+  return written;
+}
+
 namespace
 {
 
@@ -573,13 +584,57 @@ bool terrain_list(App& app)
   return changed;
 }
 
+/// How a palette block is read: the two things its shape cannot say
+void terrain_layout_toggles(App& app)
+{
+  int side = static_cast<int>(app.terrain_layout.inner_side);
+  ImGui::TextUnformatted("Inner corners:");
+  ImGui::SameLine();
+  bool picked = ImGui::RadioButton("right", &side, static_cast<int>(InnerCornerSide::kRight));
+  ImGui::SameLine();
+  picked |= ImGui::RadioButton("left", &side, static_cast<int>(InnerCornerSide::kLeft));
+  ImGui::SameLine();
+  picked |= ImGui::RadioButton("below", &side, static_cast<int>(InnerCornerSide::kBelow));
+  ImGui::SameLine();
+  picked |= ImGui::RadioButton("above", &side, static_cast<int>(InnerCornerSide::kAbove));
+  if (picked)
+  {
+    app.terrain_layout.inner_side = static_cast<InnerCornerSide>(side);
+  }
+
+  int facing = static_cast<int>(app.terrain_layout.facing);
+  ImGui::TextUnformatted("They face:");
+  ImGui::SameLine();
+  picked = ImGui::RadioButton("out", &facing, static_cast<int>(InnerCornerFacing::kOut));
+  if (ImGui::IsItemHovered())
+  {
+    ImGui::SetTooltip("Each tile is missing the corner it sits at: the top-left tile is the one missing its "
+                      "north-west neighbor, and the four together draw a cross");
+  }
+  ImGui::SameLine();
+  picked |= ImGui::RadioButton("in (a hole)", &facing, static_cast<int>(InnerCornerFacing::kIn));
+  if (ImGui::IsItemHovered())
+  {
+    ImGui::SetTooltip("Each tile is missing the corner nearest the middle of the block: the top-left tile is the "
+                      "one missing its south-east neighbor, and the four together draw a small hole");
+  }
+  if (picked)
+  {
+    app.terrain_layout.facing = static_cast<InnerCornerFacing>(facing);
+  }
+}
+
 /// A terrain's tiles taken from the palette selection (a nine-slice, inner corners, or one tile)
 bool terrain_layout_section(App& app, AutoTerrain& terrain)
 {
   info_header(
     "From the palette layout###terrain_layout",
     "Select the 3x3 block of edges and outer corners, the 2x2 block of inner corners beside it, or both at "
-    "once; tiles selected with them become alternative middles.");
+    "once; tiles selected with them become alternative middles.\n\nA block's shape cannot say which side "
+    "of the nine-slice the inner corners are on, nor which way they face, so the toggles do. The slots below "
+    "show where each tile landed.");
+  // Drawn before anything is selected, so they can be set first
+  terrain_layout_toggles(app);
   if (selection_size(app) < 2)
   {
     if (selection_size(app) == 1)
@@ -600,13 +655,7 @@ bool terrain_layout_section(App& app, AutoTerrain& terrain)
     Grid<TileRef> layout{app.memory.frame};
     if (palette_layout(app, layout))
     {
-      const std::size_t written = learn_from_layout(terrain, layout);
-      LVL_LOG_INFO_FMT("Terrain '%s': %zu tile(s) from the palette", terrain.name.c_str(), written);
-      changed = written > 0;
-      if (written == 0)
-      {
-        report(app, Status::error("the selected tiles hold no 3x3 or 2x2 block to read a terrain from"));
-      }
+      changed = take_terrain_layout(app, terrain, layout) > 0;
     }
   }
   ImGui::EndDisabled();

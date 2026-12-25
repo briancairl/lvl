@@ -161,6 +161,40 @@ TileRef resolve(const AutoTerrain& terrain, NeighborMask mask, std::uint64_t key
 /// The patterns <code>neighborhood</code> distinguishes, in ascending order, in <code>arena</code>
 memory::Vector<NeighborMask> patterns(Neighborhood neighborhood, memory::Arena& arena);
 
+/// Which side of the nine-slice a palette block puts its 2x2 of inner corners on
+enum class InnerCornerSide : std::uint8_t
+{
+  kRight,
+  kLeft,
+  kBelow,
+  kAbove,
+};
+
+/**
+ * @brief Which way a 2x2 of inner corners faces
+ *
+ * <code>kOut</code>: each tile's missing corner is the block's own corner it sits at (the top-left
+ * tile is the one missing its north-west neighbor), so the four drawn together are a cross of
+ * terrain notched at its outer corners. <code>kIn</code>: each missing corner faces the middle of
+ * the block (the top-left tile is missing its south-east neighbor), so the four drawn together are
+ * a small hole. Tilesets ship both.
+ */
+enum class InnerCornerFacing : std::uint8_t
+{
+  kOut,
+  kIn,
+};
+
+/// How a palette block holding a terrain's tiles is arranged; the default is what was always read
+struct AutoTileArrangement
+{
+  InnerCornerSide inner_side = InnerCornerSide::kRight;
+  InnerCornerFacing facing = InnerCornerFacing::kOut;
+};
+
+/// The pattern the inner-corner tile at (x, y) of its 2x2 block answers
+NeighborMask inner_corner_mask(InnerCornerFacing facing, int x, int y);
+
 /**
  * @brief Takes a terrain's tiles from tiles laid out as they appear on the map
  *
@@ -169,8 +203,8 @@ memory::Vector<NeighborMask> patterns(Neighborhood neighborhood, memory::Arena& 
  * - a 3x3 block: a nine-slice, read as the corner, edge and middle tiles of a large patch of
  *   terrain, which gives the four sides, the four *outer* corners and the fully-surrounded tile;
  * - a 2x2 block among the tiles the nine-slice did not take: the four *inner* corners, where the
- *   terrain surrounds the cell on every side but one corner (top-left is the one missing its
- *   north-west neighbor);
+ *   terrain surrounds the cell on every side but one corner, facing as
+ *   <code>arrangement.facing</code> says;
  * - anything still left over beside a nine-slice: more tiles for the fully-surrounded pattern's
  *   pool, which a painted area scatters between. A layout of one tile is that pattern too; a
  *   layout holding neither block nor a single tile is no shape this understands.
@@ -179,10 +213,15 @@ memory::Vector<NeighborMask> patterns(Neighborhood neighborhood, memory::Arena& 
  * and any further tiles selected with them become alternative middles. Each block replaces the
  * patterns it covers and leaves the others alone, so the blocks can also be taken one at a time.
  *
+ * The nine-slice is searched for from the side away from <code>arrangement.inner_side</code>, so
+ * it is the 3x3 flush against that side. Without that a rectangle dragged over inner corners on the
+ * left (or above) takes the 2x2 and the spare tiles under it as the nine-slice's first columns,
+ * since every cell of the rectangle is selected.
+ *
  * @return how many tiles were taken (0 if the layout holds none of those shapes, or is improbably
  *         large: a layout is a handful of palette tiles, and above 1024 cells it is refused)
  */
-std::size_t learn_from_layout(AutoTerrain& terrain, const Grid<TileRef>& layout);
+std::size_t learn_from_layout(AutoTerrain& terrain, const Grid<TileRef>& layout, AutoTileArrangement arrangement = {});
 
 /// Drops the variants naming tileset <code>id</code> and renumbers the rest
 void clear_tileset_refs(AutoTileRules& rules, TileSetId id);
@@ -192,4 +231,14 @@ void clear_tileset_refs(AutoTileRules& rules, TileSetId id);
 template <> struct lvl::EnumNames<lvl::level::Neighborhood>
 {
   static constexpr std::array<std::string_view, 2> kNames = {"sides", "blob"};
+};
+
+template <> struct lvl::EnumNames<lvl::level::InnerCornerSide>
+{
+  static constexpr std::array<std::string_view, 4> kNames = {"right", "left", "below", "above"};
+};
+
+template <> struct lvl::EnumNames<lvl::level::InnerCornerFacing>
+{
+  static constexpr std::array<std::string_view, 2> kNames = {"out", "in"};
 };
