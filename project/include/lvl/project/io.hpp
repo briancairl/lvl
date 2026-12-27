@@ -65,6 +65,20 @@ Status save_project(const char* path, Project& project, level::IoContext& ctx);
 Status load_project(const char* path, Project& project, level::IoContext& ctx);
 
 /**
+ * @brief Exports a member level in sectors of <code>Project::sector_size</code>, under <code>sectors/</code>
+ *
+ * <code>level_file</code> is the member's own file, root-relative, and names the export's folder.
+ * <code>index</code> gets the root-relative path of its index, which the caller records in
+ * <code>LevelEntry::sectors</code>: <code>project</code> is const because this runs in a job.
+ */
+Status export_sectors(
+  const Project& project,
+  const level::Level& level,
+  std::string_view level_file,
+  level::IoContext& ctx,
+  Path& index);
+
+/**
  * @brief Where <code>project</code> would write its tileset <code>id</code>, root-relative
  *
  * The file already recorded for it, or one made from its name. Exposed because the editor shows it

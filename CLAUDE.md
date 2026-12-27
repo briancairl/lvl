@@ -175,6 +175,37 @@ two are different file kinds, `binary::Kind::kLevel` and `kProjectLevel`, so a r
 shape the metadata block has before decoding it; `Meta::shared` carries that and is itself never
 serialized.
 
+### Sectors, for the game
+
+A big level is more than a game should hold at once, so a project can export its levels in
+**sectors**: squares of `Project::sector_size` cells (`sector_size` in the manifest, absent and 0 for
+off; 640 when first turned on), of which gft keeps the 3x3 around the player. **Nothing about how lvl
+holds or saves a level changes**: `levels/<name>.json` is still the source of truth, and
+`sectors/<level file's stem>/` is made from it, as `artifacts/` is, and never read back.
+
+- `index.json` (`"lvl-sectors"`) is everything about the level but its cells: settings, sector size
+  and count, paths, portals, markers, regions, and the layers' headers, each tile layer with its
+  `palette` -- the distinct cell codes (tileset * 65536 + tile) it uses, ascending, which is what lets
+  the game build its tiles before reading any cell. Only what the game draws or collides with is
+  there: visible tile layers, and collision and level layers whether visible or not.
+- `<x>_<y>.json` (`"lvl-sector"`) is one sector's cells: per layer, `runs` of `value, count` in row
+  order over the sector. A layer blank over the sector is left out, and the level's last column and
+  row of sectors are only as big as what is left.
+
+`level::save_sectors` writes them, a sector per worker, removes the sectors of a previous export that
+no longer exist, and writes the index last. The manifest names it (`LevelEntry::sectors`), which is
+how gft knows to stream that level. **Saving a member level exports it too** while the project has a
+sector size (`SaveLevelJob`), so what the game reads cannot fall behind the level; the Project panel's
+"Sectors for the game" turns it on, sets the size, and exports every level at once
+(`ExportSectorsJob`), as does `lvl_convert <project> --sectors[=N]`. The size to pick is a trade: the
+game holds nine sectors, so 640 is 1920x1920 cells and saves nothing on a level smaller than that.
+Unlike `artifacts/`, version control does not leave the folder out, since a game checked out from
+the repository needs it.
+
+The format is shared with another repository. Changing it means changing gft's
+`data/sector_stream.cpp` and `data/lvl/level.cpp`, and regenerating its `sector_fixture`, which is
+written by this exporter.
+
 ### Editor jobs
 
 Long operations are concrete job types (`editor/include/lvl/editor/jobs.hpp`) with `run(Progress&)`,
@@ -234,6 +265,7 @@ shoreline/                 the project root; its name is the project's default n
     images/                heightmap seed images and layer image imports
     audio/                 ambient tracks a region names, copied in on import
   artifacts/               PNG exports: the full map, the mini-preview, layer images
+  sectors/                 levels cut up for the game to stream, one folder each (made from levels/)
 ```
 
 `project::Folder` names those folders and `subfolder`/`resolve`/`relativize` compose paths against
@@ -2198,7 +2230,11 @@ one check to mark required:
   Regions round-trip in both formats with their biome, acoustics and ambient tracks (one naming a
   season, one naming none, and a region with no tracks at all), and a region deleted between two
   others still leaves each remaining region exactly its own tracks.
-- `//project`: weather effects and patterns added and found by name (a second of one name refused),
+  A level exported in sectors reads back to exactly the cells it was cut from, with partial sectors
+  at the far edges, blank layers left out and hidden ones handled as the game needs, a re-export with
+  fewer sectors leaving no stale one behind, and sectors that cannot be made a `Status`.
+- `//project`: the sector size and each level's index surviving the manifest, and neither key written
+  for a project not using them; weather effects and patterns added and found by name (a second of one name refused),
   their tiers spanning one packed table across several patterns (adding to the first moving the
   second's span, removal compacting it, and spans that do not pack it all dropped), the heaviest tier
   the shed reaches being what draws (nothing below the lightest threshold, and a tier naming the

@@ -1,11 +1,15 @@
 // C++ Standard Library
+#include <algorithm>
 #include <array>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <new>
+#include <set>
 #include <string>
+#include <vector>
 
 // GTest
 #include <gtest/gtest.h>
@@ -1514,4 +1518,167 @@ TEST_F(LevelIo, AFileThatIsNeitherKindIsRefused)
   const std::string odd = temp("odd-type.json");
   put_text(odd, R"({"atlas":"a.png","sequences":{"a":[{"type":"spiral","rect":{"w":1,"h":1}}]}})");
   EXPECT_FALSE(load_sprite_sheet(odd.c_str(), *pr_a, ctx, sheet).ok);
+}
+
+namespace
+{
+
+/// Reads a JSON file and hands its document to <code>fn</code>
+template <typename Fn> void read_json(memory::Arena& arena, const std::string& path, Fn&& fn)
+{
+  json::Installation installation{arena};
+  const Status read = json::read_file(path.c_str(), [&](const Json& j) {
+    fn(j);
+    return Status::okay();
+  });
+  ASSERT_TRUE(read.ok) << read;
+}
+
+/// What a cell is written as: the encoding the level files use
+long long code_of(TileRef t) { return t.empty() ? -1 : t.tileset * 65536LL + t.tile; }
+long long code_of(int v) { return v; }
+
+}  // namespace
+
+TEST_F(LevelIo, SectorsHoldEveryCellTheGameReads)
+{
+  Level original{doc_a};
+  populate(*pr_a, original);
+  // One layer the game never draws, one it needs whether or not the editor shows it
+  const auto hidden = add_layer(original, LayerKind::kTiles, "scratchpad");
+  original.layers[hidden].visible = false;
+  const auto levels = add_layer(original, LayerKind::kLevel, "terraces");
+  original.layers[levels].visible = false;
+  plane<IdGrid>(original.layers[levels]).at(36, 22) = 3;
+
+  // 37x23 in tens: neither side divides evenly, so the last column and row are cut short
+  const auto dir = temp("sectors_whole");
+  const auto saved = save_sectors(dir.c_str(), *pr_a, original, 10, ctx);
+  ASSERT_TRUE(saved.ok) << saved;
+
+  // Which level layer each exported one is, by position
+  std::vector<std::size_t> exported;
+  read_json(workers[0].json, dir + "/index.json", [&](const Json& j) {
+    EXPECT_EQ(j["format"].get<std::string>(), "lvl-sectors");
+    EXPECT_EQ(j["sector_size"].get<int>(), 10);
+    EXPECT_EQ(j["sectors"][0].get<int>(), 4);
+    EXPECT_EQ(j["sectors"][1].get<int>(), 3);
+    EXPECT_EQ(j["portals"].size(), original.registry.view<Portal>().size());
+    for (const auto& layer : j["layers"])
+    {
+      const auto name = layer["name"].get<std::string>();
+      EXPECT_FALSE(layer.contains("data"));
+      EXPECT_NE(name, "scratchpad") << "a hidden tile layer is not drawn";
+      for (std::size_t i = 0; i < original.layers.size(); ++i)
+      {
+        if (original.layers[i].name == name)
+        {
+          exported.push_back(i);
+          if (original.layers[i].kind == LayerKind::kTiles)
+          {
+            std::set<long long> cells;
+            for (const auto t : plane<TileGrid>(original.layers[i]).values)
+            {
+              cells.insert(code_of(t));
+            }
+            cells.erase(-1);
+            std::set<long long> palette;
+            for (const auto& c : layer["palette"])
+            {
+              palette.insert(c.get<long long>());
+            }
+            EXPECT_EQ(palette, cells) << name;
+          }
+        }
+      }
+    }
+  });
+  EXPECT_NE(std::find(exported.begin(), exported.end(), levels), exported.end());
+
+  // Put back together, the sectors are the level
+  std::vector<std::vector<long long>> cells(exported.size());
+  for (std::size_t k = 0; k < exported.size(); ++k)
+  {
+    cells[k].assign(37 * 23, original.layers[exported[k]].kind == LayerKind::kTiles ? -1 : 0);
+  }
+  for (int y = 0; y < 3; ++y)
+  {
+    for (int x = 0; x < 4; ++x)
+    {
+      const auto path = dir + "/" + std::to_string(x) + "_" + std::to_string(y) + ".json";
+      read_json(workers[0].json, path, [&](const Json& j) {
+        const int w = j["size"][0].get<int>();
+        const int h = j["size"][1].get<int>();
+        EXPECT_EQ(w, x == 3 ? 7 : 10);
+        EXPECT_EQ(h, y == 2 ? 3 : 10);
+        for (const auto& layer : j["layers"])
+        {
+          auto& out = cells.at(layer["layer"].get<std::size_t>());
+          int at = 0;
+          const auto& runs = layer["runs"];
+          for (std::size_t r = 0; r < runs.size(); r += 2)
+          {
+            for (int n = runs[r + 1].get<int>(); n > 0; --n, ++at)
+            {
+              out[static_cast<std::size_t>((y * 10 + at / w) * 37 + x * 10 + at % w)] = runs[r].get<long long>();
+            }
+          }
+          EXPECT_EQ(at, w * h) << "a layer's runs cover its sector exactly";
+        }
+      });
+    }
+  }
+  for (std::size_t k = 0; k < exported.size(); ++k)
+  {
+    std::vector<long long> expected;
+    std::visit(
+      [&](const auto& grid) {
+        for (const auto v : grid.values)
+        {
+          if constexpr (std::is_same_v<std::decay_t<decltype(v)>, TileRef>)
+          {
+            expected.push_back(code_of(v));
+          }
+          else
+          {
+            expected.push_back(code_of(static_cast<int>(v)));
+          }
+        }
+      },
+      original.layers[exported[k]].data);
+    EXPECT_EQ(cells[k], expected) << original.layers[exported[k]].name;
+  }
+}
+
+TEST_F(LevelIo, ExportingFewerSectorsRemovesTheOnesLeftOver)
+{
+  Level original{doc_a};
+  populate(*pr_a, original);
+  const auto dir = temp("sectors_shrunk");
+  std::filesystem::remove_all(dir);
+  ASSERT_TRUE(save_sectors(dir.c_str(), *pr_a, original, 10, ctx).ok);
+  ASSERT_TRUE(file::exists((dir + "/3_2.json").c_str()));
+  // Not something an export writes, so not something it may remove
+  std::ofstream{dir + "/9_9.json.bak"} << "mine";
+  std::ofstream{dir + "/notes.json"} << "mine";
+  ASSERT_TRUE(save_sectors(dir.c_str(), *pr_a, original, 20, ctx).ok);
+  EXPECT_TRUE(file::exists((dir + "/1_1.json").c_str()));
+  EXPECT_FALSE(file::exists((dir + "/2_0.json").c_str()));
+  EXPECT_FALSE(file::exists((dir + "/3_2.json").c_str()));
+  EXPECT_TRUE(file::exists((dir + "/9_9.json.bak").c_str()));
+  EXPECT_TRUE(file::exists((dir + "/notes.json").c_str()));
+}
+
+TEST_F(LevelIo, SectorsThatCannotBeMadeAreReportedNotFatal)
+{
+  Level original{doc_a};
+  populate(*pr_a, original);
+  EXPECT_FALSE(save_sectors(temp("sectors_zero").c_str(), *pr_a, original, 0, ctx).ok);
+  // A file where the folder should go
+  const auto blocked = temp("sectors_blocked");
+  std::ofstream{blocked} << "in the way";
+  EXPECT_FALSE(save_sectors(blocked.c_str(), *pr_a, original, 10, ctx).ok);
+  // Cells of a tileset the project does not have
+  plane<TileGrid>(original.layers[1]).at(0, 0) = TileRef{7, 0};
+  EXPECT_FALSE(save_sectors(temp("sectors_unknown").c_str(), *pr_a, original, 10, ctx).ok);
 }

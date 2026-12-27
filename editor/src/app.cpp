@@ -229,6 +229,20 @@ void refresh_level_entry(App& app, std::string_view file, bool* index_changed = 
   }
 }
 
+/// Records where a member's sectored export is, or with an empty path that it has none; true if that is news
+bool record_sectors(App& app, std::string_view name, const Path& sectors)
+{
+  project::Project& pr = *app.project;
+  const std::size_t index = project::find_level(pr, name);
+  if (index == project::kNoLevel or pr.levels[index].sectors == sectors)
+  {
+    return false;
+  }
+  pr.levels[index].sectors = sectors;
+  app.project_modified = true;
+  return true;
+}
+
 /// Makes <code>name</code> one no member of <code>project</code> already has ("untitled" -> "untitled-2")
 void unique_level_name(const project::Project& project, Name& name)
 {
@@ -407,6 +421,10 @@ void finish_job(App& app)
           app.modified = false;
           bool index_changed = false;
           refresh_level_entry(app, job.path.view(), &index_changed);
+          // Where the game finds the level's sectors, or that it has none: an export that failed, or
+          // one from before the project stopped making them, describes a level that has since moved on
+          index_changed = record_sectors(app, app.level->settings.name.view(), job.sectors) or index_changed;
+          report(app, job.sectors_result);
           // Saving into the tree is what makes a level a member, and the index that records it
           // lives only in the manifest: without this the association is never written down, so the
           // level comes back as a stranger to its project -- or, worse, as a project-scope file
@@ -640,6 +658,27 @@ void finish_job(App& app)
         app.modified = true;
         app.project_modified = true;
         LVL_LOG_INFO_FMT("Compacted the catalogs; %zu other level(s) rewritten", job.rewritten);
+      },
+      [&app](jobs::Background<ExportSectorsJob>& bg) {
+        auto& job = bg.job();
+        for (std::size_t i = 0; i < job.member_count and i < app.project->levels.size(); ++i)
+        {
+          record_sectors(app, app.project->levels[i].name.view(), job.sectors[i]);
+        }
+        // The export is of no use to the game until the manifest names it
+        app.save_manifest = true;
+        if (job.failed > 0)
+        {
+          report(
+            app,
+            Status::error(
+              "%zu of %zu levels could not be exported in sectors: %s",
+              job.failed,
+              job.member_count,
+              job.result.message.c_str()));
+          return;
+        }
+        LVL_LOG_INFO_FMT("Exported %zu level(s) in sectors", job.member_count);
       },
       [&app](jobs::Background<SplitTilesJob>& bg) {
         auto& job = bg.job();
@@ -1479,6 +1518,42 @@ void resize_popup(App& app, bool open)
 }  // namespace
 
 void save_open(App& app) { save(app); }
+
+void set_sector_size(App& app, int size)
+{
+  project::Project& pr = *app.project;
+  size = std::max(size, 0);
+  if (pr.sector_size == size)
+  {
+    return;
+  }
+  pr.sector_size = size;
+  app.project_modified = true;
+  if (size == 0)
+  {
+    // Nothing will keep the exports up to date from here on, so the game must not be sent to them
+    for (project::LevelEntry& entry : pr.levels)
+    {
+      entry.sectors.clear();
+    }
+  }
+}
+
+void export_all_sectors(App& app)
+{
+  if (app.project_path.empty() or app.project->sector_size <= 0)
+  {
+    report(app, Status::error("only a project on disk that is set to export sectors can export them"));
+    return;
+  }
+  if (auto* job = prepare_job<ExportSectorsJob>(app); job != nullptr)
+  {
+    job->project = app.project;
+    job->scratch = app.spare;
+    job->scratch_project = app.spare_project;
+    start_job(app);
+  }
+}
 
 void refresh_semantics(App& app)
 {
@@ -5934,6 +6009,69 @@ void smoke(App& app)
       report(app, Status::error("re-filing the chosen tile group lost the choice"));
     }
     app.group.clear();
+    break;
+  }
+  case 111: {
+    // The project exports its levels in sectors from here: small ones, so the level spans several
+    set_sector_size(app, 24);
+    app.modified = true;
+    save_open(app);
+    break;
+  }
+  case 112: {
+    // What saving the level did: its sectors written, its member naming them, and the manifest on
+    // disk saying so -- which is the only place the game would find it out
+    const project::Project& pr = *app.project;
+    const std::size_t open = project::find_level(pr, app.level->settings.name.view());
+    if (open == project::kNoLevel or pr.levels[open].sectors.empty())
+    {
+      report(app, Status::error("saving a level of a project that exports sectors did not export them"));
+      break;
+    }
+    Path index;
+    if (!project::resolve(pr.root.view(), pr.levels[open].sectors.view(), index).ok or !file::exists(index.c_str()))
+    {
+      report(app, Status::error("the level's sector index is not where its member says it is"));
+    }
+    memory::Scope scope{app.memory.frame};
+    char* text = nullptr;
+    std::size_t size = 0;
+    if (const Status read = file::read(app.project_path.c_str(), app.memory.frame, text, size); !read.ok)
+    {
+      report(app, read);
+    }
+    else if (std::string_view{text, size}.find(pr.levels[open].sectors.view()) == std::string_view::npos)
+    {
+      report(app, Status::error("the manifest on disk does not name the level's sectors"));
+    }
+    if (std::all_of(pr.levels.begin(), pr.levels.end(), [](const auto& e) { return !e.sectors.empty(); }))
+    {
+      report(app, Status::error("saving one level claims to have exported every other"));
+    }
+    // And the rest at once, which is what the Project panel's button does
+    app.panels.project = true;
+    ImGui::SetWindowFocus("Project");
+    export_all_sectors(app);
+    break;
+  }
+  case 113: {
+    const project::Project& pr = *app.project;
+    for (const project::LevelEntry& entry : pr.levels)
+    {
+      Path index;
+      if (
+        entry.sectors.empty() or !project::resolve(pr.root.view(), entry.sectors.view(), index).ok or
+        !file::exists(index.c_str()))
+      {
+        report(app, Status::error("exporting every level left '%s' without its sectors", entry.name.c_str()));
+      }
+    }
+    // Off again: nothing would keep the exports up to date, so no level may go on naming one
+    set_sector_size(app, 0);
+    if (std::any_of(pr.levels.begin(), pr.levels.end(), [](const auto& e) { return !e.sectors.empty(); }))
+    {
+      report(app, Status::error("turning sectors off left a level sending the game to its old export"));
+    }
     break;
   }
   default:

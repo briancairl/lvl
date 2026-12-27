@@ -120,6 +120,43 @@ Status save_level(
 Status
 load_level(const char* path, project::Project& project, Level& level, IoContext& ctx, LevelScope* carried = nullptr);
 
+/// Name of the file a level's sectored export is opened through, in the export's folder
+inline constexpr const char* kSectorIndexName = "index.json";
+
+/// Side of a sector, in cells, when the user has not chosen one
+inline constexpr int kDefaultSectorSize = 640;
+
+/**
+ * @brief Writes a level cut into square sectors, for a game that keeps only some of it in memory
+ *
+ * This is an export, not another way to save a level: nothing here is ever read back into the
+ * editor, whose document always holds the whole level. <code>directory</code> (made if it is not
+ * there) gets one file per sector, <code>&lt;column&gt;_&lt;row&gt;.json</code>, and
+ * <code>kSectorIndexName</code>, which holds everything that is not a cell: the settings, objects
+ * and path graphs exactly as a project-scope level file has them, and the header of every layer.
+ *
+ * Only what a game draws or collides with is written -- the visible tile layers, and the collision
+ * and height-level layers whether visible or not. A sector's layers name theirs by position in the
+ * index and hold their cells as runs, <code>[value, count, value, count, ...]</code> in row order,
+ * with a layer that is empty over the whole sector left out. Runs are what make this bearable for a
+ * large level: a terraced map is mostly long stretches of one tile. Each tile layer's header also
+ * lists the distinct cells it holds anywhere (its "palette"), so a reader knows every tile a layer
+ * can ever show it before it has read a single sector.
+ *
+ * A level whose size is not a multiple of <code>sector_size</code> has narrower sectors in its last
+ * column and row; each says its own size.
+ *
+ * The old index is removed before anything is written and the new one is written last, so an export
+ * that was interrupted has no index rather than one describing a mixture of two levels. Sector files
+ * a smaller level no longer has are removed.
+ */
+Status save_sectors(
+  const char* directory,
+  const project::Project& project,
+  const Level& level,
+  int sector_size,
+  IoContext& ctx);
+
 /// Saves tileset <code>id</code> (with the project catalog entries it references)
 Status save_tileset(const char* path, const project::Project& project, TileSetId id, IoContext& ctx);
 

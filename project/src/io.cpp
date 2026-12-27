@@ -443,6 +443,10 @@ void save_levels(Json& j, const Project& project)
     Json element = Json::object();
     json::write(element, "name", entry.name);
     json::write(element, "file", entry.file);
+    if (!entry.sectors.empty())
+    {
+      json::write(element, "sectors", entry.sectors);
+    }
     // A member that has never been saved has no size yet, and a grid of 0x0 is not a valid one, so
     // it is left out rather than written as something that would not read back
     if (entry.extents.width > 0 and entry.extents.height > 0)
@@ -515,6 +519,7 @@ bool load_levels(json::Reader& r, const Json& j, Project& project)
     LevelEntry entry;
     r.get(element, "name", entry.name);
     r.get(element, "file", entry.file);
+    r.get_optional(element, "sectors", entry.sectors);
     r.get_optional(element, "size", entry.extents);
     if (!r.ok())
     {
@@ -549,6 +554,38 @@ bool load_levels(json::Reader& r, const Json& j, Project& project)
 }
 
 }  // namespace
+
+Status export_sectors(
+  const Project& project,
+  const level::Level& level,
+  std::string_view level_file,
+  level::IoContext& ctx,
+  Path& index)
+{
+  // Named after the level's file rather than the level: files of one folder are already distinct,
+  // where two names may come to the same thing once made fit for a file system
+  Path folder;
+  LVL_RETURN_IF_ERROR(project_file(Folder::kSectors, stem(level_file), "", folder));
+  Path relative;
+  LVL_RETURN_IF_ERROR(join(folder.view(), level::kSectorIndexName, relative));
+  for (const LevelEntry& entry : project.levels)
+  {
+    if (entry.sectors == relative and entry.file != level_file)
+    {
+      return Status::error(
+        "'%s' and '%.*s' would both export their sectors to '%s'; rename one of the files",
+        entry.file.c_str(),
+        static_cast<int>(level_file.size()),
+        level_file.data(),
+        folder.c_str());
+    }
+  }
+  Path absolute;
+  LVL_RETURN_IF_ERROR(resolve(project.root.view(), folder.view(), absolute));
+  LVL_RETURN_IF_ERROR(level::save_sectors(absolute.c_str(), project, level, project.sector_size, ctx));
+  index = relative;
+  return Status::okay();
+}
 
 Status tileset_file(const Project& project, level::TileSetId id, Path& out)
 {
@@ -710,6 +747,10 @@ Status save_project(const char* path, Project& project, level::IoContext& ctx)
         save_files(j, "sprites", project.sprite_files);
         save_files(j, "animations", project.animation_files);
         save_weather(j, project);
+        if (project.sector_size > 0)
+        {
+          json::write(j, "sector_size", project.sector_size);
+        }
         save_levels(j, project);
       },
       2);
@@ -789,6 +830,13 @@ Status load_project(const char* path, Project& project, level::IoContext& ctx)
       if (r.ok())
       {
         load_weather(r, j, project);
+      }
+      if (r.ok())
+      {
+        if (r.get_optional(j, "sector_size", project.sector_size); r.ok() and project.sector_size < 0)
+        {
+          r.fail("\"sector_size\" is %d, but a sector cannot be smaller than nothing", project.sector_size);
+        }
       }
       if (r.ok())
       {

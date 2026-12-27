@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cstring>
 #include <string_view>
+#include <variant>
 
 // LVL
 #include "io_common.hpp"
@@ -77,6 +78,35 @@ Status load_level(const char* path, project::Project& project, Level& level, IoC
     *carried = scope;
   }
   return status;
+}
+
+Status save_sectors(
+  const char* directory,
+  const project::Project& project,
+  const Level& level,
+  int sector_size,
+  IoContext& ctx)
+{
+  check_context(ctx);
+  if (sector_size < 1)
+  {
+    return Status::error("a sector must be at least one cell across, not %d", sector_size);
+  }
+  for (const Layer& layer : level.layers)
+  {
+    // A cell the project cannot name would only be found out by the game, sectors later
+    if (const auto* tiles = std::get_if<TileGrid>(&layer.data); tiles != nullptr and layer.visible)
+    {
+      for (const TileRef t : tiles->values)
+      {
+        if (!t.empty() and t.tileset >= project.tilesets.size())
+        {
+          return Status::error("layer '%s' holds tiles of a tileset the project does not have", layer.name.c_str());
+        }
+      }
+    }
+  }
+  return logged("Exported sectors to", directory, io::save_sectors_json(directory, level, sector_size, ctx));
 }
 
 Status save_tileset(const char* path, const project::Project& project, TileSetId id, IoContext& ctx)

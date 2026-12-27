@@ -27,16 +27,23 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <limits>
 #include <new>
+#include <string_view>
+#include <system_error>
+#include <type_traits>
+#include <variant>
 
 // LVL
 #include "io_common.hpp"
 #include "lvl/core/build.hpp"
 #include "lvl/core/file.hpp"
+#include "lvl/core/format.hpp"
 #include "lvl/core/jobs.hpp"
 #include "lvl/core/logging.hpp"
 #include "lvl/core/visitor.hpp"
+#include "lvl/project/paths.hpp"
 
 namespace lvl::level
 {
@@ -1860,6 +1867,259 @@ save_level_json(const char* path, const project::Project& project, const Level& 
   }
   writer.write("  ]\n}\n");
   const Status status = writer.commit();
+  progress_advance(ctx);
+  return status;
+}
+
+namespace
+{
+
+/// True if a game reads a layer: what it draws, and what it collides and sorts terraces by
+bool in_sectors(const Layer& layer)
+{
+  switch (layer.kind)
+  {
+  case LayerKind::kTiles:
+    return layer.visible;
+  case LayerKind::kCollision:
+  case LayerKind::kLevel:
+    // Hiding an overlay in the editor must not change what the game collides with
+    return true;
+  default:
+    return false;
+  }
+}
+
+/// The value of an empty cell of a layer, as a sector file writes it
+constexpr std::int64_t blank_of(const TileGrid&) { return -1; }
+template <typename GridT> constexpr std::int64_t blank_of(const GridT&) { return 0; }
+
+/// Every distinct cell of a tile layer, ascending, as the "palette" of its header
+void save_palette(Json& j, const TileGrid& grid, memory::Arena& scratch)
+{
+  memory::Scope scope{scratch};
+  std::int64_t widest = -1;
+  for (const TileRef t : grid.values)
+  {
+    widest = std::max(widest, encode(t));
+  }
+  auto seen = memory::make_vector<std::uint8_t>(scratch);
+  seen.resize(static_cast<std::size_t>(widest + 1), 0);
+  for (const TileRef t : grid.values)
+  {
+    if (!t.empty())
+    {
+      seen[static_cast<std::size_t>(encode(t))] = 1;
+    }
+  }
+  Json palette = Json::array();
+  for (std::size_t code = 0; code < seen.size(); ++code)
+  {
+    if (seen[code] != 0)
+    {
+      palette.push_back(code);
+    }
+  }
+  j["palette"] = std::move(palette);
+}
+
+/// Where sector (<code>x</code>, <code>y</code>) is written
+Status sector_path(const char* directory, int x, int y, Path& out)
+{
+  return project::join(directory, format<32>("%d_%d.json", x, y), out);
+}
+
+/// Writes one sector: its layers' cells over <code>size</code> cells from <code>first</code>, as runs
+Status save_sector(const char* path, const Level& level, int x, int y, int sector_size, IoWorker& worker)
+{
+  const Extents all = level.settings.extents;
+  const int left = x * sector_size;
+  const int top = y * sector_size;
+  const Extents size{std::min(sector_size, all.width - left), std::min(sector_size, all.height - top)};
+
+  file::Writer writer;
+  LVL_RETURN_IF_ERROR(writer.open(path));
+  StreamSink out{writer};
+  with_json(worker, [&](IoWorker&) {
+    json::Scope scope;
+    Json header = Json::object();
+    write_format(header, kSectorFormat);
+    json::write(header, "level", level.settings.name);
+    json::write(header, "sector", std::array<int, 2>{x, y});
+    json::write(header, "size", size);
+    const JsonString text = json::dump(header, -1);
+    append(out, std::string_view{text.data(), text.size() - 1});
+  });
+  append(out, ",\"layers\":[");
+
+  std::size_t exported = 0;
+  bool first_layer = true;
+  for (const Layer& layer : level.layers)
+  {
+    if (!in_sectors(layer))
+    {
+      continue;
+    }
+    const std::size_t index = exported++;
+    std::visit(
+      [&](const auto& grid) {
+        using GridT = std::decay_t<decltype(grid)>;
+        const auto value_of = [&grid](int cx, int cy) -> std::int64_t {
+          if constexpr (std::is_same_v<GridT, TileGrid>)
+          {
+            return encode(grid.at(cx, cy));
+          }
+          else
+          {
+            return static_cast<std::int64_t>(grid.at(cx, cy));
+          }
+        };
+        char text[64];
+        const std::int64_t blank = blank_of(grid);
+        std::int64_t value = value_of(left, top);
+        std::int64_t count = 0;
+        bool opened = false;
+        const auto emit = [&] {
+          if (!opened)
+          {
+            // Held back until there is something to say: a run of blanks reaching the end of the
+            // sector is a layer that is not there
+            const int n =
+              std::snprintf(text, sizeof(text), "%s\n{\"layer\":%zu,\"runs\":[", first_layer ? "" : ",", index);
+            append(out, std::string_view{text, static_cast<std::size_t>(n)});
+            first_layer = false;
+          }
+          const int n = std::snprintf(text, sizeof(text), "%s%" PRId64 ",%" PRId64, opened ? "," : "", value, count);
+          append(out, std::string_view{text, static_cast<std::size_t>(n)});
+          opened = true;
+        };
+        for (int cy = top; cy < top + size.height; ++cy)
+        {
+          for (int cx = left; cx < left + size.width; ++cx)
+          {
+            const std::int64_t v = value_of(cx, cy);
+            if (v != value)
+            {
+              emit();
+              value = v;
+              count = 0;
+            }
+            ++count;
+          }
+        }
+        if (opened or value != blank)
+        {
+          emit();
+          append(out, "]}");
+        }
+      },
+      layer.data);
+  }
+  append(out, "\n]}\n");
+  out.flush();
+  return writer.commit();
+}
+
+/// Removes the sector files a level this size does not have, left by a larger one or smaller sectors
+void remove_stale_sectors(const char* directory, int columns, int rows)
+{
+  std::error_code ec;
+  for (std::filesystem::directory_iterator it{directory, ec}, end; !ec and it != end; it.increment(ec))
+  {
+    const auto name = it->path().filename().string();
+    int x = 0;
+    int y = 0;
+    // Only what this wrote: the name has to be exactly the one a sector gets
+    if (
+      std::sscanf(name.c_str(), "%d_%d.json", &x, &y) == 2 and name == format<32>("%d_%d.json", x, y) and
+      (x >= columns or y >= rows))
+    {
+      std::error_code ignored;
+      std::filesystem::remove(it->path(), ignored);
+    }
+  }
+}
+
+}  // namespace
+
+Status save_sectors_json(const char* directory, const Level& level, int sector_size, IoContext& ctx)
+{
+  const Extents all = level.settings.extents;
+  if (all.width < 1 or all.height < 1)
+  {
+    return Status::error("the level has no cells to export");
+  }
+  const int columns = (all.width - 1) / sector_size + 1;
+  const int rows = (all.height - 1) / sector_size + 1;
+  const std::size_t count = static_cast<std::size_t>(columns) * static_cast<std::size_t>(rows);
+  progress_reset(ctx, count + 1);
+  progress_stage(ctx, "Exporting sectors");
+
+  std::error_code ec;
+  std::filesystem::create_directories(directory, ec);
+  if (ec)
+  {
+    return Status::error("could not create '%s': %s", directory, ec.message().c_str());
+  }
+  Path index_path;
+  LVL_RETURN_IF_ERROR(project::join(directory, kSectorIndexName, index_path));
+  std::filesystem::remove(index_path.c_str(), ec);
+  if (ec)
+  {
+    return Status::error("could not replace '%s': %s", index_path.c_str(), ec.message().c_str());
+  }
+
+  const std::size_t workers = std::min(ctx.worker_count, kMaxIoWorkers);
+  Status failures[kMaxIoWorkers];
+  jobs::parallel_for(count, workers, [&](std::size_t i, std::size_t w) {
+    if (!failures[w].ok)
+    {
+      return;
+    }
+    const int x = static_cast<int>(i % static_cast<std::size_t>(columns));
+    const int y = static_cast<int>(i / static_cast<std::size_t>(columns));
+    Path path;
+    failures[w] = sector_path(directory, x, y, path);
+    if (failures[w].ok)
+    {
+      failures[w] = save_sector(path.c_str(), level, x, y, sector_size, ctx.workers[w]);
+    }
+    progress_advance(ctx);
+  });
+  for (std::size_t w = 0; w < workers; ++w)
+  {
+    LVL_RETURN_IF_ERROR(failures[w]);
+  }
+  remove_stale_sectors(directory, columns, rows);
+
+  memory::Arena& shared = shared_arena(ctx);
+  memory::Scope shared_scope{shared};
+  ObjectRecords records{shared};
+  collect(level.registry, records);
+  const Status status = write_document(index_path.c_str(), ctx, [&](Json& j) {
+    j = Json::object();
+    write_format(j, kSectorsFormat);
+    json::write(j, "settings", level.settings);
+    json::write(j, "sector_size", sector_size);
+    json::write(j, "sectors", std::array<int, 2>{columns, rows});
+    save_paths(j["paths"], level, records);
+    save_objects(j, records);
+    Json layers = Json::array();
+    for (const Layer& layer : level.layers)
+    {
+      if (in_sectors(layer))
+      {
+        Json header;
+        save(header, header_of(layer));
+        if (const auto* tiles = std::get_if<TileGrid>(&layer.data); tiles != nullptr)
+        {
+          save_palette(header, *tiles, shared);
+        }
+        layers.push_back(std::move(header));
+      }
+    }
+    j["layers"] = std::move(layers);
+  });
   progress_advance(ctx);
   return status;
 }

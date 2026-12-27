@@ -57,6 +57,8 @@ inline memory::Arena& shared_arena(IoContext& ctx)
 
 /// Format/kind names written into JSON files
 inline constexpr std::string_view kLevelFormat = "lvl-level";
+inline constexpr std::string_view kSectorsFormat = "lvl-sectors";
+inline constexpr std::string_view kSectorFormat = "lvl-sector";
 inline constexpr std::string_view kTileSetFormat = "lvl-tileset";
 inline constexpr std::string_view kWfcFormat = "lvl-wfc";
 inline constexpr std::string_view kScatterFormat = "lvl-scatter";
@@ -349,6 +351,7 @@ Status save_level_json(
   const Level& level,
   IoContext& ctx,
   LevelScope scope);
+Status save_sectors_json(const char* directory, const Level& level, int sector_size, IoContext& ctx);
 /// <code>carried</code> is set to the scope the file turned out to be written in
 Status load_level_json(const char* path, project::Project& project, Level& level, IoContext& ctx, LevelScope& carried);
 Status save_tileset_json(const char* path, const project::Project& project, TileSetId id, IoContext& ctx);

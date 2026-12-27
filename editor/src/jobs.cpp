@@ -12,6 +12,7 @@
 #include "lvl/core/logging.hpp"
 #include "lvl/editor/jobs.hpp"
 #include "lvl/level/objects.hpp"
+#include "lvl/project/io.hpp"
 #include "lvl/project/paths.hpp"
 
 namespace lvl::editor
@@ -174,6 +175,15 @@ void SaveLevelJob::run(jobs::Progress& progress)
 {
   auto ctx = memory->context(&progress);
   result = level::save_level(path.c_str(), *project, *level, ctx, scope);
+  if (result.ok and scope == level::LevelScope::kProject and project->sector_size > 0)
+  {
+    Path file;
+    sectors_result = project::relativize(project->root.view(), path.view(), file);
+    if (sectors_result.ok)
+    {
+      sectors_result = project::export_sectors(*project, *level, file.view(), ctx, sectors);
+    }
+  }
 }
 
 void LoadLevelJob::run(jobs::Progress& progress)
@@ -306,6 +316,39 @@ void CompactCatalogsJob::run(jobs::Progress& progress)
   if (pr.levels.empty())
   {
     progress.advance();
+  }
+}
+
+void ExportSectorsJob::run(jobs::Progress& progress)
+{
+  const project::Project& pr = *project;
+  member_count = std::min(pr.levels.size(), kMaxJobLevels);
+  progress.reset(1);
+  for (std::size_t i = 0; i < member_count; ++i)
+  {
+    const project::LevelEntry& entry = pr.levels[i];
+    Path absolute;
+    Status s = project::resolve(pr.root.view(), entry.file.view(), absolute);
+    // The load and the export each report their own progress
+    auto ctx = memory->context(&progress);
+    if (s.ok)
+    {
+      level::reset(*scratch);
+      project::reset(*scratch_project);
+      s = level::load_level(absolute.c_str(), *scratch_project, *scratch, ctx);
+    }
+    if (s.ok)
+    {
+      s = project::export_sectors(pr, *scratch, entry.file.view(), ctx, sectors[i]);
+    }
+    if (!s.ok)
+    {
+      if (failed == 0)
+      {
+        result = Status::error("'%s': %s", entry.name.c_str(), s.message.c_str());
+      }
+      ++failed;
+    }
   }
 }
 

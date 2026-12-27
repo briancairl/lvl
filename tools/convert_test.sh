@@ -17,4 +17,26 @@ grep -q "1 portals, 1 markers, 1 path graphs (2 nodes, 1 edges)" info.txt
 # Errors are reported, not fatal
 if "${CONVERT}" missing.json out.json --memory=128 2>err.txt; then echo "FAIL: missing input accepted"; exit 1; fi
 grep -q "error:" err.txt
+# A project's levels exported in sectors: written beside them, and named by the manifest
+mkdir -p shore/levels
+cat > shore/project.json <<'JSON'
+{"format": "lvl-project", "version": 100, "name": "shore", "tilesets": ["tilesets/t.tileset.json"],
+ "levels": [{"name": "small", "file": "levels/small.json"}]}
+JSON
+python3 - "${INPUT}" <<'PY'
+import json, os, sys
+level = json.load(open(sys.argv[1]))
+os.makedirs("shore/tilesets", exist_ok=True)
+tileset = {"format": "lvl-tileset", "version": 100, "tileset": level["tilesets"][0]}
+json.dump(tileset, open("shore/tilesets/t.tileset.json", "w"))
+# What the editor writes for a member: the shared sections are the project's
+for key in ("semantics", "materials", "seasons", "tilesets", "wfc", "auto_tiles", "steps"):
+    level.pop(key, None)
+json.dump(level, open("shore/levels/small.json", "w"))
+PY
+"${CONVERT}" shore --sectors=2 --memory=128
+[[ -s shore/sectors/small/index.json && -s shore/sectors/small/0_0.json ]] || { echo "FAIL: no sectors"; exit 1; }
+grep -q '"sectors": "sectors/small/index.json"' shore/project.json || { echo "FAIL: manifest"; exit 1; }
+grep -q '"sector_size": 2' shore/project.json || { echo "FAIL: manifest has no sector size"; exit 1; }
+if "${CONVERT}" shore --sectors=0 --memory=128 2>/dev/null; then echo "FAIL: empty sectors accepted"; exit 1; fi
 echo PASS

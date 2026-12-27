@@ -36,7 +36,8 @@ constexpr std::array<std::string_view, kFolderCount> kFolderPaths = {
   "assets/atlases",
   "assets/images",
   "assets/audio",
-  "artifacts"};
+  "artifacts",
+  "sectors"};
 
 constexpr std::array<std::string_view, kFolderCount> kFolderLabels = {
   "Project",
@@ -50,7 +51,8 @@ constexpr std::array<std::string_view, kFolderCount> kFolderLabels = {
   "Atlases",
   "Images",
   "Audio",
-  "Artifacts"};
+  "Artifacts",
+  "Sectors"};
 
 constexpr bool is_separator(char c) { return c == '/' or c == '\\'; }
 
