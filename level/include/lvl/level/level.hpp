@@ -214,4 +214,25 @@ std::size_t derive_semantics(
   bool keep_unmatched,
   memory::Arena& scratch);
 
+/**
+ * @brief Adds a tile layer holding the ground parts of the split tiles on tile layer <code>source</code>
+ *
+ * Every cell of <code>source</code> whose tile had its ground cut out of it
+ * (<code>TileInfo::beneath_tile</code>) gives the new layer that ground tile at the same cell; every
+ * other cell is left empty. The new layer goes directly **below** <code>source</code>, which is where
+ * the ground was being drawn, so nothing between the layers changes places. It takes the source's
+ * visibility and opacity, is named after it, and is never z-sorted: it is ground.
+ *
+ * The part is the one of the tile as **placed**, not as drawn in some season, since the cells
+ * outlive the season being looked at. <code>source</code>'s cells and the tilesets are untouched, so
+ * its tiles still carry their ground parts.
+ *
+ * One layer is read at a time because a cell holds one tile: two split tiles stacked at a cell have
+ * a ground part each, and squashing them would lose one.
+ *
+ * Returns how many cells the new layer holds, which is at index <code>source</code> with the source
+ * now one above it. With no split tile on the layer, returns 0 and adds nothing.
+ */
+std::size_t add_ground_layer(const TileSets& tilesets, Level& level, std::size_t source);
+
 }  // namespace lvl::level

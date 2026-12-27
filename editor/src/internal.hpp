@@ -236,6 +236,14 @@ void layers_panel(App& app);
 /// Moves layer `from` to index `to` (the arrow buttons and a dropped row), keeping it selected
 void reorder_layer(App& app, std::size_t from, std::size_t to);
 /**
+ * @brief Adds a layer of the ground parts of the split tiles on tile layer <code>source</code>
+ *
+ * The Layers panel's "New layer from ground parts" (see <code>level::add_ground_layer</code>). The
+ * new layer is selected. A layer with no split tiles is reported and nothing is added; otherwise the
+ * undo history is cleared, as adding a layer always does.
+ */
+void add_ground_layer(App& app, std::size_t source);
+/**
  * @brief The layer index a row dropped at `y` lands on
  *
  * `row_bottom` holds the bottom edge of each of `rows` rows in the order they are drawn, which is

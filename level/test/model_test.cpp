@@ -763,6 +763,60 @@ TEST_F(LevelModel, DeriveCollisionReplacesOrOnlyAdds)
   EXPECT_EQ(mask.at(1, 0), collision::kNone);
 }
 
+TEST_F(LevelModel, AddGroundLayerTakesTheGroundPartsOfOneLayer)
+{
+  Level level{arena};
+  create_default(level, Settings{.extents = {4, 1}});
+  TileSets tilesets = memory::make_vector<TileSet>(arena);
+  for (int i = 0; i < 2; ++i)
+  {
+    tilesets.emplace_back(arena);
+    tilesets.back().image_width = 16 * 4;
+    tilesets.back().image_height = 16;
+    reslice(tilesets.back());
+  }
+  tilesets[1].tiles[0].beneath_tile = 3;
+
+  constexpr std::size_t kSource = 1;
+  const std::size_t layers = level.layers.size();
+  plane<TileGrid>(level.layers[kSource]).at(0, 0) = TileRef{0, 0};
+  EXPECT_EQ(add_ground_layer(tilesets, level, kSource), 0UL) << "the other tileset's tile 0 is the split one";
+  EXPECT_EQ(level.layers.size(), layers) << "nothing split, so no layer";
+
+  plane<TileGrid>(level.layers[kSource]).at(1, 0) = TileRef{1, 0};
+  plane<TileGrid>(level.layers[kSource]).at(2, 0) = TileRef{1, 1};
+  // On another layer, so not this one's to take
+  plane<TileGrid>(level.layers[kSource + 1]).at(3, 0) = TileRef{1, 0};
+  level.layers[kSource].name = "trees";
+  level.layers[kSource].opacity = 0.5F;
+  level.layers[kSource].z_sorted = true;
+  EXPECT_EQ(add_ground_layer(tilesets, level, kSource), 1UL);
+
+  ASSERT_EQ(level.layers.size(), layers + 1);
+  const Layer& ground = level.layers[kSource];
+  EXPECT_EQ(ground.name.view(), "trees ground");
+  EXPECT_EQ(ground.opacity, 0.5F);
+  EXPECT_FALSE(ground.z_sorted) << "ground is never drawn among the objects";
+  const auto& cells = plane<TileGrid>(ground);
+  EXPECT_TRUE(cells.at(0, 0).empty());
+  EXPECT_EQ(cells.at(1, 0), (TileRef{1, 3}));
+  EXPECT_TRUE(cells.at(2, 0).empty()) << "a tile with nothing split out of it";
+  EXPECT_TRUE(cells.at(3, 0).empty());
+
+  // The source is one above it, as it was
+  EXPECT_EQ(level.layers[kSource + 1].name.view(), "trees");
+  EXPECT_TRUE(level.layers[kSource + 1].z_sorted);
+  EXPECT_EQ(plane<TileGrid>(level.layers[kSource + 1]).at(1, 0), (TileRef{1, 0}));
+
+  // A name with no room for the suffix is cut to make some
+  const std::string longest(Name::kMaxLength, 'x');
+  level.layers[kSource + 1].name = Name{longest};
+  EXPECT_EQ(add_ground_layer(tilesets, level, kSource + 1), 1UL);
+  const Name cut = level.layers[kSource + 1].name;
+  EXPECT_EQ(cut.size(), Name::kMaxLength);
+  EXPECT_TRUE(cut.view().ends_with(" ground"));
+}
+
 TEST_F(LevelModel, DeriveSemanticsSquashesTheChosenTileLayersTopFirst)
 {
   constexpr SemanticId kGrass = 1;
