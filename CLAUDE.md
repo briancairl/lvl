@@ -1647,6 +1647,20 @@ session checks the numbers of (steps 80-82) rather than something left to the ey
 the one-band path for a frame, so the branch is exercised and not only measured. Every effect
 authored so far repeats both ways, which is why it went unseen.
 
+### How finely the game simulates its weather
+
+gft works its weather out on a grid of its own, coarser than the map. **`Settings::weather_cell` is
+the side of one of its cells, in map cells**, edited under Catalogs & seasons > Level as "Weather
+cell" with the grid that makes (`level::weather_grid`, rounded up) shown beneath it. It is in
+map cells rather than pixels so that a weather cell always lines up with whole cells of the map, and
+0 -- the default -- leaves the size to the game. It is the level's because the right answer depends
+on the place: a small cave can afford a cell per tile and a 1280x1280 island cannot.
+
+It changes nothing in lvl, as `z_sorted` does not. In JSON it is an optional `"weather_cell"` in the
+settings, omitted at 0; in binary it is appended to `Settings` behind `binary::has_version(s, 1600)`.
+Both loaders refuse one outside 0..`kMaxWeatherCell`. The same goes for the heightmap: gft takes
+its weather's elevation from the first `height` layer, fitted onto the terrace levels.
+
 ### Layers that animate
 
 A layer of waves, of flowers moving in wind, of a torch: **a tile layer whose tiles are drawn
@@ -2173,6 +2187,8 @@ one check to mark required:
   and file are bigger than one worker's share, saves split across waves and saves streamed layer by
   layer (both byte-identical to an unsplit one), a load with worker arenas far too small to stage a
   layer, headers at their widest.
+  a level's weather cell travelling through both formats, being left out of the file while it is the
+  game's to choose, refused outside its range, and a binary level from before it still reading.
   a region's weather pattern name travelling through both formats, beside a region that names none,
   and a season following a pattern of its own beating that name for that season alone (nested under
   its region, no key at all where no season differs, and each region keeping exactly its own rows

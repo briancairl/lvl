@@ -17,6 +17,11 @@ namespace lvl
  * rather than beside the other objects, because the block is positional and putting them where they
  * belong by kind would move every byte after them -- so a 0.4 file simply has none.
  *
+ * 0.16 lets a level say how coarse a grid the game simulates its weather on, in map cells to a
+ * weather cell. It is appended to the level's settings in binary, so an older file's level leaves it
+ * to the game, as it always did; in JSON it is an optional "weather_cell" key. 0.15 is not here: it
+ * was taken by a branch that was still open, and files written by that build have to stay readable.
+ *
  * 0.14 lets a scatter profile hold its objects to one height level: every cell of a placement must
  * be on that terrace of a level layer, so trees go on the plateau and not down the cliff. The test is
  * appended to the profile's settings, which are positional in binary, so a 0.13 profile simply has
@@ -83,7 +88,7 @@ namespace lvl
  * happening quietly. Every 0.1 file still loads: it carries them, as they all did.
  */
 inline constexpr int kVersionMajor = 0;
-inline constexpr int kVersionMinor = 14;
+inline constexpr int kVersionMinor = 16;
 inline constexpr int kVersionPatch = 0;
 
 /// Packed version number: <code>major * 10000 + minor * 100 + patch</code>

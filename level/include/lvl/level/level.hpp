@@ -29,6 +29,9 @@
 namespace lvl::level
 {
 
+/// Coarsest weather grid a level may ask for, in map cells to the side of a weather cell
+inline constexpr int kMaxWeatherCell = 64;
+
 struct Settings
 {
   Name name = "untitled";
@@ -39,7 +42,18 @@ struct Settings
   int cell_height = 16;
   /// Seed for procedural generation
   std::uint64_t seed = 1;
+  /**
+   * @brief Side of one cell of the game's weather grid, in map cells; 0 leaves it to the game
+   *
+   * lvl simulates no weather. It is authored here because how finely rain has to follow the ground
+   * depends on the map: a coast needs a finer grid than an open plain. In map cells rather than
+   * pixels, so a weather cell always covers whole map cells. Each halving is four times the grid.
+   */
+  int weather_cell = 0;
 };
+
+/// Size of the weather grid <code>settings</code> asks for; {0, 0} when it is left to the game
+[[nodiscard]] Extents weather_grid(const Settings& settings);
 
 bool load(json::Reader& r, const Json& j, Settings& s);
 void save(Json& j, const Settings& s);

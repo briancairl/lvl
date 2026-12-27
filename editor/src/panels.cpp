@@ -2340,6 +2340,30 @@ void tile_meta_panel(App& app)
 // Catalogs & seasons
 // -------------------------------------------------------------------------------------------------
 
+namespace
+{
+
+/// The game's weather grid: how many map cells to a weather cell, and the grid that makes
+bool weather_cell_edit(Settings& settings)
+{
+  const bool changed = ImGui::InputInt("Weather cell", &settings.weather_cell);
+  settings.weather_cell = std::clamp(settings.weather_cell, 0, kMaxWeatherCell);
+  ImGui::SetItemTooltip("How many map cells wide and tall one cell of the game's weather grid is.\n"
+                        "Smaller follows the ground more closely and costs the game more: halving it\n"
+                        "makes four times the grid. 0 leaves it to the game.");
+  if (const Extents grid = weather_grid(settings); grid.width > 0)
+  {
+    ImGui::TextDisabled("Weather grid: %d x %d", grid.width, grid.height);
+  }
+  else
+  {
+    ImGui::TextDisabled("Weather grid: the game's default");
+  }
+  return changed;
+}
+
+}  // namespace
+
 void catalogs_panel(App& app)
 {
   if (!ImGui::Begin("Catalogs & seasons", &app.panels.catalogs))
@@ -2361,6 +2385,7 @@ void catalogs_panel(App& app)
     changed |= ImGui::InputInt2("Cell size (px)", &lv.settings.cell_width);
     lv.settings.cell_width = std::max(1, lv.settings.cell_width);
     lv.settings.cell_height = std::max(1, lv.settings.cell_height);
+    changed |= weather_cell_edit(lv.settings);
     int seed = static_cast<int>(lv.settings.seed & 0x7FFFFFFF);
     if (ImGui::InputInt("Seed", &seed))
     {

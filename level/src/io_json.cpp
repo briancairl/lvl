@@ -49,9 +49,14 @@ bool load(json::Reader& r, const Json& j, Settings& s)
   r.get_optional(j, "cell_width", s.cell_width);
   r.get_optional(j, "cell_height", s.cell_height);
   r.get_optional(j, "seed", s.seed);
+  r.get_optional(j, "weather_cell", s.weather_cell);
   if (r.ok() and (s.cell_width <= 0 or s.cell_height <= 0))
   {
     return r.fail("cell size must be positive");
+  }
+  if (r.ok() and (s.weather_cell < 0 or s.weather_cell > kMaxWeatherCell))
+  {
+    return r.fail("weather_cell must be from 0 to 64 map cells");
   }
   return r.ok();
 }
@@ -64,6 +69,10 @@ void save(Json& j, const Settings& s)
   json::write(j, "cell_width", s.cell_width);
   json::write(j, "cell_height", s.cell_height);
   json::write(j, "seed", s.seed);
+  if (s.weather_cell > 0)
+  {
+    json::write(j, "weather_cell", s.weather_cell);
+  }
 }
 
 }  // namespace lvl::level

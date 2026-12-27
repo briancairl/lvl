@@ -61,7 +61,9 @@ protected:
     // everything below appends, so start from an empty project rather than adding to the last one
     project::reset(project);
     create_default(
-      level, Settings{.name = "meadow", .extents = {37, 23}, .cell_width = 16, .cell_height = 16, .seed = 99});
+      level,
+      Settings{
+        .name = "meadow", .extents = {37, 23}, .cell_width = 16, .cell_height = 16, .seed = 99, .weather_cell = 3});
     // A fresh project starts with one "default" season; this level wants its own two
     project.seasons.clear();
     project.seasons.push_back(Season{.name = "summer"});
@@ -286,6 +288,7 @@ protected:
     EXPECT_EQ(a.settings.name, b.settings.name);
     EXPECT_EQ(a.settings.extents, b.settings.extents);
     EXPECT_EQ(a.settings.seed, b.settings.seed);
+    EXPECT_EQ(b.settings.weather_cell, a.settings.weather_cell);
     // Which rule set the level uses, which a standalone file says through the rules it carries
     EXPECT_EQ(a.rules, b.rules);
     ASSERT_EQ(pa.semantics.size(), pb.semantics.size());
@@ -734,6 +737,65 @@ TEST_F(LevelIo, BinaryRoundTrip)
   const auto status = load_level(path.c_str(), *pr_b, loaded, ctx);
   ASSERT_TRUE(status.ok) << status;
   expect_equal(*pr_a, original, *pr_b, loaded);
+}
+
+TEST_F(LevelIo, ALevelLeavesItsWeatherGridToTheGameUnlessItSaysOtherwise)
+{
+  Level original{doc_a};
+  Level loaded{doc_b};
+  create_default(original, Settings{.name = "plain", .extents = {37, 23}, .seed = 0x1122334455667788});
+  EXPECT_EQ(weather_grid(original.settings), (Extents{0, 0}));
+  const auto path = temp("plain.json");
+  ASSERT_TRUE(save_level(path.c_str(), *pr_a, original, ctx).ok);
+  char* text = nullptr;
+  std::size_t size = 0;
+  ASSERT_TRUE(file::read(path.c_str(), workers[0].scratch, text, size).ok);
+  EXPECT_EQ(std::string_view(text, size).find("weather_cell"), std::string_view::npos);
+  memory::clear(workers[0].scratch);
+
+  // Rounded up, so the grid always covers the level
+  original.settings.weather_cell = 4;
+  EXPECT_EQ(weather_grid(original.settings), (Extents{10, 6}));
+
+  // More than a level may ask for is refused rather than clamped, in both formats
+  original.settings.weather_cell = kMaxWeatherCell + 1;
+  const auto bin = temp("plain.lvlb");
+  ASSERT_TRUE(save_level(path.c_str(), *pr_a, original, ctx).ok);
+  ASSERT_TRUE(save_level(bin.c_str(), *pr_a, original, ctx).ok);
+  EXPECT_FALSE(load_level(path.c_str(), *pr_b, loaded, ctx).ok);
+  EXPECT_FALSE(load_level(bin.c_str(), *pr_b, loaded, ctx).ok);
+}
+
+TEST_F(LevelIo, ABinaryLevelFromBeforeTheWeatherGridStillReads)
+{
+  Level original{doc_a};
+  constexpr std::uint64_t kSeed = 0x1122334455667788;
+  create_default(original, Settings{.name = "old", .extents = {5, 4}, .seed = kSeed, .weather_cell = 7});
+  const auto path = temp("old.lvlb");
+  ASSERT_TRUE(save_level(path.c_str(), *pr_a, original, ctx).ok);
+  char* text = nullptr;
+  std::size_t size = 0;
+  ASSERT_TRUE(file::read(path.c_str(), workers[0].scratch, text, size).ok);
+  std::string bytes{text, size};
+  memory::clear(workers[0].scratch);
+
+  // The field is appended to the settings, right after the seed, so the bytes a 0.14 editor wrote
+  // are these without it, under a header that says 0.14
+  const std::string seed{reinterpret_cast<const char*>(&kSeed), sizeof(kSeed)};
+  const std::size_t at = bytes.find(seed);
+  ASSERT_NE(at, std::string::npos);
+  bytes.erase(at + sizeof(kSeed), sizeof(std::int32_t));
+  const std::uint32_t older = 1400;
+  std::memcpy(bytes.data() + 4, &older, sizeof(older));
+  std::ofstream{path, std::ios::binary}.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+
+  Level loaded{doc_b};
+  loaded.settings.weather_cell = 9;
+  const auto status = load_level(path.c_str(), *pr_b, loaded, ctx);
+  ASSERT_TRUE(status.ok) << status;
+  EXPECT_EQ(loaded.settings.seed, kSeed);
+  EXPECT_EQ(loaded.settings.weather_cell, 0);
+  EXPECT_EQ(loaded.layers.size(), original.layers.size());
 }
 
 TEST_F(LevelIo, JsonToBinaryToJsonIsStable)
