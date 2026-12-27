@@ -1360,6 +1360,62 @@ TEST(Manifest, SavingElsewhereMovesTheProjectThere)
   EXPECT_EQ(read.tilesets[0].name, std::string_view{"forest"});
 }
 
+TEST(Manifest, NamesTheSectorsALevelIsExportedIn)
+{
+  Fixture f;
+  const std::string root = temp_dir("manifest_sectors");
+  project::Project p{f.project_arena};
+  populate(p, f.scratch, root);
+  const std::string manifest = root + "/project.json";
+  const auto text = [&] {
+    std::ifstream in{manifest};
+    return std::string{std::istreambuf_iterator<char>{in}, {}};
+  };
+  // A project that does not export sectors says nothing about them, as one never has
+  ASSERT_TRUE(project::save_project(manifest.c_str(), p, f.ctx).ok);
+  EXPECT_EQ(text().find("sector"), std::string::npos);
+
+  ASSERT_FALSE(p.levels.empty());
+  p.sector_size = 640;
+  p.levels[0].sectors.assign("sectors/overworld/index.json");
+  ASSERT_TRUE(project::save_project(manifest.c_str(), p, f.ctx).ok);
+
+  memory::Arena other;
+  memory::push(f.shared, other, 4UL << 20, "project-b");
+  project::Project read{other};
+  ASSERT_TRUE(project::load_project(manifest.c_str(), read, f.ctx).ok);
+  EXPECT_EQ(read.sector_size, 640);
+  EXPECT_EQ(read.levels[0].sectors, std::string_view{"sectors/overworld/index.json"});
+  for (std::size_t i = 1; i < read.levels.size(); ++i)
+  {
+    EXPECT_TRUE(read.levels[i].sectors.empty());
+  }
+}
+
+TEST(Manifest, TwoLevelsNeverShareASectorsFolder)
+{
+  Fixture f;
+  const std::string root = temp_dir("sector_folders");
+  project::Project p{f.project_arena};
+  populate(p, f.scratch, root);
+  p.sector_size = 4;
+  p.root.assign(root);
+  ASSERT_GE(p.levels.size(), 2U);
+  p.levels[0].file.assign("levels/cave.json");
+  p.levels[1].file.assign("levels/cave.lvlb");
+  memory::Arena doc;
+  memory::push(f.shared, doc, 8UL << 20, "doc");
+  level::Level lv{doc};
+  level::create_default(lv, level::Settings{.name = "cave", .extents = {6, 5}});
+  ASSERT_TRUE(project::export_sectors(p, lv, "levels/cave.json", f.ctx, p.levels[0].sectors).ok);
+  EXPECT_EQ(p.levels[0].sectors, std::string_view{"sectors/cave/index.json"});
+  EXPECT_TRUE(file::exists((root + "/sectors/cave/1_1.json").c_str()));
+  // Exporting the same level again is the ordinary case; another file of that name is not
+  EXPECT_TRUE(project::export_sectors(p, lv, "levels/cave.json", f.ctx, p.levels[0].sectors).ok);
+  Path clash;
+  EXPECT_FALSE(project::export_sectors(p, lv, "levels/cave.lvlb", f.ctx, clash).ok);
+}
+
 TEST(Manifest, RefusesToWriteABinaryManifest)
 {
   Fixture f;

@@ -541,6 +541,23 @@ void apply_scatter(App& app);
 void refresh_semantics(App& app);
 
 /**
+ * @brief Sets the side of the sectors the project's levels are exported in, or 0 to stop exporting
+ *
+ * Takes effect a level at a time as each is saved, or for all of them with
+ * <code>export_all_sectors</code>. Turning it off forgets the exports there are: the game then loads
+ * whole levels again rather than sectors nothing is keeping up to date.
+ */
+void set_sector_size(App& app, int size);
+
+/// What the Project panel lets a sector's side be. Below this a level becomes a folder of tiny files
+/// that the game is always loading, and above it the nine it holds are most of any world.
+inline constexpr int kMinSectorSize = 32;
+inline constexpr int kMaxSectorSize = 4096;
+
+/// Starts exporting every member level in sectors, from its file on disk
+void export_all_sectors(App& app);
+
+/**
  * @brief Edit > Refresh collision from tiles: the union of the visible tile layers' collision masks
  *
  * Adds a collision layer if the level has none, and records how many cells changed in

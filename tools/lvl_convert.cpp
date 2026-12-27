@@ -9,6 +9,7 @@
  *   lvl_convert <in> --info                print a summary
  *   lvl_convert <in> --png <out.png> [--ppc N] [--season NAME] [--objects] [--no-overlays]
  *   lvl_convert <in> --minimap <out.png> [--size N] [--season NAME]
+ *   lvl_convert <project> --sectors[=N]    export every level of a project in sectors, as the editor does
  *   [--memory=MiB] [--workers=N]
  *
  * Every binary file has a JSON translation (and vice versa) through this tool.
@@ -28,6 +29,7 @@
 #include "lvl/core/logging.hpp"
 #include "lvl/core/memory.hpp"
 #include "lvl/level/io.hpp"
+#include "lvl/project/io.hpp"
 #include "lvl/project/paths.hpp"
 #include "lvl/project/project.hpp"
 #include "lvl/render/compose.hpp"
@@ -49,6 +51,9 @@ struct Options
   bool overlays = true;
   int ppc = 0;
   int size = 256;
+  /// Export a project's levels in sectors: this many cells across, or the project's own size if 0
+  bool sectors = false;
+  int sector_size = 0;
   std::size_t memory_mib = 1024;
   std::size_t workers = 0;
 };
@@ -61,6 +66,7 @@ int usage()
     "       lvl_convert <in> --info\n"
     "       lvl_convert <in> --png <out.png> [--ppc N] [--season NAME] [--objects] [--no-overlays]\n"
     "       lvl_convert <in> --minimap <out.png> [--size N] [--season NAME]\n"
+    "       lvl_convert <project folder or project.json> --sectors[=N]\n"
     "       options: [--memory=MiB] [--workers=N]\n");
   return EXIT_FAILURE;
 }
@@ -105,6 +111,19 @@ bool parse(int argc, char** argv, Options& o)
     {
       o.overlays = false;
     }
+    else if (std::strcmp(a, "--sectors") == 0)
+    {
+      o.sectors = true;
+    }
+    else if (std::strncmp(a, "--sectors=", 10) == 0)
+    {
+      o.sectors = true;
+      o.sector_size = std::atoi(a + 10);
+      if (o.sector_size < 1)
+      {
+        return false;
+      }
+    }
     else if (std::strncmp(a, "--memory=", 9) == 0)
     {
       o.memory_mib = static_cast<std::size_t>(std::strtoull(a + 9, nullptr, 10));
@@ -129,6 +148,11 @@ bool parse(int argc, char** argv, Options& o)
     {
       return false;
     }
+  }
+  if (o.sectors)
+  {
+    // It works on a whole project, so it goes with none of what works on one level
+    return o.input != nullptr and o.output == nullptr and !o.info and o.png == nullptr and o.minimap == nullptr;
   }
   return o.input != nullptr and (o.output != nullptr or o.info or o.png != nullptr or o.minimap != nullptr) and
     (o.png == nullptr or o.png != o.minimap);
@@ -175,6 +199,49 @@ void print_info(const project::Project& pr, const level::Level& lv)
     lv.registry.view<level::PathEdge>().size());
 }
 
+/**
+ * @brief Exports every member of the project at <code>input</code> in sectors, and says so in its manifest
+ *
+ * What the editor does as each level is saved, for a project that is built or changed without it.
+ */
+Status export_project_sectors(const Options& o, project::Project& project, level::Level& level, level::IoContext& ctx)
+{
+  Path manifest;
+  if (project::is_project_root(o.input))
+  {
+    LVL_RETURN_IF_ERROR(project::join(o.input, project::kManifestName, manifest));
+  }
+  else
+  {
+    manifest.assign(o.input);
+  }
+  LVL_RETURN_IF_ERROR(project::load_project(manifest.c_str(), project, ctx));
+  if (o.sector_size > 0)
+  {
+    project.sector_size = o.sector_size;
+  }
+  else if (project.sector_size <= 0)
+  {
+    project.sector_size = level::kDefaultSectorSize;
+  }
+  for (project::LevelEntry& entry : project.levels)
+  {
+    Path file;
+    LVL_RETURN_IF_ERROR(project::resolve(project.root.view(), entry.file.view(), file));
+    level::LevelScope carried = level::LevelScope::kProject;
+    LVL_RETURN_IF_ERROR(level::load_level(file.c_str(), project, level, ctx, &carried));
+    if (carried == level::LevelScope::kStandalone)
+    {
+      // It replaced the project's tilesets with its own, so nothing read after it can be trusted
+      return Status::error(
+        "'%s' carries its own tilesets rather than its project's; save it from the editor first", entry.name.c_str());
+    }
+    LVL_RETURN_IF_ERROR(project::export_sectors(project, level, entry.file.view(), ctx, entry.sectors));
+    std::printf("%s: %s\n", entry.name.c_str(), entry.sectors.c_str());
+  }
+  return project::save_project(manifest.c_str(), project, ctx);
+}
+
 }  // namespace
 
 int main(int argc, char** argv)
@@ -216,7 +283,9 @@ int main(int argc, char** argv)
   {
     project::Project project{project_arena};
     level::Level level{document};
-    if (const Status s = level::load_level(o.input, project, level, ctx); !s.ok)
+    if (const Status s =
+          o.sectors ? export_project_sectors(o, project, level, ctx) : level::load_level(o.input, project, level, ctx);
+        !s.ok)
     {
       std::fprintf(stderr, "error: %s\n", s.message.c_str());
       rc = EXIT_FAILURE;

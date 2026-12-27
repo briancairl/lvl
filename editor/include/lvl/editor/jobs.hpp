@@ -97,6 +97,15 @@ struct SaveLevelJob
   level::LevelScope scope = level::LevelScope::kStandalone;
   JobMemory* memory = nullptr;
   Status result;
+  /**
+   * @brief How the sectored export went, and where its index is
+   *
+   * Only made for a member of a project that has a <code>sector_size</code>, and only once the level
+   * itself is safely written. It is a separate outcome because it is a separate thing: a failed
+   * export has not lost any work, so it must not make the save read as having failed.
+   */
+  Status sectors_result;
+  Path sectors;
 
   void run(jobs::Progress& progress);
 };
@@ -228,6 +237,31 @@ struct CompactCatalogsJob
   /// How many members were rewritten, and where it stopped if it did
   std::size_t rewritten = 0;
   Path stopped_on;
+  Status result;
+
+  void run(jobs::Progress& progress);
+};
+
+/**
+ * @brief Exports every member level in sectors, for when the project has just been set to
+ *
+ * Saving a level exports it, so this is only for the levels that were saved before: turning sectors
+ * on, or choosing another size, leaves all of them behind at once. Each member is read from its file
+ * into the spare document, the open one included -- so what is exported is always what is saved, and
+ * edits the user has not saved wait for the save as they would anyway.
+ */
+struct ExportSectorsJob
+{
+  const project::Project* project = nullptr;
+  /// The spare document and project, as the rescan uses them
+  level::Level* scratch = nullptr;
+  project::Project* scratch_project = nullptr;
+  JobMemory* memory = nullptr;
+  /// Each member's index, in the order the project lists them; empty where it could not be exported
+  std::array<Path, kMaxJobLevels> sectors = {};
+  std::size_t member_count = 0;
+  std::size_t failed = 0;
+  /// The first failure
   Status result;
 
   void run(jobs::Progress& progress);
@@ -414,6 +448,7 @@ using JobSlot = std::variant<
   jobs::Background<WfcJob>,
   jobs::Background<RescanProjectJob>,
   jobs::Background<CompactCatalogsJob>,
+  jobs::Background<ExportSectorsJob>,
   jobs::Background<SplitTilesJob>,
   jobs::Background<GitJob>>;
 

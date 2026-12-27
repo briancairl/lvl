@@ -20,6 +20,7 @@
  *       images/                heightmap seed images and layer image imports
  *       audio/                 ambient tracks a region names, copied in on import
  *     artifacts/               PNG exports: the full map, the mini-preview, layer images
+ *     sectors/                 levels cut into sectors for the game to stream, a folder per level
  * </pre>
  *
  * Every path stored in a project file is relative to the root and uses '/' separators, whatever the
@@ -81,9 +82,11 @@ enum class Folder : std::uint8_t
   /// Ambient audio a region's tracks name, copied in on import like an atlas
   kAudio,
   kArtifacts,
+  /// Levels cut into sectors for a game to stream, a folder each: made from levels/, never read back
+  kSectors,
 };
 
-inline constexpr std::size_t kFolderCount = 12;
+inline constexpr std::size_t kFolderCount = 13;
 
 /// Path of <code>folder</code> relative to the root ("levels", "assets/atlases", ... ; "" for kRoot)
 [[nodiscard]] std::string_view folder_path(Folder folder);

@@ -22,6 +22,12 @@ namespace lvl
  * to the game, as it always did; in JSON it is an optional "weather_cell" key. 0.15 is not here: it
  * was taken by a branch that was still open, and files written by that build have to stay readable.
  *
+ * 0.15 lets a project export its levels in sectors, for a game that keeps only the part of a world
+ * around the player in memory. No level file and no binary block changed: the manifest gains an
+ * optional "sector_size", and an optional "sectors" per level naming its export. The version is what
+ * keeps an older editor, which would save a level and leave its export describing the one before,
+ * from opening such a project.
+ *
  * 0.14 lets a scatter profile hold its objects to one height level: every cell of a placement must
  * be on that terrace of a level layer, so trees go on the plateau and not down the cliff. The test is
  * appended to the profile's settings, which are positional in binary, so a 0.13 profile simply has

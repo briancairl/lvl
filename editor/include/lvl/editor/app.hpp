@@ -1085,6 +1085,9 @@ struct App
    */
   bool welcome = false;
 
+  /// The sector size being typed in the Project panel, until the edit is done
+  int sector_size_edit = 0;
+
   /**
    * @brief A finished save changed the level index, so the manifest has to be written
    *

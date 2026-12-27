@@ -2667,6 +2667,62 @@ void project_panel(App& app)
     }
   }
 
+  info_header(
+    "Sectors for the game",
+    "Large worlds do not fit in the game's memory whole. With this on, saving a level also writes it "
+    "cut into square sectors under sectors/, and the game loads only the sector the player is in and "
+    "the eight around it.\n\n"
+    "Nothing changes here: the editor always holds the whole level, and the level's own file is saved "
+    "as before. The size is the side of a sector in cells, for every level of the project. Smaller "
+    "sectors take less memory and are loaded more often; a sector should be at least as wide as the "
+    "screen, so that what comes into view is already there.\n\n"
+    "After turning it on or changing the size, export every level once. From then on each is kept up "
+    "to date as it is saved.");
+  bool in_sectors = pr.sector_size > 0;
+  if (ImGui::Checkbox("Export levels in sectors", &in_sectors))
+  {
+    set_sector_size(app, in_sectors ? level::kDefaultSectorSize : 0);
+  }
+  if (pr.sector_size > 0)
+  {
+    if (app.sector_size_edit <= 0)
+    {
+      app.sector_size_edit = pr.sector_size;
+    }
+    ImGui::SetNextItemWidth(140.0F);
+    // Applied when the edit is done, so typing 640 does not pass through 6 and 64
+    ImGui::InputInt("Cells across##sector_size", &app.sector_size_edit, 16, 64);
+    if (ImGui::IsItemDeactivatedAfterEdit())
+    {
+      set_sector_size(app, std::clamp(app.sector_size_edit, kMinSectorSize, kMaxSectorSize));
+    }
+    if (!ImGui::IsItemActive())
+    {
+      app.sector_size_edit = pr.sector_size;
+    }
+    const auto exported = static_cast<std::size_t>(std::count_if(
+      pr.levels.begin(), pr.levels.end(), [](const project::LevelEntry& e) { return !e.sectors.empty(); }));
+    ImGui::BeginDisabled(app.project_path.empty() or pr.levels.empty());
+    if (ImGui::SmallButton("Export every level"))
+    {
+      export_all_sectors(app);
+    }
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    if (exported < pr.levels.size())
+    {
+      ImGui::TextColored(
+        ImVec4{0.95F, 0.80F, 0.40F, 1.0F},
+        "%zu of %zu level(s) not exported",
+        pr.levels.size() - exported,
+        pr.levels.size());
+    }
+    else
+    {
+      ImGui::TextDisabled("%zu level(s) exported", exported);
+    }
+  }
+
   ImGui::SeparatorText("Tilesets");
   for (std::size_t i = 0; i < pr.tilesets.size(); ++i)
   {

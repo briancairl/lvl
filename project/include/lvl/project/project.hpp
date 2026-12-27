@@ -222,6 +222,13 @@ struct LevelEntry
   Name name;
   /// The level's file, relative to the project root (so "levels/overworld.json")
   Path file;
+  /**
+   * @brief The index of the level's sectored export, relative to the root; empty if it has none
+   *
+   * What a game opens instead of <code>file</code> (see level::save_sectors). It is made from the
+   * level whenever the level is saved, and never read back here.
+   */
+  Path sectors;
   /// Grid size, for the project listing (the level itself is the authority)
   level::Extents extents = {0, 0};
   std::uint32_t portals_begin = 0;
@@ -309,6 +316,13 @@ struct Project
   memory::Vector<Path> sprite_files;
   memory::Vector<Path> animation_files;
 
+  /**
+   * @brief Side, in cells, of the sectors its levels are also exported in; 0 for none
+   *
+   * A property of the project rather than of a level, because it is a decision about how much of any
+   * world the game holds at once. Off by default: a level that fits in memory gains nothing from it.
+   */
+  int sector_size = 0;
   /// Member levels, in the order the project lists them
   memory::Vector<LevelEntry> levels;
   /// Flat name table the LevelEntry spans point into
