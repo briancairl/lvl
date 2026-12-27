@@ -1874,7 +1874,8 @@ save_level_json(const char* path, const project::Project& project, const Level& 
 namespace
 {
 
-/// True if a game reads a layer: what it draws, and what it collides and sorts terraces by
+/// True if a game reads a layer's cells as they are: what it draws, and what it collides and sorts
+/// terraces by. The heightmap is exported too, but not as it is: see Elevation.
 bool in_sectors(const Layer& layer)
 {
   switch (layer.kind)
@@ -1923,6 +1924,41 @@ void save_palette(Json& j, const TileGrid& grid, memory::Arena& scratch)
   j["palette"] = std::move(palette);
 }
 
+/**
+ * @brief The heightmap a game takes its elevation from: a level's first, whether visible or not
+ *
+ * Its heights are written as whole numbers, 0 to <code>kSteps</code> over the range they cover, which
+ * the index gives. So a sector is whole numbers throughout, and what a game reads is the same however
+ * the level was cut. Null for a level with no heightmap, or one that is flat and so says nothing.
+ */
+struct Elevation
+{
+  static constexpr int kSteps = 65535;
+
+  const Layer* layer = nullptr;
+  std::array<float, 2> range{};
+
+  std::int64_t at(int x, int y) const
+  {
+    const double low = range[0];
+    return std::llround((std::get<ScalarGrid>(layer->data).at(x, y) - low) / (range[1] - low) * kSteps);
+  }
+};
+
+Elevation elevation_of(const Level& level)
+{
+  for (const Layer& layer : level.layers)
+  {
+    if (layer.kind == LayerKind::kHeight)
+    {
+      const auto& heights = std::get<ScalarGrid>(layer.data).values;
+      const auto [low, high] = std::minmax_element(heights.begin(), heights.end());
+      return (*high > *low) ? Elevation{&layer, {*low, *high}} : Elevation{};
+    }
+  }
+  return Elevation{};
+}
+
 /// Where sector (<code>x</code>, <code>y</code>) is written
 Status sector_path(const char* directory, int x, int y, Path& out)
 {
@@ -1930,7 +1966,14 @@ Status sector_path(const char* directory, int x, int y, Path& out)
 }
 
 /// Writes one sector: its layers' cells over <code>size</code> cells from <code>first</code>, as runs
-Status save_sector(const char* path, const Level& level, int x, int y, int sector_size, IoWorker& worker)
+Status save_sector(
+  const char* path,
+  const Level& level,
+  const Elevation& elevation,
+  int x,
+  int y,
+  int sector_size,
+  IoWorker& worker)
 {
   const Extents all = level.settings.extents;
   const int left = x * sector_size;
@@ -1954,66 +1997,73 @@ Status save_sector(const char* path, const Level& level, int x, int y, int secto
 
   std::size_t exported = 0;
   bool first_layer = true;
+  const auto write_layer = [&](const auto& value_of, std::int64_t blank) {
+    const std::size_t index = exported++;
+    char text[64];
+    std::int64_t value = value_of(left, top);
+    std::int64_t count = 0;
+    bool opened = false;
+    const auto emit = [&] {
+      if (!opened)
+      {
+        // Held back until there is something to say: a run of blanks reaching the end of the
+        // sector is a layer that is not there
+        const int n = std::snprintf(text, sizeof(text), "%s\n{\"layer\":%zu,\"runs\":[", first_layer ? "" : ",", index);
+        append(out, std::string_view{text, static_cast<std::size_t>(n)});
+        first_layer = false;
+      }
+      const int n = std::snprintf(text, sizeof(text), "%s%" PRId64 ",%" PRId64, opened ? "," : "", value, count);
+      append(out, std::string_view{text, static_cast<std::size_t>(n)});
+      opened = true;
+    };
+    for (int cy = top; cy < top + size.height; ++cy)
+    {
+      for (int cx = left; cx < left + size.width; ++cx)
+      {
+        const std::int64_t v = value_of(cx, cy);
+        if (v != value)
+        {
+          emit();
+          value = v;
+          count = 0;
+        }
+        ++count;
+      }
+    }
+    if (opened or value != blank)
+    {
+      emit();
+      append(out, "]}");
+    }
+  };
   for (const Layer& layer : level.layers)
   {
     if (!in_sectors(layer))
     {
       continue;
     }
-    const std::size_t index = exported++;
     std::visit(
       [&](const auto& grid) {
-        using GridT = std::decay_t<decltype(grid)>;
-        const auto value_of = [&grid](int cx, int cy) -> std::int64_t {
-          if constexpr (std::is_same_v<GridT, TileGrid>)
-          {
-            return encode(grid.at(cx, cy));
-          }
-          else
-          {
-            return static_cast<std::int64_t>(grid.at(cx, cy));
-          }
-        };
-        char text[64];
-        const std::int64_t blank = blank_of(grid);
-        std::int64_t value = value_of(left, top);
-        std::int64_t count = 0;
-        bool opened = false;
-        const auto emit = [&] {
-          if (!opened)
-          {
-            // Held back until there is something to say: a run of blanks reaching the end of the
-            // sector is a layer that is not there
-            const int n =
-              std::snprintf(text, sizeof(text), "%s\n{\"layer\":%zu,\"runs\":[", first_layer ? "" : ",", index);
-            append(out, std::string_view{text, static_cast<std::size_t>(n)});
-            first_layer = false;
-          }
-          const int n = std::snprintf(text, sizeof(text), "%s%" PRId64 ",%" PRId64, opened ? "," : "", value, count);
-          append(out, std::string_view{text, static_cast<std::size_t>(n)});
-          opened = true;
-        };
-        for (int cy = top; cy < top + size.height; ++cy)
-        {
-          for (int cx = left; cx < left + size.width; ++cx)
-          {
-            const std::int64_t v = value_of(cx, cy);
-            if (v != value)
+        write_layer(
+          [&grid](int cx, int cy) -> std::int64_t {
+            if constexpr (std::is_same_v<std::decay_t<decltype(grid)>, TileGrid>)
             {
-              emit();
-              value = v;
-              count = 0;
+              return encode(grid.at(cx, cy));
             }
-            ++count;
-          }
-        }
-        if (opened or value != blank)
-        {
-          emit();
-          append(out, "]}");
-        }
+            else
+            {
+              return static_cast<std::int64_t>(grid.at(cx, cy));
+            }
+          },
+          blank_of(grid));
       },
       layer.data);
+  }
+  if (elevation.layer != nullptr)
+  {
+    // Last, whatever its place in the level, so that a game which wants it only once, for its
+    // weather, can stop reading here every other time. It is most of the file.
+    write_layer([&elevation](int cx, int cy) { return elevation.at(cx, cy); }, 0);
   }
   append(out, "\n]}\n");
   out.flush();
@@ -2069,6 +2119,7 @@ Status save_sectors_json(const char* directory, const Level& level, int sector_s
     return Status::error("could not replace '%s': %s", index_path.c_str(), ec.message().c_str());
   }
 
+  const Elevation elevation = elevation_of(level);
   const std::size_t workers = std::min(ctx.worker_count, kMaxIoWorkers);
   Status failures[kMaxIoWorkers];
   jobs::parallel_for(count, workers, [&](std::size_t i, std::size_t w) {
@@ -2082,7 +2133,7 @@ Status save_sectors_json(const char* directory, const Level& level, int sector_s
     failures[w] = sector_path(directory, x, y, path);
     if (failures[w].ok)
     {
-      failures[w] = save_sector(path.c_str(), level, x, y, sector_size, ctx.workers[w]);
+      failures[w] = save_sector(path.c_str(), level, elevation, x, y, sector_size, ctx.workers[w]);
     }
     progress_advance(ctx);
   });
@@ -2115,8 +2166,23 @@ Status save_sectors_json(const char* directory, const Level& level, int sector_s
         {
           save_palette(header, *tiles, shared);
         }
+        if (layer.kind == LayerKind::kLevel)
+        {
+          // Of the whole level, which a game has to know to fit the heightmap onto the terraces
+          const auto& levels = std::get<IdGrid>(layer.data).values;
+          const auto [low, high] = std::minmax_element(levels.begin(), levels.end());
+          json::write(header, "cell_range", std::array<int, 2>{static_cast<int>(*low), static_cast<int>(*high)});
+        }
         layers.push_back(std::move(header));
       }
+    }
+    if (elevation.layer != nullptr)
+    {
+      Json header;
+      save(header, header_of(*elevation.layer));
+      json::write(header, "cell_range", elevation.range);
+      json::write(header, "steps", Elevation::kSteps);
+      layers.push_back(std::move(header));
     }
     j["layers"] = std::move(layers);
   });

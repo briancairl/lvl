@@ -1571,7 +1571,7 @@ TEST_F(LevelIo, SectorsHoldEveryCellTheGameReads)
       EXPECT_NE(name, "scratchpad") << "a hidden tile layer is not drawn";
       for (std::size_t i = 0; i < original.layers.size(); ++i)
       {
-        if (original.layers[i].name == name)
+        if (original.layers[i].name == name and original.layers[i].kind != LayerKind::kHeight)
         {
           exported.push_back(i);
           if (original.layers[i].kind == LayerKind::kTiles)
@@ -1613,6 +1613,10 @@ TEST_F(LevelIo, SectorsHoldEveryCellTheGameReads)
         EXPECT_EQ(h, y == 2 ? 3 : 10);
         for (const auto& layer : j["layers"])
         {
+          if (layer["layer"].get<std::size_t>() == exported.size())
+          {
+            continue;  // the heightmap, which comes last and has a test of its own
+          }
           auto& out = cells.at(layer["layer"].get<std::size_t>());
           int at = 0;
           const auto& runs = layer["runs"];
@@ -1648,6 +1652,65 @@ TEST_F(LevelIo, SectorsHoldEveryCellTheGameReads)
       original.layers[exported[k]].data);
     EXPECT_EQ(cells[k], expected) << original.layers[exported[k]].name;
   }
+}
+
+TEST_F(LevelIo, SectorsCarryTheFirstHeightmapLastAndInWholeSteps)
+{
+  Level original{doc_a};
+  create_default(original, Settings{.name = "hills", .extents = {13, 9}});
+  original.layers.clear();
+  const auto heights = add_layer(original, LayerKind::kHeight, "hills");
+  original.layers[heights].visible = false;
+  plane<ScalarGrid>(original.layers[add_layer(original, LayerKind::kHeight, "unused")]).at(0, 0) = 50.0F;
+  add_layer(original, LayerKind::kTiles, "ground");
+  auto& terraces = plane<IdGrid>(original.layers[add_layer(original, LayerKind::kLevel, "terraces")]);
+  std::fill(terraces.values.begin(), terraces.values.end(), 2);
+  terraces.at(12, 8) = 7;
+  auto& height = plane<ScalarGrid>(original.layers[heights]);
+  for (int y = 0; y < 9; ++y)
+  {
+    for (int x = 0; x < 13; ++x)
+    {
+      height.at(x, y) = -0.5F + 0.02F * static_cast<float>(x * y);
+    }
+  }
+  const auto dir = temp("sectors_height");
+  ASSERT_TRUE(save_sectors(dir.c_str(), *pr_a, original, 5, ctx).ok);
+  float low = 0.0F;
+  float high = 0.0F;
+  read_json(workers[0].json, dir + "/index.json", [&](const Json& j) {
+    const auto& layers = j["layers"];
+    ASSERT_EQ(layers.size(), 3UL) << "the second heightmap is not what elevation is read from";
+    EXPECT_EQ(layers[1]["cell_range"][0].get<int>(), 2);
+    EXPECT_EQ(layers[1]["cell_range"][1].get<int>(), 7);
+    EXPECT_EQ(layers[2]["name"].get<std::string>(), "hills");
+    EXPECT_EQ(layers[2]["kind"].get<std::string>(), "height");
+    EXPECT_EQ(layers[2]["steps"].get<int>(), 65535);
+    low = layers[2]["cell_range"][0].get<float>();
+    high = layers[2]["cell_range"][1].get<float>();
+  });
+  EXPECT_EQ(low, height.at(0, 0));
+  EXPECT_EQ(high, height.at(12, 8));
+  read_json(workers[0].json, dir + "/2_1.json", [&](const Json& j) {
+    const auto& layer = j["layers"].back();
+    ASSERT_EQ(layer["layer"].get<int>(), 2);
+    int at = 0;
+    const auto& runs = layer["runs"];
+    for (std::size_t r = 0; r < runs.size(); r += 2)
+    {
+      for (int n = runs[r + 1].get<int>(); n > 0; --n, ++at)
+      {
+        const float expected = height.at(10 + at % 3, 5 + at / 3);
+        EXPECT_NEAR(low + (high - low) * runs[r].get<float>() / 65535.0F, expected, 1e-4F) << at;
+      }
+    }
+    EXPECT_EQ(at, 3 * 4);
+  });
+
+  // A flat one says nothing, so there is no such layer
+  std::fill(height.values.begin(), height.values.end(), 3.0F);
+  ASSERT_TRUE(save_sectors(dir.c_str(), *pr_a, original, 5, ctx).ok);
+  read_json(workers[0].json, dir + "/index.json", [&](const Json& j) { EXPECT_EQ(j["layers"].size(), 2UL); });
 }
 
 TEST_F(LevelIo, ExportingFewerSectorsRemovesTheOnesLeftOver)
