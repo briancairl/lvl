@@ -20,6 +20,7 @@
 // LVL
 #include "internal.hpp"
 #include "lvl/core/logging.hpp"
+#include "lvl/project/game_objects.hpp"
 #include "lvl/render/compose.hpp"
 
 namespace lvl::editor
@@ -2380,7 +2381,22 @@ void catalogs_panel(App& app)
   bool changed = false;
   if (ImGui::CollapsingHeader("Level", ImGuiTreeNodeFlags_DefaultOpen))
   {
+    const Name name_was = lv.settings.name;
     changed |= input_text("Level name", lv.settings.name);
+    if (ImGui::IsItemActivated())
+    {
+      app.game_object.level_was = name_was;
+    }
+    // A member's objects follow its name when it is saved, as its place in the project does. One the
+    // project does not know yet has nothing to do that, so they follow here
+    if (
+      ImGui::IsItemDeactivatedAfterEdit() and
+      project::find_level(*app.project, app.game_object.level_was.view()) == project::kNoLevel and
+      project::find_level(*app.project, lv.settings.name.view()) == project::kNoLevel and
+      project::rename_object_level(*app.project, app.game_object.level_was.view(), lv.settings.name.view()) > 0)
+    {
+      app.project_modified = true;
+    }
     ImGui::Text("Size: %d x %d cells (Edit > Resize)", lv.settings.extents.width, lv.settings.extents.height);
     changed |= ImGui::InputInt2("Cell size (px)", &lv.settings.cell_width);
     lv.settings.cell_width = std::max(1, lv.settings.cell_width);
@@ -2609,7 +2625,8 @@ void project_panel(App& app)
           .kind = DeleteKind::kLevelMember,
           .index = i,
           .what = format<128>("level '%s' from the project", entry.name.c_str()),
-          .detail = "Its file stays on disk. Portals pointing at it will show as dangling."});
+          .detail = "Its file stays on disk. Portals pointing at it will show as dangling, and so will the game "
+                    "objects in it."});
     }
     const bool is_open = (i == open_member);
     if (is_open)
@@ -2620,7 +2637,9 @@ void project_panel(App& app)
     else
     {
       ImGui::SetNextItemWidth(140.0F);
-      if (input_text("##name", entry.name))
+      // Through rename_level, which refuses a name another member has and takes its objects along
+      if (Name name = entry.name;
+          input_text("##name", name) and !name.empty() and project::rename_level(pr, i, name.view()))
       {
         app.project_modified = true;
       }
@@ -2879,7 +2898,7 @@ void project_panel(App& app)
           .kind = DeleteKind::kAnimationSet,
           .index = i,
           .what = format<128>("animation set '%s'", set.name.c_str()),
-          .detail = "Its file is left on disk; nothing else in the project points at it."});
+          .detail = "Its file is left on disk. Game objects drawn with it are left naming it."});
     }
     ImGui::SameLine();
     if (ImGui::SmallButton("Open"))
@@ -3402,9 +3421,17 @@ void object_properties_window(App& app)
                                  : "Object";
   }
   const auto* label = reg.valid(e) ? reg.try_get<Label>(e) : nullptr;
+  const std::size_t game_object = selected_game_object(app);
+  const Name* title = (label != nullptr) ? &label->name : nullptr;
+  if (game_object != kNoGameObject)
+  {
+    static constexpr const char* kKinds[] = {"Object", "Static object", "Light"};
+    kind = kKinds[static_cast<std::size_t>(app.project->game_objects[game_object].kind)];
+    title = &app.project->game_objects[game_object].name;
+  }
   const bool drawn = ImGui::Begin(
-    label == nullptr ? format<160>("%s###Object properties", kind)
-                     : format<160>("%s '%s'###Object properties", kind, label->name.c_str()),
+    title == nullptr ? format<160>("%s###Object properties", kind)
+                     : format<160>("%s '%s'###Object properties", kind, title->c_str()),
     &open);
   // Deliberately not skip_while_busy: that ends the window itself, and the End() below has to run
   // whatever Begin returned, so the two together end this window twice. It only bites with a job in
@@ -3413,11 +3440,15 @@ void object_properties_window(App& app)
   {
     ImGui::TextDisabled("Working...");
   }
+  else if (drawn and game_object != kNoGameObject)
+  {
+    game_object_fields(app, game_object);
+  }
   else if (drawn)
   {
     if (!reg.valid(e))
     {
-      ImGui::TextDisabled("Select a marker, portal, region or path node.");
+      ImGui::TextDisabled("Select a marker, portal, region, path node or game object.");
     }
     else
     {

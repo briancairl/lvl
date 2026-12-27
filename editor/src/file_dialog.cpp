@@ -241,6 +241,15 @@ Setup setup(const App& app, FileAction action)
       .name = format<160>(
         "%s.animation.json",
         app.animation.set < pr.animations.size() ? pr.animations[app.animation.set].name.c_str() : "animation")};
+  case FileAction::kLoadObjects:
+    return Setup{.title = "Import game objects", .filters = kDataFilters, .folder = project::Folder::kObjects};
+  case FileAction::kSaveObjects:
+    return Setup{
+      .title = "Export game objects",
+      .filters = kDataFilters,
+      .save = true,
+      .folder = project::Folder::kObjects,
+      .name = "objects.json"};
   case FileAction::kSpriteAtlas:
     return Setup{.title = "Choose sprite atlas", .filters = kImageFilters, .folder = project::Folder::kAtlases};
   case FileAction::kLoadPaths:

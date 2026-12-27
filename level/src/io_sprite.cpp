@@ -38,7 +38,9 @@
 
 // C++ Standard Library
 #include <algorithm>
+#include <charconv>
 #include <cstdint>
+#include <cstdio>
 
 // LVL
 #include "io_common.hpp"
@@ -282,6 +284,28 @@ void save_group(Json& j, const FrameGroup& group, const memory::Vector<float>& s
 // -------------------------------------------------------------------------------------------------
 
 /// One bound animation: a bare sequence name, or an object carrying how it plays
+/// gft takes a tint as eight hex digits, which is how its files have it, or as the number they spell
+void get_tint(json::Reader& r, const Json& j, std::uint32_t& out)
+{
+  const auto itr = j.find("frame_tint");
+  if (itr == j.end() or !itr->is_string())
+  {
+    r.get_optional(j, "frame_tint", out);
+    return;
+  }
+  FixedString<16> text;
+  if (!r.convert(*itr, text, "frame_tint"))
+  {
+    return;
+  }
+  const char* const end = text.c_str() + text.size();
+  const auto [at, error] = std::from_chars(text.c_str(), end, out, 16);
+  if (error != std::errc{} or at != end)
+  {
+    r.fail("'frame_tint' is not eight hex digits: '%s'", text.c_str());
+  }
+}
+
 bool load_entry(json::Reader& r, const Json& j, AnimationEntry& out, std::string_view what)
 {
   out = AnimationEntry{};
@@ -301,7 +325,7 @@ bool load_entry(json::Reader& r, const Json& j, AnimationEntry& out, std::string
   r.get_optional(j, "reversed", out.reversed);
   r.get_optional(j, "frame_scaling", out.frame_scaling);
   r.get_optional(j, "frame_multiplier", out.frame_multiplier);
-  r.get_optional(j, "frame_tint", out.frame_tint);
+  get_tint(r, j, out.frame_tint);
   return r.ok();
 }
 
@@ -319,7 +343,9 @@ void save_entry(Json& j, const AnimationEntry& entry)
   json::write(j, "reversed", entry.reversed);
   json::write(j, "frame_scaling", entry.frame_scaling);
   json::write(j, "frame_multiplier", entry.frame_multiplier);
-  json::write(j, "frame_tint", entry.frame_tint);
+  char tint[9] = {};
+  std::snprintf(tint, sizeof(tint), "%08X", entry.frame_tint);
+  j["frame_tint"] = tint;
 }
 
 /**

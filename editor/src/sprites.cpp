@@ -112,8 +112,8 @@ void draw_frame(const SpriteAtlas& atlas, const SpriteFrame& frame, float height
   {
     std::swap(uv0.y, uv1.y);
   }
-  // gft's tint is 0xAARRGGBB; ImGui's is ABGR, so the red and blue channels swap
-  const ImU32 color = IM_COL32((tint >> 16) & 0xFFU, (tint >> 8) & 0xFFU, tint & 0xFFU, (tint >> 24) & 0xFFU);
+  // gft's tint is 0xRRGGBBAA, and ImGui's has its channels the other way round
+  const ImU32 color = IM_COL32((tint >> 24) & 0xFFU, (tint >> 16) & 0xFFU, (tint >> 8) & 0xFFU, tint & 0xFFU);
   ImGui::ImageWithBg(
     texture_id(atlas.texture), size, uv0, uv1, ImVec4{0, 0, 0, 0}, ImGui::ColorConvertU32ToFloat4(color));
 }
@@ -285,6 +285,23 @@ void sprite_frame_image(const SpriteAtlas& atlas, const SpriteFrame& frame, floa
   draw_frame(atlas, frame, height, tint);
 }
 
+namespace
+{
+
+/// Drops the decoded atlases alone: they are only making room for each other
+void drop_atlases(App& app)
+{
+  for (SpriteAtlas& slot : app.sprite_atlases)
+  {
+    slot.sheet = static_cast<std::size_t>(-1);
+    slot.image = image::Image{};
+    slot.status = Status::okay();
+  }
+  memory::clear(app.memory.sprites);
+}
+
+}  // namespace
+
 SpriteAtlas* sprite_atlas(App& app, std::size_t sheet)
 {
   project::Project& pr = *app.project;
@@ -312,7 +329,7 @@ SpriteAtlas* sprite_atlas(App& app, std::size_t sheet)
   {
     // Every slot taken: start again with only what is being looked at. A bump arena cannot free one
     // atlas out of the middle, and a sprite atlas is never on a hot path.
-    release_sprite_atlases(app);
+    drop_atlases(app);
     free_slot = &app.sprite_atlases[0];
   }
   SpriteSheet& s = pr.sprites[sheet];
@@ -332,7 +349,7 @@ SpriteAtlas* sprite_atlas(App& app, std::size_t sheet)
   if (!status.ok and app.memory.sprites.utilized > 0)
   {
     // It may simply not fit beside the atlases already there; clearing costs only a re-decode
-    release_sprite_atlases(app);
+    drop_atlases(app);
     free_slot = &app.sprite_atlases[0];
     free_slot->sheet = sheet;
     status = image::load(absolute.c_str(), app.memory.sprites, free_slot->image);
@@ -354,13 +371,9 @@ SpriteAtlas* sprite_atlas(App& app, std::size_t sheet)
 
 void release_sprite_atlases(App& app)
 {
-  for (SpriteAtlas& slot : app.sprite_atlases)
-  {
-    slot.sheet = static_cast<std::size_t>(-1);
-    slot.image = image::Image{};
-    slot.status = Status::okay();
-  }
-  memory::clear(app.memory.sprites);
+  drop_atlases(app);
+  // Whatever made the images stale made what the map draws from them stale too
+  release_sprite_textures(app);
 }
 
 /**

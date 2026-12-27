@@ -45,6 +45,10 @@ portal and a spawn marker, the tileset palette and tile metadata with seasonal v
   **markers**, and **path/route graphs**
   (roads, patrols, rivers, navigation) with one-way edges, costs, node wait times and a shortest-route
   preview.
+- **Game objects**: place the game's characters, items, trees, doors and lights on the map, previewed
+  with the first frame of their sprite; edit their properties and what they carry (an equipment tree
+  with drag and drop). The game loads them straight from the project, each in the level it is
+  assigned to.
 - **File dialogs** ([ImGuiFileDialog](https://github.com/aiekick/ImGuiFileDialog)): a places pane
   (Home, working directory, the level's folder, plus your own bookmarks, which are remembered),
   a clickable path bar that can also be typed into, search, sortable columns, keyboard navigation,

@@ -1,0 +1,469 @@
+/**
+ * @copyright 2026-present Brian Cairl
+ *
+ * @file game_objects_test.cpp
+ *
+ * The characters, items, statics and lights of a project: naming them, handing them to each other,
+ * and reading and writing them in the shape gft's own config has them.
+ */
+
+// C++ Standard Library
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <string>
+#include <string_view>
+#include <system_error>
+
+// GTest
+#include <gtest/gtest.h>
+
+// LVL
+#include "lvl/level/game_object.hpp"
+#include "lvl/level/io.hpp"
+#include "lvl/project/game_objects.hpp"
+#include "lvl/project/io.hpp"
+#include "lvl/project/project.hpp"
+
+using namespace lvl;
+using level::GameObjectKind;
+using level::kNoGameObject;
+
+namespace
+{
+
+struct Fixture
+{
+  Fixture()
+  {
+    memory::create(root, 32UL << 20, "test");
+    memory::push(root, project_arena, 12UL << 20, "project");
+    memory::push(root, worker.json, 4UL << 20, "io-json");
+    memory::push(root, worker.scratch, 4UL << 20, "io-scratch");
+    memory::push(root, shared, "io-shared");
+    ctx.workers = &worker;
+    ctx.worker_count = 1;
+    ctx.shared = &shared;
+  }
+
+  ~Fixture() { memory::destroy(root); }
+
+  Fixture(const Fixture&) = delete;
+  Fixture& operator=(const Fixture&) = delete;
+
+  memory::Arena root;
+  memory::Arena project_arena;
+  memory::Arena shared;
+  level::IoWorker worker;
+  level::IoContext ctx;
+};
+
+std::string temp_dir(const char* name)
+{
+  const std::filesystem::path dir = std::filesystem::path{::testing::TempDir()} / name;
+  std::error_code ec;
+  std::filesystem::remove_all(dir, ec);
+  std::filesystem::create_directories(dir, ec);
+  return dir.string();
+}
+
+void write_text(const std::string& path, std::string_view text) { std::ofstream{path} << text; }
+
+std::string read_text(const std::string& path)
+{
+  std::ifstream in{path};
+  return std::string{std::istreambuf_iterator<char>{in}, std::istreambuf_iterator<char>{}};
+}
+
+std::size_t
+add(project::Project& p, GameObjectKind kind, std::string_view name, std::string_view type, std::string_view at = "a")
+{
+  level::GameObject object = level::make_game_object(kind, type);
+  object.name.assign(name);
+  object.level.assign(at);
+  return project::add_game_object(p, object);
+}
+
+std::size_t find(const project::Project& p, std::string_view name)
+{
+  return project::find_game_object(p, GameObjectKind::kObject, name);
+}
+
+/// What gft's root.json looks like, with the lights under "scene" and the rest of the config beside them
+constexpr std::string_view kGameConfig = R"({
+  "config": {"memory": {"total": 1}},
+  "scene": {"light_emitters": {"torch": {"world": "forest", "position": {"x": 38, "y": 40.5}, "radius": 48}}},
+  "objects": {
+    "player": {
+      "type": "Player", "spawn": "player", "world": "forest", "animations": "assets/animation/red.json",
+      "health": {"value": 200, "total": 250},
+      "stamina": {"used": 1, "total": 8000, "cooling": 2, "cooling_rate": 20, "use_rate": 10},
+      "position": {"linear": {"x": 12.5, "y": -3}, "angular": 0.25},
+      "velocity": {"linear": {"x": 1, "y": 2}, "angular": 3},
+      "properties": {"mass": 100.0, "inertia": 10.0},
+      "attributes": {"resistances": {"cold": 5, "damage": 7}, "speed_bonus": 0.1, "bonus_equipment_slots": 2},
+      "light_emitter": {"radius": 64.0},
+      "speed_profile": {"slow_speed": 1, "move_speed": 2, "fast_speed": 3},
+      "equipment": ["bow"],
+      "charm": {"level": 3}
+    },
+    "bow": {"type": "RangedWeapon1", "world": "cave", "label": null, "equipment": []},
+    "wisp": {"type": "Spirit", "world": "nowhere", "animations": {"preview": "inline"}}
+  },
+  "statics": {
+    "door": {
+      "type": "Portal", "action": "Inactive", "world": "forest", "material": "wood", "label": "A door",
+      "description": "To those reading:\n\nBeyond this door is another level.",
+      "status_applied": {"chargeup": 4, "effects": {"cold": 0, "wet": 9, "slowed": 0, "burning": 0, "poisoned": 1}}
+    }
+  }
+})";
+
+}  // namespace
+
+TEST(GameObjects, NamesAreUniqueAmongAKind)
+{
+  Fixture f;
+  project::Project p{f.project_arena};
+  EXPECT_NE(add(p, GameObjectKind::kObject, "lamp", "Item"), kNoGameObject);
+  EXPECT_EQ(add(p, GameObjectKind::kObject, "lamp", "Item"), kNoGameObject);
+  EXPECT_EQ(add(p, GameObjectKind::kObject, "", "Item"), kNoGameObject);
+  // gft keeps the three kinds in tables of their own
+  EXPECT_NE(add(p, GameObjectKind::kLight, "lamp", ""), kNoGameObject);
+  EXPECT_NE(
+    project::find_game_object(p, GameObjectKind::kLight, "lamp"),
+    project::find_game_object(p, GameObjectKind::kObject, "lamp"));
+
+  EXPECT_EQ(project::unique_game_object_name(p, GameObjectKind::kObject, "sword").view(), "sword");
+  EXPECT_EQ(project::unique_game_object_name(p, GameObjectKind::kObject, "lamp").view(), "lamp_1");
+  EXPECT_EQ(project::unique_game_object_name(p, GameObjectKind::kStatic, "").view(), "static");
+  add(p, GameObjectKind::kObject, "arrow_1", "Item");
+  EXPECT_EQ(project::unique_game_object_name(p, GameObjectKind::kObject, "arrow_1").view(), "arrow_2");
+  // As long as a name may be, it is shortened rather than coming back as one that is taken
+  const std::string longest(Name::kMaxLength, 'x');
+  add(p, GameObjectKind::kObject, longest, "Item");
+  const Name shortened = project::unique_game_object_name(p, GameObjectKind::kObject, longest);
+  EXPECT_EQ(find(p, shortened.view()), kNoGameObject);
+}
+
+TEST(GameObjects, CarryingIsATree)
+{
+  Fixture f;
+  project::Project p{f.project_arena};
+  const std::size_t player = add(p, GameObjectKind::kObject, "player", "Player", "forest");
+  const std::size_t npc = add(p, GameObjectKind::kObject, "npc", "NonPlayer", "cave");
+  const std::size_t bow = add(p, GameObjectKind::kObject, "bow", "RangedWeapon1", "forest");
+  const std::size_t arrows = add(p, GameObjectKind::kObject, "arrows", "RangedWeapon1Ammo", "forest");
+  const std::size_t lamp = add(p, GameObjectKind::kObject, "lamp", "Item", "forest");
+  const std::size_t tree = add(p, GameObjectKind::kStatic, "tree", "Basic", "forest");
+  p.game_objects[npc].x = 30.0F;
+
+  ASSERT_TRUE(project::equip(p, bow, arrows).ok);
+  ASSERT_TRUE(project::equip(p, player, bow).ok);
+  EXPECT_EQ(project::carrier_of(p, arrows), bow);
+  EXPECT_EQ(project::root_of(p, arrows), player);
+  EXPECT_EQ(project::root_of(p, player), player);
+
+  // Nothing carries itself, a character, or a tree; an item has no slots
+  EXPECT_FALSE(project::equip(p, arrows, bow).ok);
+  EXPECT_FALSE(project::equip(p, bow, bow).ok);
+  EXPECT_FALSE(project::equip(p, player, npc).ok);
+  EXPECT_FALSE(project::equip(p, player, tree).ok);
+  EXPECT_FALSE(project::equip(p, tree, lamp).ok);
+  EXPECT_FALSE(project::equip(p, lamp, arrows).ok);
+
+  // Handed on, it leaves whoever had it
+  ASSERT_TRUE(project::equip(p, npc, bow).ok);
+  EXPECT_EQ(p.game_objects[player].equipment_count, 0);
+  EXPECT_EQ(project::root_of(p, arrows), npc);
+  // Put down, it is where its carrier was
+  project::unequip(p, bow);
+  EXPECT_EQ(project::carrier_of(p, bow), kNoGameObject);
+  EXPECT_EQ(p.game_objects[bow].level.view(), "cave");
+  EXPECT_FLOAT_EQ(p.game_objects[bow].x, 30.0F);
+  EXPECT_EQ(project::carrier_of(p, arrows), bow);
+}
+
+TEST(GameObjects, SlotsAreOrderedAndLimited)
+{
+  Fixture f;
+  project::Project p{f.project_arena};
+  const std::size_t bow = add(p, GameObjectKind::kObject, "bow", "RangedWeapon1");
+  for (const char* name : {"a", "b", "c", "d"})
+  {
+    add(p, GameObjectKind::kObject, name, "RangedWeapon1Ammo");
+  }
+  ASSERT_TRUE(project::equip(p, bow, find(p, "a")).ok);
+  ASSERT_TRUE(project::equip(p, bow, find(p, "b")).ok);
+  ASSERT_TRUE(project::equip(p, bow, find(p, "c"), 0).ok);
+  EXPECT_FALSE(project::equip(p, bow, find(p, "d")).ok);
+  const auto order = [&] {
+    std::string out;
+    for (std::size_t i = 0; i < p.game_objects[bow].equipment_count; ++i)
+    {
+      out += p.game_objects[bow].equipment[i].c_str();
+    }
+    return out;
+  };
+  EXPECT_EQ(order(), "cab");
+  // Moved among its own slots: the slot is the one it is dropped in front of
+  ASSERT_TRUE(project::equip(p, bow, find(p, "c"), 2).ok);
+  EXPECT_EQ(order(), "acb");
+  ASSERT_TRUE(project::equip(p, bow, find(p, "b"), 0).ok);
+  EXPECT_EQ(order(), "bac");
+  ASSERT_TRUE(project::equip(p, bow, find(p, "b")).ok);
+  EXPECT_EQ(order(), "acb");
+
+  // A pack that unlocks slots counts from the moment it is worn, and no further than the type allows
+  const std::size_t player = add(p, GameObjectKind::kObject, "player", "Player");
+  EXPECT_EQ(project::equipment_slots(p, player), 8U);
+  const std::size_t pack = add(p, GameObjectKind::kObject, "pack", "Item");
+  p.game_objects[pack].attributes = level::AttributeData{.bonus_equipment_slots = 2};
+  ASSERT_TRUE(project::equip(p, player, pack).ok);
+  EXPECT_EQ(project::equipment_slots(p, player), 10U);
+  p.game_objects[pack].attributes->bonus_equipment_slots = 200;
+  EXPECT_EQ(project::equipment_slots(p, player), 12U);
+}
+
+TEST(GameObjects, RenamingAndRemovingKeepWhatNamesThem)
+{
+  Fixture f;
+  project::Project p{f.project_arena};
+  const std::size_t player = add(p, GameObjectKind::kObject, "player", "Player", "forest");
+  const std::size_t bow = add(p, GameObjectKind::kObject, "bow", "RangedWeapon1", "cave");
+  const std::size_t arrows = add(p, GameObjectKind::kObject, "arrows", "RangedWeapon1Ammo", "cave");
+  p.game_objects[player].x = 7.0F;
+  ASSERT_TRUE(project::equip(p, player, bow).ok);
+  ASSERT_TRUE(project::equip(p, bow, arrows).ok);
+
+  ASSERT_TRUE(project::rename_game_object(p, bow, "longbow").ok);
+  EXPECT_EQ(p.game_objects[player].equipment[0].view(), "longbow");
+  EXPECT_FALSE(project::rename_game_object(p, bow, "arrows").ok);
+  EXPECT_FALSE(project::rename_game_object(p, bow, "").ok);
+  EXPECT_EQ(project::carrier_of(p, bow), player);
+
+  // A copy has copies of what it carries, since one arrow cannot be in two bows
+  const std::size_t copy = project::duplicate_game_object(p, bow);
+  ASSERT_NE(copy, kNoGameObject);
+  EXPECT_EQ(p.game_objects[copy].name.view(), "longbow_1");
+  EXPECT_EQ(p.game_objects[copy].equipment[0].view(), "arrows_1");
+  EXPECT_EQ(project::carrier_of(p, copy), kNoGameObject);
+  EXPECT_EQ(p.game_objects[copy].level.view(), "forest") << "it lies where the original's carrier stands";
+  EXPECT_EQ(p.game_objects[bow].equipment[0].view(), "arrows");
+
+  // Removing the bow leaves the arrows where the player stood
+  project::remove_game_object(p, bow);
+  EXPECT_EQ(find(p, "longbow"), kNoGameObject);
+  EXPECT_EQ(p.game_objects[find(p, "player")].equipment_count, 0);
+  EXPECT_EQ(p.game_objects[find(p, "arrows")].level.view(), "forest");
+  EXPECT_FLOAT_EQ(p.game_objects[find(p, "arrows")].x, 7.0F);
+
+  // A level renamed keeps what is in it
+  ASSERT_NE(project::add_level(p, "forest", "levels/forest.json"), project::kNoLevel);
+  ASSERT_TRUE(project::rename_level(p, 0, "woods"));
+  EXPECT_EQ(p.game_objects[find(p, "player")].level.view(), "woods");
+}
+
+TEST(GameObjects, SaysWhatIsWrong)
+{
+  Fixture f;
+  project::Project p{f.project_arena};
+  project::add_level(p, "a", "levels/a.json");
+  const std::size_t bow = add(p, GameObjectKind::kObject, "bow", "RangedWeapon1");
+  const std::size_t light = add(p, GameObjectKind::kLight, "light", "");
+  EXPECT_TRUE(project::check_game_object(p, bow).empty()) << project::check_game_object(p, bow);
+  EXPECT_TRUE(project::check_game_object(p, light).empty());
+
+  p.game_objects[light].level = "gone";
+  EXPECT_NE(project::check_game_object(p, light).view().find("gone"), std::string_view::npos);
+  p.game_objects[bow].animations = "bow";
+  EXPECT_NE(project::check_game_object(p, bow).view().find("animation"), std::string_view::npos);
+  // One of the game's own files, which lvl has no way to look for
+  p.game_objects[bow].animations = "assets/animation/bow.json";
+  EXPECT_TRUE(project::check_game_object(p, bow).empty());
+  level::insert_equipment(p.game_objects[bow], "ghost");
+  EXPECT_NE(project::check_game_object(p, bow).view().find("ghost"), std::string_view::npos);
+  p.game_objects[bow].type = "Blunderbuss";
+  EXPECT_NE(project::check_game_object(p, bow).view().find("Blunderbuss"), std::string_view::npos);
+
+  // Two that carry each other, which only a file can say, must not hang anything
+  const std::size_t x = add(p, GameObjectKind::kObject, "x", "RangedWeapon1Ammo");
+  const std::size_t y = add(p, GameObjectKind::kObject, "y", "RangedWeapon1Ammo");
+  for (int i = 0; i < 3; ++i)
+  {
+    level::insert_equipment(p.game_objects[x], "y");
+    level::insert_equipment(p.game_objects[y], "x");
+  }
+  EXPECT_EQ(project::equipment_slots(p, x), 3U);
+  EXPECT_EQ(project::root_of(p, x), x);
+  EXPECT_FALSE(project::can_equip(p, x, y).ok);
+}
+
+TEST(GameObjects, TheRestingSpriteIsIdleFacingDown)
+{
+  Fixture f;
+  project::Project p{f.project_arena};
+  const std::size_t sheet = project::add_sprite_sheet(p, "sheet");
+  const level::FrameGroup frame{.rect = {0, 0, 16, 16}};
+  for (const char* name : {"idle_down", "idle_up", "walk", "open", "shut"})
+  {
+    ASSERT_NE(level::set_sequence(p.sprites[sheet], name, &frame, 1), level::kNoSequence);
+  }
+  const auto shown = [&](const level::GameObject& object) {
+    const project::RestSprite rest = project::rest_sprite(p, object);
+    return rest.found() ? rest.entry.frames : Name{"-"};
+  };
+
+  level::AnimationSet& walker = p.animations[project::add_animation_set(p, "walker")];
+  level::GameObject object = level::make_game_object(GameObjectKind::kObject);
+  EXPECT_EQ(shown(object).view(), "-");
+  object.animations = "walker";
+  EXPECT_EQ(shown(object).view(), "-");
+  level::set_binding(walker, "Move", "Down", {.frames = "walk"});
+  EXPECT_EQ(shown(object).view(), "walk");
+  level::set_binding(walker, "Idle", "Up", {.frames = "idle_up"});
+  EXPECT_EQ(shown(object).view(), "idle_up");
+  level::set_binding(walker, "Idle", "Down", {.frames = "idle_down"});
+  EXPECT_EQ(shown(object).view(), "idle_down");
+  // A binding naming nothing is passed over
+  level::set_binding(walker, "Idle", "Down", {.frames = "missing"});
+  EXPECT_EQ(shown(object).view(), "idle_up");
+
+  level::AnimationSet& door = p.animations[project::add_animation_set(p, "door")];
+  door.kind = level::AnimationKind::kStatic;
+  level::set_binding(door, "Active", "", {.frames = "open"});
+  level::set_binding(door, "Inactive", "", {.frames = "shut"});
+  level::GameObject fixed = level::make_game_object(GameObjectKind::kStatic);
+  fixed.animations = "door";
+  EXPECT_EQ(shown(fixed).view(), "open");
+  fixed.action = "Inactive";
+  EXPECT_EQ(shown(fixed).view(), "shut");
+}
+
+TEST(GameObjects, ReadsTheGamesOwnConfigAndWritesItBack)
+{
+  const std::string root = temp_dir("lvl-game-objects");
+  write_text(root + "/root.json", kGameConfig);
+  const std::string manifest = root + "/project.json";
+  std::string written;
+  {
+    Fixture f;
+    project::Project p{f.project_arena};
+    project::create_default(p, "world", root);
+    project::add_animation_set(p, "red");
+    project::GameObjectImport in;
+    const Status s = level::load_game_objects((root + "/root.json").c_str(), p, f.ctx, in);
+    ASSERT_TRUE(s.ok) << s.message;
+    EXPECT_EQ(in.added, 5U);
+    EXPECT_EQ(in.replaced, 0U);
+    // The game's file and the project's set of that name are one thing from here on
+    EXPECT_EQ(p.game_objects[find(p, "player")].animations.view(), "red");
+    // Again leaves one of each
+    ASSERT_TRUE(level::load_game_objects((root + "/root.json").c_str(), p, f.ctx, in).ok);
+    EXPECT_EQ(in.added, 0U);
+    EXPECT_EQ(in.replaced, 5U);
+    ASSERT_TRUE(project::save_project(manifest.c_str(), p, f.ctx).ok);
+    EXPECT_EQ(p.game_objects_file.view(), "objects/objects.json");
+    written = read_text(root + "/objects/objects.json");
+  }
+  Fixture f;
+  project::Project p{f.project_arena};
+  ASSERT_TRUE(project::load_project(manifest.c_str(), p, f.ctx).ok);
+  ASSERT_EQ(p.game_objects.size(), 5U);
+
+  const level::GameObject& player = p.game_objects[find(p, "player")];
+  EXPECT_EQ(player.type.view(), "Player");
+  EXPECT_EQ(player.level.view(), "forest");
+  EXPECT_EQ(player.spawn.view(), "player");
+  EXPECT_FLOAT_EQ(player.x, 12.5F);
+  EXPECT_FLOAT_EQ(player.y, -3.0F);
+  EXPECT_FLOAT_EQ(player.angle, 0.25F);
+  ASSERT_TRUE(player.velocity and player.health and player.stamina and player.physical);
+  ASSERT_TRUE(player.attributes and player.light and player.speed);
+  EXPECT_FLOAT_EQ(player.velocity->y, 2.0F);
+  EXPECT_EQ(player.health->total, 250U);
+  EXPECT_EQ(player.stamina->cooling_rate, 20U);
+  EXPECT_EQ(player.physical->mass, 100U);
+  EXPECT_EQ(player.attributes->resistances[0], 5);
+  EXPECT_EQ(player.attributes->resistances[6], 7);
+  EXPECT_FLOAT_EQ(player.attributes->speed_bonus, 0.1F);
+  EXPECT_EQ(player.attributes->bonus_equipment_slots, 2);
+  EXPECT_FLOAT_EQ(player.light->radius, 64.0F);
+  EXPECT_FLOAT_EQ(player.speed->fast_speed, 3.0F);
+  ASSERT_EQ(player.equipment_count, 1);
+  // What this build has no field for is still there
+  EXPECT_EQ(player.extra, R"({"charm":{"level":3}})");
+
+  const level::GameObject& bow = p.game_objects[find(p, "bow")];
+  // Carried, so it is written where its carrier is
+  EXPECT_EQ(bow.level.view(), "forest");
+  EXPECT_FALSE(bow.health.has_value()) << "a block the file left out stays left out";
+  const level::GameObject& wisp = p.game_objects[find(p, "wisp")];
+  EXPECT_EQ(wisp.type.view(), "Spirit");
+  EXPECT_EQ(wisp.level.view(), "nowhere");
+  EXPECT_EQ(wisp.extra, R"({"animations":{"preview":"inline"}})");
+
+  const std::size_t at = project::find_game_object(p, GameObjectKind::kStatic, "door");
+  ASSERT_NE(at, kNoGameObject);
+  const level::GameObject& door = p.game_objects[at];
+  EXPECT_EQ(door.action.view(), "Inactive");
+  EXPECT_EQ(door.label.view(), "A door");
+  EXPECT_EQ(door.description.view(), "To those reading:\n\nBeyond this door is another level.");
+  ASSERT_TRUE(door.status_applied.has_value());
+  EXPECT_EQ(door.status_applied->chargeup, 4U);
+  EXPECT_EQ(door.status_applied->effects[1], 9);
+
+  const std::size_t torch = project::find_game_object(p, GameObjectKind::kLight, "torch");
+  ASSERT_NE(torch, kNoGameObject);
+  EXPECT_FLOAT_EQ(p.game_objects[torch].y, 40.5F);
+  EXPECT_FLOAT_EQ(p.game_objects[torch].light->radius, 48.0F);
+  EXPECT_FLOAT_EQ(p.game_objects[torch].light->intensity, 1.0F);
+
+  // And writing what was read says the same thing
+  ASSERT_TRUE(project::save_project(manifest.c_str(), p, f.ctx).ok);
+  EXPECT_EQ(read_text(root + "/objects/objects.json"), written);
+}
+
+TEST(GameObjects, AFileThatIsWrongLeavesTheProjectAlone)
+{
+  const std::string root = temp_dir("lvl-game-objects-bad");
+  const std::string file = root + "/objects.json";
+  Fixture f;
+  project::Project p{f.project_arena};
+  const std::size_t lamp = add(p, GameObjectKind::kObject, "lamp", "Item");
+  for (const std::string_view text :
+       {R"({"levels": []})",
+        R"([])",
+        R"({"objects": []})",
+        R"({"objects": {"lamp": {"type": "Player"}, "odd": 3}})",
+        R"({"objects": {"lamp": {"type": "Player"}, "odd": {"health": {"value": -1.0, "total": 1}}}})",
+        R"({"objects": {"lamp": {"type": "Player"}, "odd": {"attributes": {"bonus_equipment_slots": 300}}}})",
+        R"({"objects": {"lamp": {"type": "Player"}}, "statics": {"": {}}})",
+        R"({"objects": {"lamp": {"type": "Player"}, "odd": {"equipment": [1]}}})"})
+  {
+    write_text(file, text);
+    project::GameObjectImport in;
+    EXPECT_FALSE(level::load_game_objects(file.c_str(), p, f.ctx, in).ok) << text;
+    ASSERT_EQ(p.game_objects.size(), 1U) << text;
+    EXPECT_EQ(p.game_objects[lamp].type.view(), "Item") << text;
+  }
+}
+
+TEST(GameObjects, AProjectWithNoneGainsNoFileAndNoKey)
+{
+  const std::string root = temp_dir("lvl-game-objects-none");
+  const std::string manifest = root + "/project.json";
+  Fixture f;
+  project::Project p{f.project_arena};
+  project::create_default(p, "world", root);
+  ASSERT_TRUE(project::save_project(manifest.c_str(), p, f.ctx).ok);
+  EXPECT_EQ(read_text(manifest).find("\"objects\""), std::string::npos);
+  EXPECT_FALSE(std::filesystem::exists(root + "/objects/objects.json"));
+  // The last one deleted, the file is written empty rather than left holding it
+  add(p, GameObjectKind::kLight, "torch", "");
+  ASSERT_TRUE(project::save_project(manifest.c_str(), p, f.ctx).ok);
+  project::remove_game_object(p, 0);
+  ASSERT_TRUE(project::save_project(manifest.c_str(), p, f.ctx).ok);
+  ASSERT_TRUE(project::load_project(manifest.c_str(), p, f.ctx).ok);
+  EXPECT_TRUE(p.game_objects.empty());
+}

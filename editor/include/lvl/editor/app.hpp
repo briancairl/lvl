@@ -95,6 +95,8 @@ enum class Tool : std::uint8_t
   kPathEdge,
   /// Drag a rectangle to make a region, or to redraw the one App::region_redraw names
   kRegion,
+  /// Place a game object (a character, an item, a tree, a light) -- what, App::game_object says
+  kObject,
 };
 
 /// How a scalar (height/water) brush changes cells
@@ -373,6 +375,44 @@ struct SpriteAtlas
   image::Image image = {};
   Texture texture = {};
   Status status = Status::okay();
+};
+
+/// Most atlas images whose sprites the map can show at once
+inline constexpr std::size_t kSpriteTextures = 32;
+
+/**
+ * @brief An atlas image on the GPU alone, for the sprites of placed objects
+ *
+ * Apart from <code>SpriteAtlas</code>, which keeps the pixels as well and so holds only a few: a level
+ * may have objects from more sheets than that, and letting them push each other out would decode every
+ * one of them every frame. Found by the image's path, since several sheets may cut the same one.
+ */
+struct SpriteTexture
+{
+  /// Empty for a free slot
+  Path atlas;
+  Texture texture = {};
+  /// It would not load; kept so that it is tried, and logged, once
+  bool failed = false;
+};
+
+/// The Game objects window, and what the Object tool places
+struct GameObjectWindow
+{
+  bool open = false;
+  /// The object selected, which counts only while no entity is (see <code>selected_game_object</code>)
+  std::size_t selected = level::kNoGameObject;
+  /// What the Object tool places: everything but its name (empty to be named for it), level and position
+  level::GameObject prototype = level::make_game_object(level::GameObjectKind::kObject, "NonPlayer");
+  /// List every level's rather than the open one's
+  bool all_levels = false;
+  /// The name being typed, and for which object
+  Name rename;
+  std::size_t renaming = level::kNoGameObject;
+  /// The open level's name before it was edited, for the objects in it to follow
+  Name level_was;
+  /// The tool as of the last frame: choosing the Object tool opens the window
+  Tool last_tool = Tool::kPaint;
 };
 
 /**
@@ -700,6 +740,8 @@ enum class DeleteKind : std::uint8_t
   kWeatherEffect,
   kWeatherPattern,
   kWeatherTier,
+  /// A game object of the project
+  kGameObject,
 };
 
 /// A delete waiting for confirmation (or, when confirmed, for the end of the frame)
@@ -829,6 +871,9 @@ enum class FileAction : std::uint8_t
   /// A gft animation file brought into the project (animation/)
   kLoadAnimation,
   kSaveAnimation,
+  /// Game objects (objects/), from a file of them or a gft config that has some
+  kLoadObjects,
+  kSaveObjects,
   /// A sprite sheet's atlas image (assets/atlases), imported like a tileset's
   kSpriteAtlas,
   kLoadPaths,
@@ -941,6 +986,9 @@ struct App
   std::array<SpriteAtlas, kResidentSpriteAtlases> sprite_atlases = {};
   /// The Object animations window
   AnimationWindow animation;
+  /// The Game objects window, and the atlases what is placed is drawn from
+  GameObjectWindow game_object;
+  std::array<SpriteTexture, kSpriteTextures> sprite_textures = {};
   /// The Weather window
   WeatherWindow weather;
   VersionWindow version;

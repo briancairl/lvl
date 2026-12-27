@@ -17,6 +17,11 @@ namespace lvl
  * rather than beside the other objects, because the block is positional and putting them where they
  * belong by kind would move every byte after them -- so a 0.4 file simply has none.
  *
+ * 0.17 is the version game objects came in: the characters, items, statics and lights of a project's
+ * levels, authored here and written to one file in gft's own shape, which the manifest names under
+ * an optional "objects" key. No level file and no binary block changed. The version is what keeps an
+ * older editor, which would write the manifest back without that key, from opening such a project.
+ *
  * 0.16 lets a level say how coarse a grid the game simulates its weather on, in map cells to a
  * weather cell. It is appended to the level's settings in binary, so an older file's level leaves it
  * to the game, as it always did; in JSON it is an optional "weather_cell" key. 0.15 is not here: it
@@ -94,7 +99,7 @@ namespace lvl
  * happening quietly. Every 0.1 file still loads: it carries them, as they all did.
  */
 inline constexpr int kVersionMajor = 0;
-inline constexpr int kVersionMinor = 16;
+inline constexpr int kVersionMinor = 17;
 inline constexpr int kVersionPatch = 0;
 
 /// Packed version number: <code>major * 10000 + minor * 100 + patch</code>

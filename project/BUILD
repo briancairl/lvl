@@ -24,8 +24,14 @@ cc_library(
 # without loading it.
 cc_library(
     name = "model",
-    srcs = ["src/project.cpp"],
-    hdrs = ["include/lvl/project/project.hpp"],
+    srcs = [
+        "src/game_objects.cpp",
+        "src/project.cpp",
+    ],
+    hdrs = [
+        "include/lvl/project/game_objects.hpp",
+        "include/lvl/project/project.hpp",
+    ],
     copts = LVL_COPTS,
     strip_include_prefix = "include",
     deps = [
@@ -69,6 +75,20 @@ cc_test(
         ":model",
         ":paths",
         "//core:binary",
+        "//level:model",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "game_objects_test",
+    size = "small",
+    srcs = ["test/game_objects_test.cpp"],
+    copts = LVL_COPTS,
+    deps = [
+        ":io",
+        ":model",
+        "//level:io",
         "//level:model",
         "@googletest//:gtest_main",
     ],
