@@ -186,11 +186,15 @@ holds or saves a level changes**: `levels/<name>.json` is still the source of tr
 - `index.json` (`"lvl-sectors"`) is everything about the level but its cells: settings, sector size
   and count, paths, portals, markers, regions, and the layers' headers, each tile layer with its
   `palette` -- the distinct cell codes (tileset * 65536 + tile) it uses, ascending, which is what lets
-  the game build its tiles before reading any cell. Only what the game draws or collides with is
-  there: visible tile layers, and collision and level layers whether visible or not.
+  the game build its tiles before reading any cell. Only what the game draws, collides with
+  or seeds its weather from is there: visible tile layers, and collision and level layers and the
+  first heightmap whether visible or not. A level layer has the `cell_range` of its cells over the
+  whole level, which is what the game fits the heightmap onto.
 - `<x>_<y>.json` (`"lvl-sector"`) is one sector's cells: per layer, `runs` of `value, count` in row
   order over the sector. A layer blank over the sector is left out, and the level's last column and
-  row of sectors are only as big as what is left.
+  row of sectors are only as big as what is left. **The heightmap is always the last layer**, so
+  the game, which wants it once for its weather, stops short of it every other time. Its heights are
+  whole numbers, 0 to `steps` over the `cell_range` its header gives; a flat one is left out.
 
 `level::save_sectors` writes them, a sector per worker, removes the sectors of a previous export that
 no longer exist, and writes the index last. The manifest names it (`LevelEntry::sectors`), which is
@@ -2230,7 +2234,8 @@ one check to mark required:
   Regions round-trip in both formats with their biome, acoustics and ambient tracks (one naming a
   season, one naming none, and a region with no tracks at all), and a region deleted between two
   others still leaves each remaining region exactly its own tracks.
-  A level exported in sectors reads back to exactly the cells it was cut from, with partial sectors
+  A level exported in sectors reads back to exactly the cells it was cut from, its first heightmap last
+  and in whole steps, with partial sectors
   at the far edges, blank layers left out and hidden ones handled as the game needs, a re-export with
   fewer sectors leaving no stale one behind, and sectors that cannot be made a `Status`.
 - `//project`: the sector size and each level's index surviving the manifest, and neither key written

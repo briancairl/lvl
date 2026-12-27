@@ -135,8 +135,9 @@ inline constexpr int kDefaultSectorSize = 640;
  * <code>kSectorIndexName</code>, which holds everything that is not a cell: the settings, objects
  * and path graphs exactly as a project-scope level file has them, and the header of every layer.
  *
- * Only what a game draws or collides with is written -- the visible tile layers, and the collision
- * and height-level layers whether visible or not. A sector's layers name theirs by position in the
+ * Only what a game reads is written -- the visible tile layers, the collision and height-level layers
+ * whether visible or not, and last of all the first heightmap, in whole steps over the range its
+ * header gives, for the game's weather. A sector's layers name theirs by position in the
  * index and hold their cells as runs, <code>[value, count, value, count, ...]</code> in row order,
  * with a layer that is empty over the whole sector left out. Runs are what make this bearable for a
  * large level: a terraced map is mostly long stretches of one tile. Each tile layer's header also
