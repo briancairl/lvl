@@ -1466,6 +1466,21 @@ TEST_F(LevelIo, AnAnimationSetRoundTripsAndKeepsAnActionLvlDoesNotKnow)
   ASSERT_NE(swim, kNoBinding);
   EXPECT_EQ(in.bindings[swim].entry.frames, std::string_view{"red_swim_left"});
   EXPECT_FALSE(known_binding(in, in.bindings[swim]));
+
+  // As text, which is how gft's own files have it, so the one written reads like them; and the
+  // number it spells is taken too
+  std::string text = read_text(path);
+  EXPECT_NE(text.find("\"frame_tint\": \"FF00FF00\""), std::string::npos) << text;
+  text.replace(text.find("\"FF00FF00\""), 10, "4278255360");
+  std::ofstream{path} << text;
+  std::size_t again = project::kNoAnimationSet;
+  ASSERT_TRUE(load_animation_set(path.c_str(), *pr_b, ctx, again).ok);
+  EXPECT_EQ(
+    pr_b->animations[again].bindings[find_binding(pr_b->animations[again], "Stopping", "UpRight")].entry.frame_tint,
+    0xFF00FF00U);
+  text.replace(text.find("4278255360"), 10, "\"FF00FFZZ\"");
+  std::ofstream{path} << text;
+  EXPECT_FALSE(load_animation_set(path.c_str(), *pr_b, ctx, again).ok);
 }
 
 TEST_F(LevelIo, AStaticAnimationSetIsToldFromAnObjectsByItsOwnKeys)

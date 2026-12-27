@@ -72,6 +72,7 @@ cc_library(
         "src/app.cpp",
         "src/deletion.cpp",
         "src/file_dialog.cpp",
+        "src/game_objects.cpp",
         "src/generate.cpp",
         "src/internal.hpp",
         "src/layout.cpp",

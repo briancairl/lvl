@@ -11,6 +11,7 @@ cc_library(
     srcs = [
         "src/auto_tile_rules.cpp",
         "src/step_rules.cpp",
+        "src/game_object.cpp",
         "src/layer.cpp",
         "src/level.cpp",
         "src/objects.cpp",
@@ -23,6 +24,7 @@ cc_library(
     hdrs = [
         "include/lvl/level/auto_tile_rules.hpp",
         "include/lvl/level/step_rules.hpp",
+        "include/lvl/level/game_object.hpp",
         "include/lvl/level/grid.hpp",
         "include/lvl/level/layer.hpp",
         "include/lvl/level/level.hpp",
@@ -52,6 +54,7 @@ cc_library(
         "src/io.cpp",
         "src/io_binary.cpp",
         "src/io_common.hpp",
+        "src/io_game_object.cpp",
         "src/io_json.cpp",
         "src/io_sprite.cpp",
     ],

@@ -16,6 +16,7 @@
 // LVL
 #include "internal.hpp"
 #include "lvl/core/logging.hpp"
+#include "lvl/project/game_objects.hpp"
 
 namespace lvl::editor
 {
@@ -264,6 +265,20 @@ void apply(App& app, const PendingDelete& d)
     }
     project::remove_weather_tier(pr, d.owner, d.index);
     app.weather.tier = 0;
+    app.project_modified = true;
+    break;
+  case DeleteKind::kGameObject:
+    if (d.index >= pr.game_objects.size())
+    {
+      return;
+    }
+    project::remove_game_object(pr, d.index);
+    // Whatever was selected has moved down one, or has gone
+    app.game_object.selected = (app.game_object.selected == d.index) ? kNoGameObject
+      : (app.game_object.selected != kNoGameObject and app.game_object.selected > d.index)
+      ? app.game_object.selected - 1
+      : app.game_object.selected;
+    app.game_object.renaming = kNoGameObject;
     app.project_modified = true;
     break;
   case DeleteKind::kProperty:

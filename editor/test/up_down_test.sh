@@ -60,6 +60,9 @@ done
 grep -q '"lvl-project"' smoke_project/project.json || fail "the manifest is not a project"
 ls smoke_project/tilesets/*.tileset.json >/dev/null 2>&1 || fail "the project wrote no tileset file"
 ls smoke_project/rules/*.rules.json >/dev/null 2>&1 || fail "the project wrote no rule-set file"
+# An object is the project's rather than the level's, and one was edited just before "Save and quit"
+grep -q '"labelled on the way out"' smoke_project/objects/objects.json ||
+  fail "quitting through Save left the project's unsaved changes behind"
 # A member level is saved in project scope, so its file carries none of the shared sections
 if grep -q '^  "tilesets"' smoke_project/levels/demo.json; then
   fail "a member level was saved standalone, not in project scope"

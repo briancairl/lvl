@@ -1,0 +1,90 @@
+/**
+ * @copyright 2026-present Brian Cairl
+ *
+ * @file game_object.cpp
+ */
+
+// C++ Standard Library
+#include <algorithm>
+
+// LVL
+#include "lvl/level/game_object.hpp"
+
+namespace lvl::level
+{
+
+std::size_t equipment_base_slots(std::string_view type)
+{
+  if (type == "Player" or type == "NonPlayer")
+  {
+    return 8;
+  }
+  if (type == "RangedWeapon1" or type == "RangedWeapon1Ammo" or type == "MeleeWeapon1")
+  {
+    return 3;
+  }
+  return 0;
+}
+
+std::size_t equipment_bonus_slots(std::string_view type) { return (type == "Player" or type == "NonPlayer") ? 4 : 0; }
+
+bool known_type(GameObjectKind kind, std::string_view type)
+{
+  switch (kind)
+  {
+  case GameObjectKind::kObject:
+    return std::find(kObjectTypeNames.begin(), kObjectTypeNames.end(), type) != kObjectTypeNames.end();
+  case GameObjectKind::kStatic:
+    return std::find(kStaticTypeNames.begin(), kStaticTypeNames.end(), type) != kStaticTypeNames.end();
+  case GameObjectKind::kLight:
+    break;
+  }
+  return true;
+}
+
+GameObject make_game_object(GameObjectKind kind, std::string_view type)
+{
+  GameObject out;
+  out.kind = kind;
+  switch (kind)
+  {
+  case GameObjectKind::kObject:
+    out.type.assign(type.empty() ? std::string_view{"Item"} : type);
+    break;
+  case GameObjectKind::kStatic:
+    out.type.assign(type.empty() ? kStaticTypeNames.front() : type);
+    break;
+  case GameObjectKind::kLight:
+    out.light = LightData{};
+    break;
+  }
+  return out;
+}
+
+bool insert_equipment(GameObject& object, std::string_view child, std::size_t slot)
+{
+  if (object.equipment_count >= kMaxEquipment)
+  {
+    return false;
+  }
+  slot = std::min<std::size_t>(slot, object.equipment_count);
+  const auto begin = object.equipment.begin();
+  std::copy_backward(begin + slot, begin + object.equipment_count, begin + object.equipment_count + 1);
+  object.equipment[slot].assign(child);
+  ++object.equipment_count;
+  return true;
+}
+
+void erase_equipment(GameObject& object, std::size_t slot)
+{
+  if (slot >= object.equipment_count)
+  {
+    return;
+  }
+  const auto begin = object.equipment.begin();
+  std::copy(begin + slot + 1, begin + object.equipment_count, begin + slot);
+  --object.equipment_count;
+  object.equipment[object.equipment_count].clear();
+}
+
+}  // namespace lvl::level

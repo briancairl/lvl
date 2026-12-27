@@ -333,7 +333,7 @@ struct AnimationEntry
   float frame_scaling = 1.0F;
   /// Frames per animation tick of the game's; 1 is the game's own rate
   std::uint32_t frame_multiplier = 1;
-  /// 0xAARRGGBB as gft stores it; 0xFFFFFFFF is untinted
+  /// 0xRRGGBBAA, which is how gft reads it (and not how a weather effect's is written); 0xFFFFFFFF is untinted
   std::uint32_t frame_tint = 0xFFFFFFFFU;
 
   /// True when nothing but <code>frames</code> is set, which is written as a bare string

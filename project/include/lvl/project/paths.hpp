@@ -14,6 +14,7 @@
  *     rules/                   one file per rule set ("lvl-wfc": WFC + auto-tiling + height steps)
  *     sprites/                 one file per sprite sheet (gft's own sprite format)
  *     animation/               one file per animation set (gft's own action-binding format)
+ *     objects/                 the characters, items, statics and lights of every level (gft's own format)
  *     paths/                   exported/imported path graphs ("lvl-paths")
  *     assets/
  *       atlases/               tileset atlas images, copied in on import
@@ -61,6 +62,8 @@ inline constexpr std::string_view kScatterSuffix = ".scatter.json";
  */
 inline constexpr std::string_view kSpriteSheetSuffix = ".sprite.json";
 inline constexpr std::string_view kAnimationSuffix = ".animation.json";
+/// The file a project keeps its game objects in, within <code>Folder::kObjects</code>
+inline constexpr std::string_view kGameObjectsName = "objects.json";
 
 /// One of the folders a project owns
 enum class Folder : std::uint8_t
@@ -76,6 +79,8 @@ enum class Folder : std::uint8_t
   kSprites,
   /// Animation sets: one file per set, in gft's own format
   kAnimations,
+  /// The game objects: one file for the project, in gft's own format
+  kObjects,
   kPaths,
   kAtlases,
   kImages,
@@ -86,7 +91,7 @@ enum class Folder : std::uint8_t
   kSectors,
 };
 
-inline constexpr std::size_t kFolderCount = 13;
+inline constexpr std::size_t kFolderCount = 14;
 
 /// Path of <code>folder</code> relative to the root ("levels", "assets/atlases", ... ; "" for kRoot)
 [[nodiscard]] std::string_view folder_path(Folder folder);

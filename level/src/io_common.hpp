@@ -364,6 +364,12 @@ Status save_sprite_sheet_json(const char* path, const project::Project& project,
 Status load_sprite_sheet_json(const char* path, project::Project& project, IoContext& ctx, std::size_t& index);
 Status save_animation_set_json(const char* path, const project::Project& project, std::size_t index, IoContext& ctx);
 Status load_animation_set_json(const char* path, project::Project& project, IoContext& ctx, std::size_t& index);
+Status save_game_objects_json(const char* path, const project::Project& project, IoContext& ctx);
+Status load_game_objects_json(
+  const char* path,
+  project::Project& project,
+  IoContext& ctx,
+  project::GameObjectImport& imported);
 Status save_paths_json(const char* path, const Level& level, IoContext& ctx);
 Status load_paths_json(const char* path, Level& level, IoContext& ctx);
 

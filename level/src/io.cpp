@@ -195,6 +195,19 @@ Status load_animation_set(const char* path, project::Project& project, IoContext
   return logged("Loaded animations", path, io::load_animation_set_json(path, project, ctx, index));
 }
 
+Status save_game_objects(const char* path, const project::Project& project, IoContext& ctx)
+{
+  check_context(ctx);
+  return logged("Saved objects", path, io::save_game_objects_json(path, project, ctx));
+}
+
+Status
+load_game_objects(const char* path, project::Project& project, IoContext& ctx, project::GameObjectImport& imported)
+{
+  check_context(ctx);
+  return logged("Loaded objects", path, io::load_game_objects_json(path, project, ctx, imported));
+}
+
 Status save_paths(const char* path, const Level& level, IoContext& ctx)
 {
   check_context(ctx);

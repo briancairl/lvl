@@ -720,6 +720,19 @@ Status save_project(const char* path, Project& project, level::IoContext& ctx)
     project.animation_files[i] = file;
   }
 
+  // Every game object in the one file. A project that has never had any has no file and no key, so its
+  // manifest reads as it always did; one that has lost its last object keeps an empty file
+  if (project.game_objects_file.empty() and !project.game_objects.empty())
+  {
+    LVL_RETURN_IF_ERROR(join(folder_path(Folder::kObjects), kGameObjectsName, project.game_objects_file));
+  }
+  if (!project.game_objects_file.empty())
+  {
+    Path absolute;
+    LVL_RETURN_IF_ERROR(resolve(project.root.view(), project.game_objects_file.view(), absolute));
+    LVL_RETURN_IF_ERROR(level::save_game_objects(absolute.c_str(), project, ctx));
+  }
+
   LVL_RETURN_IF_ERROR(with_json(ctx, [&] {
     return json::write_file(
       path,
@@ -746,6 +759,10 @@ Status save_project(const char* path, Project& project, level::IoContext& ctx)
         save_files(j, "scatter", project.scatter_files);
         save_files(j, "sprites", project.sprite_files);
         save_files(j, "animations", project.animation_files);
+        if (!project.game_objects_file.empty())
+        {
+          json::write(j, "objects", project.game_objects_file);
+        }
         save_weather(j, project);
         if (project.sector_size > 0)
         {
@@ -829,6 +846,7 @@ Status load_project(const char* path, Project& project, level::IoContext& ctx)
       }
       if (r.ok())
       {
+        r.get_optional(j, "objects", project.game_objects_file);
         load_weather(r, j, project);
       }
       if (r.ok())
@@ -979,6 +997,14 @@ Status load_project(const char* path, Project& project, level::IoContext& ctx)
         listed.size(),
         project.animations.size());
     }
+  }
+  // After the animation sets, since that is what an object's animations name
+  if (!project.game_objects_file.empty())
+  {
+    Path absolute;
+    LVL_RETURN_IF_ERROR(resolve(project.root.view(), project.game_objects_file.view(), absolute));
+    GameObjectImport read;
+    LVL_RETURN_IF_ERROR(level::load_game_objects(absolute.c_str(), project, ctx, read));
   }
   // A sequence's name is global to the game, so two sheets claiming one is an assert there
   if (std::size_t second = kNoSpriteSheet; !duplicate_sequence(project, &second).empty())

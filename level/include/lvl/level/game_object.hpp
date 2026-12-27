@@ -1,0 +1,226 @@
+/**
+ * @copyright 2026-present Brian Cairl
+ *
+ * @file game_object.hpp
+ *
+ * The things that live in the world, as gft configures them: characters, weapons and items
+ * ("objects"), trees, doors and caches ("statics"), and lights that belong to no object
+ * ("light_emitters").
+ *
+ * These are called <b>game objects</b> here because "object" already means something else in lvl: a
+ * portal, marker or region, which is an entity of one level (see objects.hpp). A game object is not
+ * part of a level. It belongs to the project and is <i>assigned</i> to a level, because that is what
+ * it is in the game: a sword carried from the forest into the cave is the same sword, and it does
+ * not stop existing because nobody is standing in the level it was left in. The assignment says
+ * where it starts, and only what is in the level the player is in is drawn or simulated.
+ *
+ * <b>The names, fields and defaults are gft's</b> (game/src/objects.cpp and game/include/gft/game/data),
+ * since what lvl writes is what gft reads. A field lvl does not carry would be a field a save
+ * deletes, so anything in a file this build does not know is kept as it was (<code>extra</code>), a
+ * block the file left out stays left out (<code>std::optional</code>), and a type, level or animation
+ * that names nothing is kept and shown rather than refused.
+ */
+#pragma once
+
+// C++ Standard Library
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <string_view>
+
+// LVL
+#include "lvl/core/fixed_string.hpp"
+#include "lvl/core/json.hpp"
+#include "lvl/core/memory.hpp"
+
+namespace lvl::level
+{
+
+/// Most game objects of every kind one project may hold
+inline constexpr std::size_t kMaxGameObjects = 1024;
+
+/// Most things one object may carry: gft's largest base capacity plus its largest bonus, and room to spare
+inline constexpr std::size_t kMaxEquipment = 16;
+
+inline constexpr std::size_t kNoGameObject = static_cast<std::size_t>(-1);
+
+/// Which of gft's three tables a game object belongs to
+enum class GameObjectKind : std::uint8_t
+{
+  /// Something that moves, is carried or acts: a character, a weapon, an item
+  kObject,
+  /// Something fixed in place: a tree, a door, a cache
+  kStatic,
+  /// A light with nothing holding it
+  kLight,
+};
+
+/// gft's ObjectTypeCode names, without its "Invalid"
+inline constexpr std::array<std::string_view, 6> kObjectTypeNames =
+  {"Player", "NonPlayer", "RangedWeapon1", "RangedWeapon1Ammo", "MeleeWeapon1", "Item"};
+
+/// gft's StaticTypeCode names, without its "Invalid"
+inline constexpr std::array<std::string_view, 3> kStaticTypeNames = {"Basic", "Portal", "Cache"};
+
+/// gft's data::Health
+struct HealthData
+{
+  std::uint32_t value = 100;
+  std::uint32_t total = 100;
+};
+
+/// gft's data::Stamina
+struct StaminaData
+{
+  std::uint32_t used = 0;
+  std::uint32_t total = 1000;
+  std::uint32_t cooling = 0;
+  std::uint32_t use_rate = 10;
+  std::uint32_t cooling_rate = 5;
+};
+
+/// gft's data::Properties
+struct PhysicalData
+{
+  std::uint32_t mass = 1;
+  std::uint32_t inertia = 1;
+};
+
+/// gft's data::SpeedProfile, in world pixels a second
+struct SpeedData
+{
+  float slow_speed = 10.0F;
+  float move_speed = 25.0F;
+  float fast_speed = 50.0F;
+};
+
+/// gft's data::Velocity
+struct VelocityData
+{
+  float x = 0.0F;
+  float y = 0.0F;
+  float angular = 0.0F;
+};
+
+/// gft's data::LightEmitterProperties; the radius is in world pixels
+struct LightData
+{
+  float radius = 64.0F;
+  float intensity = 1.0F;
+};
+
+/// The statuses gft tracks, in its order; a resistance has one more ("damage")
+inline constexpr std::array<std::string_view, 6> kStatusNames =
+  {"cold", "wet", "slowed", "burning", "poisoned", "overheat"};
+inline constexpr std::array<std::string_view, 7> kResistanceNames =
+  {"cold", "wet", "slowed", "burning", "poisoned", "overheat", "damage"};
+
+/// gft's data::Attributes: what an object is like, and what it lends to whoever carries it
+struct AttributeData
+{
+  /// Parallel to <code>kResistanceNames</code>; 255 is immune
+  std::array<std::uint8_t, kResistanceNames.size()> resistances = {};
+  /// Fraction added to the wearer's speed (0.1 is a tenth faster)
+  float speed_bonus = 0.0F;
+  /// Equipment slots this unlocks beyond the wearer's own
+  std::uint8_t bonus_equipment_slots = 0;
+};
+
+/// gft's data::Statuses, as a static object applies them to whoever touches it
+struct StatusData
+{
+  std::uint32_t chargeup = 0;
+  /// Parallel to <code>kStatusNames</code>
+  std::array<std::uint8_t, kStatusNames.size()> effects = {};
+};
+
+/**
+ * @brief One object, static or light
+ *
+ * Which fields mean anything follows from the kind; gft reads <code>equipment</code>, the
+ * <code>health</code>..<code>light</code> blocks and <code>velocity</code> on an object, <code>action</code>,
+ * <code>description</code> and <code>status_applied</code> on a static, and nothing but the light on a light.
+ */
+struct GameObject
+{
+  /// What everything addresses it by; unique among its kind
+  Name name;
+  GameObjectKind kind = GameObjectKind::kObject;
+  /// One of <code>kObjectTypeNames</code> or <code>kStaticTypeNames</code>, or whatever the file said
+  Name type;
+  /// The level it is assigned to, by name (gft's "world"). What something carries is wherever its carrier is
+  Name level;
+  /// Where it stands, in world pixels: cells times the level's cell size, as gft measures the world
+  float x = 0.0F;
+  float y = 0.0F;
+  /// Radians
+  float angle = 0.0F;
+  /// The project's animation set of that name, or a path of the game's own (gft's "animations")
+  Path animations;
+  /// What the player is shown; empty to use <code>name</code>
+  FixedString<128> label;
+  Name material;
+  /// A marker name or type it is moved to when the game starts, in place of its own position
+  Name spawn;
+  /// A static's text when looked at
+  FixedString<1024> description;
+  /// A static's starting activity, one of <code>kActivityNames</code>; empty for gft's own default
+  Name action;
+
+  std::optional<HealthData> health;
+  std::optional<StaminaData> stamina;
+  std::optional<PhysicalData> physical;
+  std::optional<SpeedData> speed;
+  std::optional<VelocityData> velocity;
+  std::optional<AttributeData> attributes;
+  std::optional<StatusData> status_applied;
+  /// The light an object gives off; always set on a kLight
+  std::optional<LightData> light;
+
+  /// What it carries, by name, in slot order; the first <code>equipment_count</code> are used
+  std::array<Name, kMaxEquipment> equipment = {};
+  std::uint8_t equipment_count = 0;
+
+  /// Keys this build does not know, as compact JSON text in the project's arena; empty for none
+  std::string_view extra;
+};
+
+/// A project's game objects, every kind together, in the order they were added
+using GameObjects = memory::Vector<GameObject>;
+
+/**
+ * @brief Equipment slots an object of <code>type</code> has of its own (gft's getObjectEquipmentCapacity)
+ *
+ * 0 for a type this build does not know, since gft would refuse it.
+ */
+[[nodiscard]] std::size_t equipment_base_slots(std::string_view type);
+
+/// The most slots <code>bonus_equipment_slots</code> can add to that (gft's getObjectEquipmentMaxBonusSlots)
+[[nodiscard]] std::size_t equipment_bonus_slots(std::string_view type);
+
+/// True when <code>type</code> is one gft knows for that kind (a light has none, and needs none)
+[[nodiscard]] bool known_type(GameObjectKind kind, std::string_view type);
+
+/// An object of <code>kind</code> with the fields a new one starts with: its first type, and a light if it is one
+[[nodiscard]] GameObject make_game_object(GameObjectKind kind, std::string_view type = {});
+
+/// Puts <code>child</code> in slot <code>slot</code> of <code>object</code>, moving later ones along (past the end
+/// appends); false if there is no room
+bool insert_equipment(GameObject& object, std::string_view child, std::size_t slot = kMaxEquipment);
+
+/// Takes slot <code>slot</code> out of <code>object</code>, closing the gap
+void erase_equipment(GameObject& object, std::size_t slot);
+
+}  // namespace lvl::level
+
+namespace lvl
+{
+
+/// The names gft's config calls the three tables by
+template <> struct EnumNames<level::GameObjectKind>
+{
+  static constexpr std::array<std::string_view, 3> kNames = {"object", "static", "light"};
+};
+
+}  // namespace lvl

@@ -91,14 +91,14 @@ void entry_fields(App& app, AnimationSet& set, AnimationEntry& entry)
   }
   ImGui::SetItemTooltip("How many of the game's animation ticks each frame is held for.");
   float tint[4] = {
+    static_cast<float>((entry.frame_tint >> 24) & 0xFFU) / 255.0F,
     static_cast<float>((entry.frame_tint >> 16) & 0xFFU) / 255.0F,
     static_cast<float>((entry.frame_tint >> 8) & 0xFFU) / 255.0F,
-    static_cast<float>(entry.frame_tint & 0xFFU) / 255.0F,
-    static_cast<float>((entry.frame_tint >> 24) & 0xFFU) / 255.0F};
+    static_cast<float>(entry.frame_tint & 0xFFU) / 255.0F};
   if (ImGui::ColorEdit4("Tint", tint, ImGuiColorEditFlags_AlphaBar))
   {
     const auto channel = [](float v) { return static_cast<std::uint32_t>(std::clamp(v, 0.0F, 1.0F) * 255.0F + 0.5F); };
-    entry.frame_tint = (channel(tint[3]) << 24) | (channel(tint[0]) << 16) | (channel(tint[1]) << 8) | channel(tint[2]);
+    entry.frame_tint = (channel(tint[0]) << 24) | (channel(tint[1]) << 16) | (channel(tint[2]) << 8) | channel(tint[3]);
     changed = true;
   }
   if (changed)

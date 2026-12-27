@@ -13,6 +13,7 @@
 // LVL
 #include "lvl/core/file.hpp"
 #include "lvl/core/logging.hpp"
+#include "lvl/project/game_objects.hpp"
 #include "lvl/project/paths.hpp"
 #include "lvl/project/project.hpp"
 
@@ -53,7 +54,8 @@ Project::Project(memory::Arena& arena) :
     animations{memory::ArenaAllocator<level::AnimationSet>{arena}},
     weather_effects{memory::ArenaAllocator<level::WeatherEffect>{arena}},
     weather_patterns{memory::ArenaAllocator<level::WeatherPattern>{arena}},
-    weather_tiers{memory::ArenaAllocator<level::WeatherTier>{arena}}
+    weather_tiers{memory::ArenaAllocator<level::WeatherTier>{arena}},
+    game_objects{memory::ArenaAllocator<level::GameObject>{arena}}
 {
   semantics.push_back(level::SemanticType{.name = "none", .color = {0, 0, 0, 0}});
   materials.push_back(level::Material{.name = "none", .color = {0, 0, 0, 0}});
@@ -183,6 +185,7 @@ bool rename_level(Project& project, std::size_t index, std::string_view name)
   {
     return false;
   }
+  rename_object_level(project, Name{project.levels[index].name}.view(), name);
   project.levels[index].name.assign(name);
   return true;
 }

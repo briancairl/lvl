@@ -29,6 +29,7 @@
 #include "lvl/level/io.hpp"
 #include "lvl/procgen/autotile.hpp"
 #include "lvl/procgen/wfc.hpp"
+#include "lvl/project/game_objects.hpp"
 #include "lvl/project/io.hpp"
 #include "lvl/project/paths.hpp"
 
@@ -410,10 +411,11 @@ void switch_to_level(App& app, std::size_t index, bool decode_atlases = false)
 /// Applies a finished job's results on the UI thread
 void finish_job(App& app)
 {
+  bool level_saved = false;
   std::visit(
     overloaded{
       [](std::monostate&) {},
-      [&app](jobs::Background<SaveLevelJob>& bg) {
+      [&app, &level_saved](jobs::Background<SaveLevelJob>& bg) {
         auto& job = bg.job();
         if (job.result.ok)
         {
@@ -429,13 +431,16 @@ void finish_job(App& app)
           // lives only in the manifest: without this the association is never written down, so the
           // level comes back as a stranger to its project -- or, worse, as a project-scope file
           // with nothing on disk saying which project holds the tilesets its cells name.
-          app.save_manifest = app.save_manifest or (index_changed and !app.project_path.empty());
+          // So does everything else the project holds, its game objects among them: "Save and quit"
+          // that wrote the level alone would leave an object just placed behind without a word.
+          const bool leaving = app.exit_after_save or app.switch_after_save;
+          app.save_manifest =
+            app.save_manifest or (!app.project_path.empty() and (index_changed or (leaving and app.project_modified)));
           remember_recent_file(app, job.path.view());
           web::offer_download(job.path.c_str());
-          // Quitting was waiting on this save; switching is left to the tail of finish_job, which
-          // runs once the job slot is free
-          app.exit = app.exit or app.exit_after_save;
-          app.exit_after_save = false;
+          // Quitting and switching both waited on this save, and are left to the tail of
+          // finish_job, which runs once the job slot is free and the manifest is written
+          level_saved = true;
           report(app, job.result);
           return;
         }
@@ -467,6 +472,7 @@ void finish_job(App& app)
             app.sprite.sheet = 0;
             app.sprite.sequence = 0;
             app.animation.set = 0;
+            app.game_object.selected = level::kNoGameObject;
           }
           // The run decodes on a standalone file whatever was asked for, since such a file replaces
           // the project's tilesets; this has to follow it
@@ -764,7 +770,20 @@ void finish_job(App& app)
     if (!app.project_path.empty())
     {
       file_action(app, FileAction::kSaveProjectAs, app.project_path.c_str());
+      if (app.project_modified)
+      {
+        // It could not be written, and the error says why: leaving now would lose what it holds
+        app.exit_after_save = false;
+        app.switch_after_save = false;
+        app.switch_to = project::kNoLevel;
+        app.new_after_save = false;
+      }
     }
+  }
+  if (app.exit_after_save and level_saved)
+  {
+    app.exit_after_save = false;
+    app.exit = true;
   }
   if (app.reload_atlases_after_job)
   {
@@ -1392,6 +1411,7 @@ void shortcuts(App& app)
     {ImGuiKey_N, Tool::kPathNode},
     {ImGuiKey_K, Tool::kPathEdge},
     {ImGuiKey_W, Tool::kRegion},
+    {ImGuiKey_O, Tool::kObject},
   };
   // Unmodified keys: shift+G is the Tilesets panel's "new group", not the Fill tool
   if (!io.KeyShift)
@@ -2050,6 +2070,8 @@ void main_menu(App& app)
       ImGui::MenuItem("Split tiles", nullptr, &app.split.open);
       ImGui::MenuItem("Sprite sheets", nullptr, &app.sprite.open);
       ImGui::MenuItem("Object animations", nullptr, &app.animation.open);
+      ImGui::MenuItem("Game objects", nullptr, &app.game_object.open);
+      ImGui::SetItemTooltip("The characters, items, trees, doors and lights placed in this project's levels");
       ImGui::MenuItem("Weather", nullptr, &app.weather.open);
       ImGui::SetItemTooltip("The full-screen effects this project draws, and the patterns a region follows");
       if constexpr (vcs_ui)
@@ -6074,11 +6096,173 @@ void smoke(App& app)
     }
     break;
   }
+  case 114: {
+    // Game objects. Reaching for the Object tool opens the window that says what it places, and with
+    // it up the viewport draws what a click would put down
+    app.game_object.prototype = level::make_game_object(level::GameObjectKind::kObject, "NonPlayer");
+    app.game_object.prototype.animations = "smoke_animation";
+    app.game_object.open = false;
+    app.tool = Tool::kObject;
+    ImGui::SetWindowFocus("Viewport");
+    break;
+  }
+  case 115: {
+    project::Project& pr = *app.project;
+    if (!app.game_object.open)
+    {
+      report(app, Status::error("choosing the Object tool did not open the Game objects window"));
+      break;
+    }
+    app.project_modified = false;
+    const std::size_t walker = place_game_object(app, 3.0F, 3.5F);
+    if (
+      walker == level::kNoGameObject or !app.project_modified or selected_game_object(app) != walker or
+      pr.game_objects[walker].name != std::string_view{"smoke_animation"} or
+      pr.game_objects[walker].level != open_level_name(app) or
+      pr.game_objects[walker].y != 3.5F * static_cast<float>(app.level->settings.cell_height))
+    {
+      report(app, Status::error("placing an object did not put one in the open level where it was asked for"));
+      break;
+    }
+    if (!project::rest_sprite(pr, pr.game_objects[walker]).found())
+    {
+      report(app, Status::error("a placed object's animations resolve to no sprite to draw it with"));
+    }
+    if (const FixedString<192> problem = game_object_problem(app, walker); !problem.empty())
+    {
+      report(app, Status::error("a newly placed object already has something wrong: %s", problem.c_str()));
+    }
+    if (game_object_at(app, 3.0F, 3.5F) != walker)
+    {
+      report(app, Status::error("a placed object is not what is under the cursor where it was placed"));
+    }
+    // Another of the same is named apart, and one of each of the other kinds
+    const std::size_t second = place_game_object(app, 6.0F, 3.5F);
+    app.game_object.prototype = level::make_game_object(level::GameObjectKind::kLight);
+    const std::size_t torch = place_game_object(app, 8.0F, 2.0F);
+    app.game_object.prototype = level::make_game_object(level::GameObjectKind::kStatic, "Portal");
+    const std::size_t door = place_game_object(app, 10.0F, 2.0F);
+    app.game_object.prototype = level::make_game_object(level::GameObjectKind::kObject, "Item");
+    app.game_object.prototype.name = "smoke_lamp";
+    const std::size_t lamp = place_game_object(app, 12.0F, 6.0F);
+    if (
+      door == level::kNoGameObject or torch == level::kNoGameObject or lamp == level::kNoGameObject or
+      pr.game_objects[second].name != std::string_view{"smoke_animation_1"})
+    {
+      report(app, Status::error("could not place one of each kind of object, named apart"));
+      break;
+    }
+    // Handed over, it is no longer on the map where it was put down
+    if (
+      !equip_game_object(app, walker, lamp, level::kMaxEquipment) or
+      game_object_at(app, 12.0F, 6.0F) != level::kNoGameObject)
+    {
+      report(app, Status::error("an object that is carried is still standing on the map"));
+    }
+    // A copy of what carries it carries a copy, beside the original
+    const std::size_t copy = duplicate_game_object(app, walker);
+    if (
+      copy == level::kNoGameObject or pr.game_objects[copy].equipment_count != 1 or
+      pr.game_objects[copy].equipment[0] != std::string_view{"smoke_lamp_1"} or
+      pr.game_objects[copy].x <= pr.game_objects[walker].x)
+    {
+      report(app, Status::error("duplicating an object did not copy what it carries, beside it"));
+    }
+    if (
+      !rename_game_object(app, lamp, "smoke_lantern") or
+      pr.game_objects[walker].equipment[0] != std::string_view{"smoke_lantern"})
+    {
+      report(app, Status::error("renaming a carried object did not carry its carrier's slot along"));
+    }
+    // There is one selection: an entity picked since takes it, and the window follows
+    select_game_object(app, walker);
+    app.game_object.all_levels = true;
+    app.properties_window = true;
+    app.tool = Tool::kSelect;
+    app.view.center = false;
+    center_view_on_object(app, walker);
+    ImGui::SetWindowFocus("###Object properties");
+    break;
+  }
+  case 116:
+    ImGui::SetWindowFocus("Game objects");
+    break;
+  case 117: {
+    project::Project& pr = *app.project;
+    const std::size_t walker = project::find_game_object(pr, level::GameObjectKind::kObject, "smoke_animation");
+    const std::size_t sheet = project::find_sprite_sheet(pr, "smoke_sprites");
+    const bool drawn = sheet != project::kNoSpriteSheet and
+      std::any_of(app.sprite_textures.begin(), app.sprite_textures.end(), [&](const SpriteTexture& slot) {
+                         return slot.atlas == pr.sprites[sheet].atlas and slot.texture.valid() and !slot.failed;
+                       });
+    if (!drawn)
+    {
+      report(app, Status::error("drawing the placed objects did not read in the atlas they are drawn from"));
+    }
+    const ImGuiWindow* window = ImGui::FindWindowByName("Game objects");
+    if (window == nullptr or !window->Active or walker == level::kNoGameObject)
+    {
+      report(app, Status::error("the Game objects window is not on screen"));
+      break;
+    }
+    // Deleted through the dialog's own path, answered with Shift held
+    const std::size_t copy = project::find_game_object(pr, level::GameObjectKind::kObject, "smoke_animation_2");
+    request_delete_game_object(app, copy);
+    app.pending_delete.confirmed = true;
+    select_game_object(app, walker);
+    file_action(app, FileAction::kSaveProjectAs, app.project_path.c_str());
+    // Under a job in flight, drawn from the step itself: see step 78
+    file_action(app, FileAction::kSaveLevel, app.path.c_str());
+    if (!busy(app))
+    {
+      report(app, Status::error("the save did not start a job for the Game objects window to be drawn under"));
+      break;
+    }
+    game_objects_window(app);
+    object_properties_window(app);
+    break;
+  }
+  case 118:
+    // The delete waited for the save, and is applied at the end of the first frame without one
+    break;
+  case 119: {
+    project::Project& pr = *app.project;
+    const std::size_t left = project::find_game_object(pr, level::GameObjectKind::kObject, "smoke_lamp_1");
+    if (
+      project::find_game_object(pr, level::GameObjectKind::kObject, "smoke_animation_2") != level::kNoGameObject or
+      left == level::kNoGameObject or project::carrier_of(pr, left) != level::kNoGameObject)
+    {
+      report(app, Status::error("deleting an object did not leave what it carried behind"));
+      break;
+    }
+    // The file on disk was written before the delete, so reading it back brings the deleted one home
+    // and replaces the rest, rather than leaving two of each
+    const std::size_t before = pr.game_objects.size();
+    file_action(app, FileAction::kLoadObjects, "smoke_project/objects/objects.json");
+    if (pr.game_objects.size() != before + 1 or project::carrier_of(pr, left) == level::kNoGameObject)
+    {
+      report(app, Status::error("the objects did not read back from the project's own file as they were written"));
+    }
+    app.game_object.all_levels = false;
+    app.game_object.open = false;
+    app.properties_window = false;
+    file_action(app, FileAction::kSaveProjectAs, app.project_path.c_str());
+    break;
+  }
   default:
     // Finish through "Save and quit": the editor exits once the save succeeds
     LVL_LOG_INFO() << "Smoke test complete";
     app.smoke = false;
     app.modified = true;
+    // An edit only the project holds, made after its last save: quitting has to write that too
+    // (up_down_test.sh looks for it in the file)
+    if (const std::size_t lamp =
+          project::find_game_object(*app.project, level::GameObjectKind::kObject, "smoke_lamp_1");
+        lamp != level::kNoGameObject)
+    {
+      app.project->game_objects[lamp].label.assign("labelled on the way out");
+      app.project_modified = true;
+    }
     save_and_exit(app);
     break;
   }
@@ -6169,6 +6353,7 @@ void new_level(App& app, const level::Settings& settings)
   app.sprite.sheet = 0;
   app.sprite.sequence = 0;
   app.animation.set = 0;
+  app.game_object.selected = level::kNoGameObject;
   level::create_default(*app.level, settings);
   app.undo.clear();
   app.path.clear();
@@ -6365,6 +6550,7 @@ void frame(App& app)
   split_window(app);
   sprite_window(app);
   animation_window(app);
+  game_objects_window(app);
   weather_window(app);
   version_window(app);
   if (kWfcUi and app.panels.neighbors)
@@ -6601,6 +6787,7 @@ void file_action(App& app, FileAction action, const char* path)
       app.sprite.sheet = 0;
       app.sprite.sequence = 0;
       app.animation.set = 0;
+      app.game_object.selected = level::kNoGameObject;
       remember_recent_file(app, app.project_path.view());
       invalidate_view(app);
       return s;
@@ -6864,7 +7051,32 @@ void file_action(App& app, FileAction action, const char* path)
         app.animation.set = index;
         app.animation.action = 0;
         app.animation.direction = 0;
+        // Objects that named the file it came from can now be drawn with it
+        project::adopt_animations(*app.project);
         app.project_modified = true;
+      }
+      return s;
+    });
+    break;
+  case FileAction::kLoadObjects:
+    small_io([&](level::IoContext& ctx) {
+      project::GameObjectImport imported;
+      const Status s = level::load_game_objects(path, *app.project, ctx, imported);
+      if (s.ok)
+      {
+        LVL_LOG_INFO() << "Imported " << imported.added << " object(s), and replaced " << imported.replaced;
+        app.game_object.open = true;
+        app.project_modified = true;
+      }
+      return s;
+    });
+    break;
+  case FileAction::kSaveObjects:
+    small_io([&](level::IoContext& ctx) {
+      Status s = level::save_game_objects(path, *app.project, ctx);
+      if (s.ok)
+      {
+        web::offer_download(path);
       }
       return s;
     });

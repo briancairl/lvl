@@ -352,6 +352,78 @@ void sprite_window(App& app);
 /// The Object animations window (View > Object animations) -- see animation.cpp
 void animation_window(App& app);
 
+/**
+ * @name Game objects (View > Game objects) -- see game_objects.cpp
+ *
+ * The commands the window, the viewport and the scripted session share, so that a click and a check
+ * of it are one path. Each marks the project modified, since the objects are the project's.
+ * @{
+ */
+void game_objects_window(App& app);
+
+/// The fields of game object <code>index</code>, in the Object properties window
+void game_object_fields(App& app, std::size_t index);
+
+/// The name objects of the open level are assigned to: the member's, or the level's own until it is one
+[[nodiscard]] Name open_level_name(const App& app);
+
+/// The game object selected, or level::kNoGameObject; selecting a marker or portal deselects it
+[[nodiscard]] std::size_t selected_game_object(const App& app);
+void select_game_object(App& app, std::size_t index);
+
+/// What is wrong with game object <code>index</code>, or an empty string
+[[nodiscard]] FixedString<192> game_object_problem(const App& app, std::size_t index);
+
+/// Selects game object <code>index</code> and asks the viewport to center on it
+void center_view_on_object(App& app, std::size_t index);
+
+/// Places another of <code>GameObjectWindow::prototype</code> in the open level, at a point in cells, and
+/// selects it; its index, or level::kNoGameObject if the project is full
+std::size_t place_game_object(App& app, float cell_x, float cell_y);
+
+/// Has the Object tool place more of what game object <code>index</code> is, without what it carries
+void place_more_like(App& app, std::size_t index);
+
+/// Copies game object <code>index</code>, and all it carries, to one cell beside it
+std::size_t duplicate_game_object(App& app, std::size_t index);
+
+/// project::equip and project::rename_game_object, reporting a refusal
+bool equip_game_object(App& app, std::size_t carrier, std::size_t child, std::size_t slot);
+bool rename_game_object(App& app, std::size_t index, std::string_view name);
+
+void request_delete_game_object(App& app, std::size_t index);
+
+/// The topmost game object of the open level drawn over a point in cells, or level::kNoGameObject
+[[nodiscard]] std::size_t game_object_at(App& app, float cell_x, float cell_y);
+
+/// What stands in the open level, furthest back first as the game draws it, and the lights over it all
+memory::Vector<std::size_t> game_object_draw_order(const App& app, memory::Arena& arena);
+
+/**
+ * @brief Draws an object as the game first would, with the reach of its light
+ *
+ * The first frame of the sequence it stands still in, or a box where there is none to draw.
+ *
+ * @param center   where it stands, on the screen
+ * @param scale    screen pixels per world pixel
+ * @param outline  drawn around it unless 0
+ */
+void draw_game_object(
+  App& app,
+  const level::GameObject& object,
+  ImDrawList* draw,
+  ImVec2 center,
+  ImVec2 scale,
+  float alpha,
+  ImU32 outline);
+
+/// The same still as an item <code>height</code> pixels square; blank where there is none
+void game_object_image(App& app, const level::GameObject& object, float height);
+
+/// Forgets which atlases the placed objects are drawn from, so that each is read again
+void release_sprite_textures(App& app);
+/** @} */
+
 /// The Weather window (View > Weather)
 void weather_window(App& app);
 

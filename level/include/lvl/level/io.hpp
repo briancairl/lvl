@@ -25,6 +25,7 @@
 #include "lvl/core/memory.hpp"
 #include "lvl/core/status.hpp"
 #include "lvl/level/level.hpp"
+#include "lvl/project/game_objects.hpp"
 #include "lvl/project/project.hpp"
 
 namespace lvl::level
@@ -218,6 +219,23 @@ Status save_animation_set(const char* path, const project::Project& project, std
  * lvl does not know is kept as the file had it rather than dropped.
  */
 Status load_animation_set(const char* path, project::Project& project, IoContext& ctx, std::size_t& index);
+
+/**
+ * @brief Saves the project's game objects in the shape gft's own config has them (see game_object.hpp)
+ *
+ * gft's format, as a sprite sheet is: no "format" key, and JSON only.
+ */
+Status save_game_objects(const char* path, const project::Project& project, IoContext& ctx);
+
+/**
+ * @brief Reads game objects into the project: a file of its own, or any gft config that has some
+ *
+ * One of a name and kind the project already has replaces it, so reading a file twice leaves one of
+ * each, and the project is untouched if anything in the file is wrong. What a thing says that lvl
+ * does not know is kept, and so is a reference that names nothing.
+ */
+Status
+load_game_objects(const char* path, project::Project& project, IoContext& ctx, project::GameObjectImport& imported);
 
 /// Saves the level's path graphs (graphs, nodes and edges)
 Status save_paths(const char* path, const Level& level, IoContext& ctx);

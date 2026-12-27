@@ -31,6 +31,7 @@
 #include "lvl/core/memory.hpp"
 #include "lvl/core/status.hpp"
 #include "lvl/level/auto_tile_rules.hpp"
+#include "lvl/level/game_object.hpp"
 #include "lvl/level/level.hpp"
 #include "lvl/level/sprite.hpp"
 #include "lvl/level/step_rules.hpp"
@@ -359,6 +360,17 @@ struct Project
   level::WeatherEffects weather_effects;
   level::WeatherPatterns weather_patterns;
   memory::Vector<level::WeatherTier> weather_tiers;
+
+  /**
+   * @brief The characters, items, trees, doors and lights of its levels (see project/game_objects.hpp)
+   *
+   * They belong to the project and are each assigned to a level, rather than being part of one, so
+   * something carried out of the level it started in is still the same thing. All of them are in one
+   * file, in the shape gft's own config has them.
+   */
+  level::GameObjects game_objects;
+  /// Where that file is, relative to the root; empty until the project first has something to put in it
+  Path game_objects_file;
 };
 
 /// Index of the sprite sheet named <code>name</code>, or <code>kNoSpriteSheet</code>
@@ -586,7 +598,8 @@ std::size_t add_level(Project& project, std::string_view name, std::string_view 
 /// Removes member level <code>index</code> and rebuilds the name table
 void remove_level(Project& project, std::size_t index, memory::Arena& scratch);
 
-/// Renames member level <code>index</code> (a no-op returning false if the name is taken)
+/// Renames member level <code>index</code>, taking the game objects assigned to it along (a no-op
+/// returning false if the name is taken)
 bool rename_level(Project& project, std::size_t index, std::string_view name);
 
 /// The portal names of member level <code>entry</code> (<code>entry.portal_count</code> of them)

@@ -89,6 +89,11 @@ struct Stroke
   /// Select tool: dragging the selected area object's bottom-right corner
   bool resizing = false;
   ImVec2 grab_offset = {0, 0};
+  /// Select tool: a game object is held, and whether the mouse has gone far enough to be dragging it
+  bool moving_object = false;
+  bool dragged_object = false;
+  /// Where on the screen it was taken hold of
+  ImVec2 grab_at = {0, 0};
 };
 
 /// How near the bottom-right corner of an area object counts as grabbing its resize handle, in px
@@ -643,6 +648,34 @@ void draw_weather(App& app, const Canvas& cv)
   }
 }
 
+/// Screen pixels per world pixel, which is what a sprite is measured in
+ImVec2 world_scale(const App& app, const Canvas& cv)
+{
+  const Settings& s = app.level->settings;
+  return ImVec2{cv.scale / static_cast<float>(s.cell_width), cv.scale / static_cast<float>(s.cell_height)};
+}
+
+/// The game objects standing in the level, as the game first draws them
+void draw_placed(App& app, const Canvas& cv)
+{
+  const Settings& s = app.level->settings;
+  const std::size_t selected = selected_game_object(app);
+  memory::Scope scope{app.memory.frame};
+  for (const std::size_t index : game_object_draw_order(app, app.memory.frame))
+  {
+    const GameObject& object = app.project->game_objects[index];
+    const ImVec2 p =
+      cv.to_screen(app.view, object.x / static_cast<float>(s.cell_width), object.y / static_cast<float>(s.cell_height));
+    const bool wrong = !game_object_problem(app, index).empty();
+    const ImU32 outline = (index == selected) ? IM_COL32(255, 255, 255, 255) : wrong ? IM_COL32(245, 115, 100, 255) : 0;
+    draw_game_object(app, object, cv.draw, p, world_scale(app, cv), 1.0F, outline);
+    if (index == selected)
+    {
+      cv.draw->AddText(ImVec2{p.x + 8, p.y - 14}, IM_COL32(255, 255, 255, 255), object.name.c_str());
+    }
+  }
+}
+
 void draw_objects(App& app, const Canvas& cv)
 {
   const Level& lv = *app.level;
@@ -731,6 +764,7 @@ void draw_objects(App& app, const Canvas& cv)
       cv.draw->AddRectFilled(ImVec2{p1.x - kHandlePixels, p1.y - kHandlePixels}, p1, IM_COL32(255, 255, 255, 220));
     }
   }
+  draw_placed(app, cv);
   for (auto [e, pos, ext, label, portal] : reg.view<Position, Extent, Label, Portal>().each())
   {
     const ImVec2 p0 = cv.to_screen(v, pos.x, pos.y);
@@ -810,6 +844,9 @@ void handle_tools(App& app, const Canvas& cv, bool hovered)
   {
     tool = Tool::kPan;
   }
+
+  // Snapped to half cells, where markers and portals land too, unless Shift is held
+  const auto snapped = [&io](float v) { return io.KeyShift ? v : std::round(v * 2.0F) * 0.5F; };
 
   switch (tool)
   {
@@ -898,6 +935,23 @@ void handle_tools(App& app, const Canvas& cv, bool hovered)
         break;
       }
       Entity hit = pick(lv.registry, Position{mouse_cells.x, mouse_cells.y}, 8.0F / cv.scale);
+      // Something with a point of its own is over the sprites, and a portal's area is under them:
+      // a door stands on the portal it is the door of
+      if (app.view.objects and (hit == kNullEntity or lv.registry.all_of<Portal>(hit)))
+      {
+        if (const std::size_t object = game_object_at(app, mouse_cells.x, mouse_cells.y); object != kNoGameObject)
+        {
+          select_game_object(app, object);
+          const GameObject& at = app.project->game_objects[object];
+          stroke.moving_object = true;
+          stroke.grab_offset = ImVec2{
+            at.x / static_cast<float>(lv.settings.cell_width) - mouse_cells.x,
+            at.y / static_cast<float>(lv.settings.cell_height) - mouse_cells.y};
+          stroke.grab_at = io.MousePos;
+          break;
+        }
+      }
+      app.game_object.selected = kNoGameObject;
       if (hit == kNullEntity)
       {
         // A region is only reached once nothing else is: a catch-all covering the whole map would
@@ -912,6 +966,31 @@ void handle_tools(App& app, const Canvas& cv, bool hovered)
         stroke.grab_offset = ImVec2{p.x - mouse_cells.x, p.y - mouse_cells.y};
         break;
       }
+    }
+    if (stroke.moving_object)
+    {
+      const std::size_t index = selected_game_object(app);
+      // A click is not a drag: a hand that shakes a pixel must not snap what it only meant to select
+      const bool moved = std::hypot(io.MousePos.x - stroke.grab_at.x, io.MousePos.y - stroke.grab_at.y) > 3.0F;
+      stroke.dragged_object = stroke.dragged_object or moved;
+      if (down and index != kNoGameObject and stroke.dragged_object)
+      {
+        GameObject& object = app.project->game_objects[index];
+        const float x = snapped(mouse_cells.x + stroke.grab_offset.x) * static_cast<float>(lv.settings.cell_width);
+        const float y = snapped(mouse_cells.y + stroke.grab_offset.y) * static_cast<float>(lv.settings.cell_height);
+        if (x != object.x or y != object.y)
+        {
+          object.x = x;
+          object.y = y;
+          app.project_modified = true;
+        }
+      }
+      if (!down)
+      {
+        stroke.moving_object = false;
+        stroke.dragged_object = false;
+      }
+      break;
     }
     if (stroke.resizing)
     {
@@ -1075,6 +1154,22 @@ void handle_tools(App& app, const Canvas& cv, bool hovered)
       app.panels.objects = true;
     }
     break;
+  case Tool::kObject: {
+    if (!hovered or !lv.settings.extents.contains(cell))
+    {
+      break;
+    }
+    const float x = snapped(mouse_cells.x);
+    const float y = snapped(mouse_cells.y);
+    // What a click would put here, as it would look
+    draw_game_object(
+      app, app.game_object.prototype, cv.draw, cv.to_screen(app.view, x, y), world_scale(app, cv), 0.6F, 0);
+    if (pressed)
+    {
+      place_game_object(app, x, y);
+    }
+    break;
+  }
   case Tool::kPathNode:
     if (pressed)
     {
@@ -1238,6 +1333,10 @@ void toolbar(App& app)
      "Region",
      "Draw a region (W): drag a rectangle over the map. A region's right-click menu in the Objects "
      "panel redraws one"},
+    {Tool::kObject,
+     "Object",
+     "Place a game object (O): a character, an item, a tree, a light. What, the Game objects window says; Shift "
+     "places it off the half-cell grid"},
     {Tool::kPathNode,
      "Node",
      "Path nodes (N): click to add (chains from selected; Alt starts a new chain), right-click deletes"},
@@ -1703,6 +1802,10 @@ void viewport_window(App& app)
       }
       app.entity = kNullEntity;
       app.modified = true;
+    }
+    else if (ImGui::IsKeyPressed(ImGuiKey_Delete) and !busy(app) and selected_game_object(app) != kNoGameObject)
+    {
+      request_delete_game_object(app, selected_game_object(app));
     }
   }
 

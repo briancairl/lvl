@@ -107,11 +107,11 @@ allocations, GL/GLFW, `std::thread` bookkeeping, and `std::filesystem` in the fi
 | package | contents |
 |---|---|
 | `//core` | `logging` (`LVL_LOG_*`, `LVL_ASSERT*`, thread-safe line buffering, log history for the UI), `types` (`FixedString`, `overloaded`), `memory`, `file` (atomic `file::Writer`), `json`, `binary`, `jobs` (`parallel_for`, `Background<Job>`, `Progress`, seeded `random`), `image`, `process` (run a program from an argument vector, output captured into an arena, cancellable) |
-| `//level` | `model`: `Level`, `Grid<T>`, `Layer` (`LayerKind` → plane type, plus `z_sorted`), tileset slicing and metadata (`TileInfo`, properties, `SeasonalVariant`, `TileGroup` multi-tile stamps), `WfcRules` (side adjacency, plus corner adjacency when `diagonals` is set), `AutoTileRules` (terrains keyed on a neighbor pattern), `StepRules` (terrains keyed on the difference in height level), EnTT objects (portals, regions and their ambient tracks, markers, path nodes/edges). A `Level` is now its settings, layers, path graphs and objects: the tilesets its cells name, the catalogs they index, the seasons it follows and all three kinds of tile rules belong to its `//project`. `for_each_id_cell`/`count_id_cells` and the four `clear_tileset_refs` overloads (one per `Level`/`WfcRules`/`AutoTileRules`/`StepRules`) are the primitives the project drives them through, and `derive_collision`/`derive_materials`/`derive_semantics` take the `TileSets` they read. `weather`: `WeatherEffect` (a sprite sequence tiled across the view, drifting, at an opacity and a rate) and `WeatherPattern` (the `rain_shed` tiers that say which effects draw in which season and what standing in them does), with `tier_at` the lookup a game reads. `sprite`: `SpriteSheet` (named frame sequences cut out of an atlas) and `AnimationSet` (which sequence a gft object plays for each action it performs), in gft's own shapes. `io`: level/tileset/rules/path files in JSON and binary, and sprite sheets / animation sets in gft's own JSON |
-| `//project` | `paths`: the folder tree a project owns (`Folder`, `subfolder`/`resolve`/`relativize`, `ensure_tree`, `plan_copy`/`apply_copy` for copying an asset in). `model`: `Project` (the tilesets its levels draw from, the `RuleSet`s they auto-tile with (`find_rules`/`add_rules`/`intern_rules`/`rules_of`/`remove_rules`), the seasons they follow and the semantic/material catalogs their cells index, the tileset/rule-set files it owns, the `ScatterProfile`s its levels are populated from (`find_scatter`/`add_scatter`/`remove_scatter`/`add_scatter_object`/`remove_scatter_object`/`validate_scatter`), the `WeatherEffect`s and `WeatherPattern`s its regions draw their weather from (`find_weather_effect`/`add_weather_effect`/`remove_weather_effect`, the four for patterns, `add_weather_tier`/`remove_weather_tier` and `weather_of`), the `SpriteSheet`s its objects are drawn from and the `AnimationSet`s that bind their actions to sequences (`find_sprite_sheet`/`add_sprite_sheet`/`intern_sprite_sheet`/`remove_sprite_sheet` and the four for sets, plus `find_sequence`/`duplicate_sequence`/`rename_sequence`), and a `LevelEntry` index of its member levels), `portal_link`. `io`: the `project.json` manifest |
+| `//level` | `model`: `Level`, `Grid<T>`, `Layer` (`LayerKind` → plane type, plus `z_sorted`), tileset slicing and metadata (`TileInfo`, properties, `SeasonalVariant`, `TileGroup` multi-tile stamps), `WfcRules` (side adjacency, plus corner adjacency when `diagonals` is set), `AutoTileRules` (terrains keyed on a neighbor pattern), `StepRules` (terrains keyed on the difference in height level), EnTT objects (portals, regions and their ambient tracks, markers, path nodes/edges). A `Level` is now its settings, layers, path graphs and objects: the tilesets its cells name, the catalogs they index, the seasons it follows and all three kinds of tile rules belong to its `//project`. `for_each_id_cell`/`count_id_cells` and the four `clear_tileset_refs` overloads (one per `Level`/`WfcRules`/`AutoTileRules`/`StepRules`) are the primitives the project drives them through, and `derive_collision`/`derive_materials`/`derive_semantics` take the `TileSets` they read. `weather`: `WeatherEffect` (a sprite sequence tiled across the view, drifting, at an opacity and a rate) and `WeatherPattern` (the `rain_shed` tiers that say which effects draw in which season and what standing in them does), with `tier_at` the lookup a game reads. `sprite`: `SpriteSheet` (named frame sequences cut out of an atlas) and `AnimationSet` (which sequence a gft object plays for each action it performs), in gft's own shapes. `io`: level/tileset/rules/path files in JSON and binary, and sprite sheets / animation sets / game objects in gft's own JSON. `game_object`: `GameObject`, what stands in the levels, field for field as gft configures it |
+| `//project` | `paths`: the folder tree a project owns (`Folder`, `subfolder`/`resolve`/`relativize`, `ensure_tree`, `plan_copy`/`apply_copy` for copying an asset in). `model`: `Project` (the tilesets its levels draw from, the `RuleSet`s they auto-tile with (`find_rules`/`add_rules`/`intern_rules`/`rules_of`/`remove_rules`), the seasons they follow and the semantic/material catalogs their cells index, the tileset/rule-set files it owns, the `ScatterProfile`s its levels are populated from (`find_scatter`/`add_scatter`/`remove_scatter`/`add_scatter_object`/`remove_scatter_object`/`validate_scatter`), the `WeatherEffect`s and `WeatherPattern`s its regions draw their weather from (`find_weather_effect`/`add_weather_effect`/`remove_weather_effect`, the four for patterns, `add_weather_tier`/`remove_weather_tier` and `weather_of`), the `SpriteSheet`s its objects are drawn from and the `AnimationSet`s that bind their actions to sequences (`find_sprite_sheet`/`add_sprite_sheet`/`intern_sprite_sheet`/`remove_sprite_sheet` and the four for sets, plus `find_sequence`/`duplicate_sequence`/`rename_sequence`), and a `LevelEntry` index of its member levels), `portal_link`. `game_objects`: the project's `GameObject`s and the tree they are carried in. `io`: the `project.json` manifest |
 | `//procgen` | `noise` (heightmaps), `watershed` (erosion, flow routing, rivers/lakes/tunnels; a river's bed widens with the flow it gathers past the threshold and tapers into the terrain over its banks), `wfc` (solver), `autotile` (`paint_terrain`: a terrain and its border; `autotile`: the WFC-scored fallback), `fill` (`fill_masked`: a whole-map fill masked by the other layers), `scatter` (`scatter_groups`: tile groups placed over an area, whole and clear of each other), `steps` (`terrace`: a heightmap cut into whole levels; `tidy_levels`: squaring them into shapes the tiles can draw; `tile_steps`: the cliffs between them), `shape` (`apply_pyramid`: a mound stamped over a rectangle; `smooth_scalar`/`blurred_at`: a heightmap box-blurred) |
 | `//render` | `preview` (`colorize`: a layer as one RGBA pixel per cell, used by the editor's overlays, the layer export and the mini-preview; a tile's pixel is its atlas tile's alpha-weighted mean color with its mean *coverage* as the alpha, so a part-transparent tile lets the layers under it through there as it does when drawn from the atlas), `compose` (full map PNG, mini-preview, `export_layer_png`) |
-| `//editor` | `undo`, `jobs` (background jobs, incl. `RescanProjectJob` and `CompactCatalogsJob`), `style` (ImGui style profiles <-> JSON), `editor` (UI: `app.cpp` menus/jobs/dialogs/demo level, `viewport.cpp` canvas and tools, `panels.cpp`, `generate.cpp` the Generate panel's tabs (heightmap, water-shedding, WFC, fill, scatter, height steps), `panels.cpp` (including the Project panel: members, tilesets, rule sets), `adjacency.cpp` the Tile adjacency rules window, `neighbors.cpp` the pop-out drag-and-drop neighbor editor, `platform.cpp` window/GL/ImGui, `file_dialog.cpp` file dialogs, `recent.cpp` the recent levels, `layout.cpp` the UI layout kept between sessions, `deletion.cpp` delete buttons, `split.cpp` the Split tiles window, `sprites.cpp` the Sprite sheets window, `animation.cpp` the Object animations window, `weather.cpp` the Weather window, `version.cpp` the Version control window, `web.cpp` browser file upload/download), `config` (`config_path`/`write_config`: per-user settings files), `lvl` binary, `web` (wasm) |
+| `//editor` | `undo`, `jobs` (background jobs, incl. `RescanProjectJob` and `CompactCatalogsJob`), `style` (ImGui style profiles <-> JSON), `editor` (UI: `app.cpp` menus/jobs/dialogs/demo level, `viewport.cpp` canvas and tools, `panels.cpp`, `generate.cpp` the Generate panel's tabs (heightmap, water-shedding, WFC, fill, scatter, height steps), `panels.cpp` (including the Project panel: members, tilesets, rule sets), `adjacency.cpp` the Tile adjacency rules window, `neighbors.cpp` the pop-out drag-and-drop neighbor editor, `platform.cpp` window/GL/ImGui, `file_dialog.cpp` file dialogs, `recent.cpp` the recent levels, `layout.cpp` the UI layout kept between sessions, `deletion.cpp` delete buttons, `split.cpp` the Split tiles window, `sprites.cpp` the Sprite sheets window, `animation.cpp` the Object animations window, `weather.cpp` the Weather window, `game_objects.cpp` the Game objects window, the Object tool and the equipment tree, `version.cpp` the Version control window, `web.cpp` browser file upload/download), `config` (`config_path`/`write_config`: per-user settings files), `lvl` binary, `web` (wasm) |
 | `//vcs` | `git`: a project folder's history, kept in the user's own git and limited to the folder (`read_snapshot` and its parsers, `init`, `commit`, `add_remote`, `push`, `restore`) |
 | `//tools` | `lvl_convert` |
 | `//platform/web` | HTML shell, browser smoke test |
@@ -232,7 +232,7 @@ saves, a suggested name and overwrite confirmation. The places pane has three gr
 **Each action says which of the project's folders its files belong in** (`Setup::folder`), so the
 table in `file_dialog.cpp` is where "where does this kind of file live?" is answered: a level opens
 in `levels/`, an atlas in `assets/atlases/`, a seed image in `assets/images/`, a tileset in
-`tilesets/`, rules in `rules/`, a scatter profile in `scatter/`, path graphs in `paths/`, a region's ambient track in
+`tilesets/`, rules in `rules/`, a scatter profile in `scatter/`, game objects in `objects/`, path graphs in `paths/`, a region's ambient track in
 `assets/audio/`, every PNG
 export in `artifacts/`. The
 folder is created on demand, so one the user deleted does not make the dialog open nowhere. Saving a
@@ -263,6 +263,7 @@ shoreline/                 the project root; its name is the project's default n
   scatter/                 one file per scatter profile ("lvl-scatter")
   sprites/                 one file per sprite sheet, in gft's own shape
   animation/               one file per animation set, in gft's own shape
+  objects/                 objects.json: every game object of the project, in gft's own shape
   paths/                   exported/imported path graphs ("lvl-paths")
   assets/
     atlases/               tileset atlas images, copied in on import
@@ -627,7 +628,7 @@ else is taken over once, so nobody loses the one they had.
 
 **Which windows are open is the editor's half, and rides in the same file.** A panel being open is
 an App flag (`App::panels`, and the `open` of the Split tiles, Sprite sheets, Object animations,
-Weather and Version control windows, and `App::properties_window`), which ImGui never sees -- so ImGui's own file alone
+Weather, Version control and Game objects windows, and `App::properties_window`), which ImGui never sees -- so ImGui's own file alone
 brings every closed panel back next session. A settings handler (one of the function pointers ImGui
 demands) writes them as a `[lvl][Windows]` section, `key=0|1`, one key per window. The keys are
 never renamed, and an unknown key or a malformed line is skipped, so a file from a build with more
@@ -1550,6 +1551,58 @@ what it used to play. Sprites are the project's, so adding, editing or deleting 
 **project** modified rather than the level, and none of it is undoable -- as with the rest of the
 tile and project metadata.
 
+### Game objects
+
+The characters, items, trees, doors and lights of the game are placed and configured here, and **gft
+loads them as they are**. They are called *game objects* because "object" already means an entity of
+one level in lvl (a portal, marker or region). Three kinds, gft's three tables: `kObject` (moves, is
+carried or acts), `kStatic` (fixed in place) and `kLight` (`level::GameObject`,
+`level/game_object.hpp`).
+
+**They are the project's, and each is assigned to a level** (`GameObject::level`, by name). That is
+what they are in the game: a sword carried from the forest into the cave is the same sword, and an
+object stays loaded, exactly as it was left, while the player is somewhere else. The assignment says
+where it starts; only what is in the player's level is drawn or acts. So they live in
+`Project::game_objects`, editing one marks the **project** modified, and none of it is undoable.
+
+**The file is gft's config shape** (`objects/objects.json`, named by the manifest's optional
+`"objects"` key): `"objects"`, `"statics"` and `"light_emitters"`, each keyed by name, exactly as
+`root.json` holds them -- which is also why Import reads gft's own `root.json`. No `format` key and no
+binary counterpart, as with the sprites. **Nothing gft wrote is lost**: a key lvl has no field for is
+kept as it was (`GameObject::extra`), a block that was absent stays absent (`std::optional`), and a
+type, level or animation set naming nothing is kept, drawn red and explained
+(`project::check_game_object`) rather than dropped.
+
+**What is carried is a tree.** An object's equipment lists others **in slot order**, each is carried by
+at most one, and never by itself however far up (`project::can_equip`). How many slots there are
+follows from gft's per-type counts plus the bonus of what is equipped (`equipment_slots`). A carried
+object is wherever its root carrier is, so it is not drawn on the map, and is written with its
+carrier's level. Put down, it is left where the carrier stands. Deleting a carrier leaves what it
+carried in its place.
+
+**Its picture is the first frame of what it does standing still** (`project::rest_sprite`: gft's Idle
+facing Down for an object, and for a static the state it starts in, Active unless it says), through `level::sequence_frame` like every other
+consumer of a sheet, and centred on the position as gft draws it. Atlases are decoded as they are
+first drawn (`App::sprite_textures`). One with nothing to show is drawn as a plain marker.
+
+In the editor (`editor/src/game_objects.cpp`):
+
+- **The Object tool** (O) places the *prototype* the **Game objects** window (View > Game objects)
+  describes, with its sprite under the cursor as it will land. Every placement gets a name of its own.
+- **The window** lists what is in the open level, or in every level, as the tree it is carried in.
+  Dragging a row onto another hands it over, onto the top edge of a carried one orders it, and onto
+  the empty part of the list puts it down.
+- **On the map** the Select tool picks and drags them, and Delete removes one. They draw back to front as the game sorts them.
+- **The Object properties window** shows the fields of the selected one: every block gft reads, with
+  a checkbox for the ones that may be absent, and the **equipment tree**.
+
+Renaming a level reassigns its objects (`rename_object_level`), and renaming an object follows
+through whatever carries it. **Leaving through Save writes the project as well as the level** ("Save
+and quit", "Save and switch"): an object is only in the project, and writing the level alone lost one
+that had just been placed. If the project cannot be written the editor stays open.
+
+An animation's `frame_tint` is eight hex digits, **0xRRGGBBAA**, as gft reads it.
+
 ### Full-screen weather
 
 Rain, snow, and the splashes they make where they land: **a sprite sequence tiled across the whole
@@ -2238,6 +2291,10 @@ one check to mark required:
   and in whole steps, with partial sectors
   at the far edges, blank layers left out and hidden ones handled as the game needs, a re-export with
   fewer sectors leaving no stale one behind, and sectors that cannot be made a `Status`.
+- `//project:game_objects_test`: names unique among a kind, the equipment tree (no cycles, one carrier
+  each, slots ordered and limited by type and bonus), renaming and removing followed through, what
+  `check_game_object` reports, the resting sprite, gft's own config read and written back with
+  nothing lost, a wrong file leaving the project alone, and a project with none gaining no file.
 - `//project`: the sector size and each level's index surviving the manifest, and neither key written
   for a project not using them; weather effects and patterns added and found by name (a second of one name refused),
   their tiers spanning one packed table across several patterns (adding to the first moving the
@@ -2476,8 +2533,11 @@ a layer written to the project's artifacts folder as a PNG; an atlas chosen from
   to an untidily typed new folder landing in it tidied, a folder moved into another with its
   subfolder, a group brought back to the top level, and re-filing the chosen group keeping it chosen
   (steps 108-110; the drags themselves are not scripted, since the GLFW backend feeds the real
-  cursor position every frame); then "Save and quit"
-  ends the session. It requires no
+  cursor position every frame); game objects placed with the Object tool's own command, drawn from
+  the first frame of their sprite, selected, dragged, handed to one another and put down, deleted
+  leaving what they carried, their windows drawn under a job, and read back from the project's file
+  (steps 114-119); then "Save and quit"
+  ends the session, writing an edit that only the project held. It requires no
   errors logged; the final frame and exports are kept as test outputs. The script gives the
   session a config folder of its own (`XDG_CONFIG_HOME`), checks the layout was written there and
   not as `./imgui.ini`, then **starts the editor a second time**, which has to read it back: the
