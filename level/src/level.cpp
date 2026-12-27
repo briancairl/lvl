@@ -359,4 +359,65 @@ std::size_t derive_semantics(
   return changed;
 }
 
+namespace
+{
+
+/// The ground part split out of <code>t</code>, or an empty tile if it has none
+TileRef ground_part(const TileSets& tilesets, TileRef t)
+{
+  if (t.empty() or t.tileset >= tilesets.size())
+  {
+    return kEmptyTile;
+  }
+  const TileSet& ts = tilesets[t.tileset];
+  if (t.tile >= ts.tiles.size())
+  {
+    return kEmptyTile;
+  }
+  const TileIndex ground = ts.tiles[t.tile].beneath_tile;
+  return (ground < ts.tiles.size()) ? TileRef{t.tileset, ground} : kEmptyTile;
+}
+
+}  // namespace
+
+std::size_t add_ground_layer(const TileSets& tilesets, Level& level, std::size_t source)
+{
+  LVL_ASSERT_LT(source, level.layers.size());
+  LVL_ASSERT(level.layers[source].kind == LayerKind::kTiles);
+
+  // Counted before anything is added, so a layer with nothing split out of it costs no plane
+  std::size_t count = 0;
+  for (const TileRef t : plane<TileGrid>(level.layers[source]).values)
+  {
+    count += ground_part(tilesets, t).empty() ? 0 : 1;
+  }
+  if (count == 0)
+  {
+    return 0;
+  }
+
+  // The suffix is what tells the two apart, so a name too long for both gives way to it
+  constexpr std::string_view kSuffix = " ground";
+  const Name source_name = level.layers[source].name;
+  const std::string_view stem = source_name.view().substr(0, Name::kMaxLength - kSuffix.size());
+  Name name{stem};
+  std::copy(kSuffix.begin(), kSuffix.end(), name.data + stem.size());
+
+  const std::size_t added = add_layer(level, LayerKind::kTiles, name);
+  // Both taken after the add, which may move the layers
+  const Layer& from = level.layers[source];
+  Layer& to = level.layers[added];
+  to.visible = from.visible;
+  to.opacity = from.opacity;
+  const auto& in = plane<TileGrid>(from);
+  auto& out = plane<TileGrid>(to);
+  LVL_ASSERT(in.extents == out.extents);
+  for (std::size_t i = 0; i < in.values.size(); ++i)
+  {
+    out.values[i] = ground_part(tilesets, in.values[i]);
+  }
+  move_layer(level, added, source);
+  return count;
+}
+
 }  // namespace lvl::level

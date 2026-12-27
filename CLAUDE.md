@@ -1789,6 +1789,21 @@ tints those halves where they lie, which says the cut took and where it landed. 
 them out, which says whether it took the right pixels: what is left is the half that will sort
 among the game's objects, so a skirt still clinging to the canopy shows up at once.
 
+**The ground parts can be taken out as a layer of their own**: "New layer from ground parts" in the
+Layers panel, while a tile layer is selected (`editor::add_ground_layer` over
+`level::add_ground_layer`). Every cell whose tile has a `beneath_tile` puts that tile at the same cell
+of a new tile layer, "<name> ground", directly below the source, where the ground was being drawn;
+it takes the source's visibility and opacity and is never z-sorted. It reads **one** layer, since a
+cell holds one tile and two split tiles stacked at a cell have a ground part each. The part is the
+tile's as *placed*, not as drawn this season, because the cells outlive the season being looked at.
+A layer with nothing split on it reports that and adds nothing.
+
+The source is untouched and its tiles keep their `beneath_tile`, which is the tileset's to say and
+may be wanted by every other level -- so its ground is drawn by both layers. For opaque pixels that
+looks the same; a part-transparent shadow is drawn twice and comes out darker. Unlinking the ground
+part in the Tile metadata panel is what stops the source drawing it, everywhere that tile is used.
+Adding the layer clears the undo history, as any structural change does.
+
 ### Deriving a layer from the tiles
 
 Three passes recompute a per-cell layer from what the tile layers' metadata says, so the data the
@@ -2112,6 +2127,9 @@ one check to mark required:
   a tile naming the ground cut out of it travelling through both formats (and a tile with nothing
   split out of it coming back with none), a re-slice dropping a ground tile the atlas no longer
   has while keeping one it does, and a batch edit pointing a row of tiles at their ground;
+  a layer made of the ground parts of one layer's split tiles (below its source and never z-sorted,
+  the other layers' and the unsplit tiles left out, a long name cut to fit, and nothing added where
+  nothing is split);
   a layer's `z_sorted` flag travelling through both formats (one layer authored
   z-sorted and the ground under it not, so both states round-trip); model operations (resize,
   derivation -- including collision replaced or only added to
@@ -2315,6 +2333,8 @@ tile it was seeded in, a loose one carrying it across the tile edge, every pixel
 being of the colour clicked -- which is what a mis-mapped mask byte would fail -- right-clicking
 taking it all back, and matching everywhere taking at least as much as the flood);
 the ground parts drawn coloured and then hidden for a frame each;
+a layer made from the ground parts of a layer holding one split tile and one whole one (below its
+source, selected, and holding exactly the split tile's ground), and none made where nothing is split;
 the split tool run over two palette tiles with only one of them painted (the atlas and the
 tileset both growing, the painted tile pointing at a newly appended ground tile and the unpainted
 one at nothing, the atlas reloading without error, the tileset naming the split image beside the

@@ -298,6 +298,37 @@ void reorder_layer(App& app, std::size_t from, std::size_t to)
   app.modified = true;
 }
 
+void add_ground_layer(App& app, std::size_t source)
+{
+  Level& lv = *app.level;
+  if (source >= lv.layers.size() or lv.layers[source].kind != LayerKind::kTiles)
+  {
+    return;
+  }
+  if (lv.layers.size() >= kMaxLayers)
+  {
+    report(app, Status::error(format<96>("a level holds at most %zu layers", kMaxLayers)));
+    return;
+  }
+  const Name name = lv.layers[source].name;
+  const std::size_t cells = level::add_ground_layer(app.project->tilesets, lv, source);
+  if (cells == 0)
+  {
+    report(
+      app,
+      Status::error(format<256>(
+        "no tile on layer '%s' has a ground part; cut them out with View > Split tiles first", name.c_str())));
+    return;
+  }
+  // The new layer took the source's place, which moved up one
+  app.layer = source;
+  app.undo.clear();
+  invalidate_view(app);
+  app.modified = true;
+  LVL_LOG_INFO() << "Added layer '" << lv.layers[source].name << "' from the ground parts on '" << name
+                 << "': " << cells << " cell(s)";
+}
+
 std::size_t layer_drop_target(const float* row_bottom, std::size_t rows, float y)
 {
   LVL_ASSERT_GT(rows, 0U);
@@ -626,6 +657,15 @@ void layers_panel(App& app)
       ImGui::TextDisabled("Paint tile");
       ImGui::SetItemTooltip("Painting writes the tile selected in the Tilesets palette");
       tile_image(app, app.paint.tile, 32.0F);
+      // Last, since it changes which layer is selected
+      if (ImGui::Button("New layer from ground parts"))
+      {
+        add_ground_layer(app, app.layer);
+      }
+      ImGui::SetItemTooltip("Adds a tile layer directly below this one, holding the ground part of every\n"
+                            "split tile here (View > Split tiles) at the same cell.\n\n"
+                            "This layer is not changed, and its tiles still draw their own ground parts.\n"
+                            "Clears the undo history.");
     }
   }
   ImGui::End();

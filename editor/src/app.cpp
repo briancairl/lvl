@@ -4383,8 +4383,47 @@ void smoke(App& app)
     // A frame was drawn with the ground parts coloured; now a frame with them hidden, which is
     // the other way of looking at a split
     app.view.split_parts = SplitParts::kHidden;
+    // The Layers panel's "New layer from ground parts", through the button's own command, on a tile
+    // layer given one split tile and one whole one
+    {
+      level::Level& lv = *app.level;
+      const std::size_t source = level::add_layer(lv, level::LayerKind::kTiles, "smoke split");
+      app.smoke_ground_source = source;
+      const auto id = static_cast<level::TileSetId>(app.tileset);
+      // Nothing split on it yet: that is said, and no layer is made
+      const std::size_t before = lv.layers.size();
+      if (level::add_ground_layer(app.project->tilesets, lv, source) != 0 or lv.layers.size() != before)
+      {
+        report(app, Status::error("a layer with no split tiles still gave a ground layer"));
+      }
+      auto& cells = level::plane<level::TileGrid>(lv.layers[source]);
+      cells.at(0, 0) = level::TileRef{id, 0};
+      cells.at(1, 0) = level::TileRef{id, 1};
+      app.layer = source;
+      add_ground_layer(app, source);
+      if (
+        lv.layers.size() != before + 1 or app.layer != source or lv.layers[source].name.view() != "smoke split ground")
+      {
+        report(app, Status::error("the ground layer was not made below its source and selected"));
+        break;
+      }
+      const auto& ground = level::plane<level::TileGrid>(lv.layers[source]);
+      const level::TileRef part{id, app.project->tilesets[app.tileset].tiles[1].beneath_tile};
+      if (!ground.at(0, 0).empty() or ground.at(1, 0) != part)
+      {
+        report(app, Status::error("the ground layer does not hold exactly the split tile's ground part"));
+      }
+    }
     break;
   case 63:
+    // A frame was drawn with the ground layer in place; the later steps know nothing of these two
+    if (app.level->layers.size() >= app.smoke_ground_source + 2)
+    {
+      level::remove_layer(*app.level, app.smoke_ground_source + 1);
+      level::remove_layer(*app.level, app.smoke_ground_source);
+      app.layer = 0;
+      invalidate_view(app);
+    }
     // Both ways exercised; back to drawing the map as it is
     app.view.split_parts = SplitParts::kDrawn;
     // Quitting with unsaved changes asks first; Cancel keeps the editor open

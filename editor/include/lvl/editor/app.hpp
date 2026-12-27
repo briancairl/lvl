@@ -1124,6 +1124,8 @@ struct App
   std::size_t smoke_tiles_before = 0;
   int smoke_atlas_height = 0;
   std::size_t smoke_split_opaque = 0;
+  /// The tile layer the scripted session made a ground layer from
+  std::size_t smoke_ground_source = 0;
   std::size_t frame_count = 0;
 };
 
