@@ -31,6 +31,16 @@ void reset(Level& level)
   new (&level) Level{arena};
 }
 
+Extents weather_grid(const Settings& settings)
+{
+  if (settings.weather_cell <= 0)
+  {
+    return Extents{0, 0};
+  }
+  const auto across = [cell = settings.weather_cell](int cells) { return (cells + cell - 1) / cell; };
+  return Extents{across(settings.extents.width), across(settings.extents.height)};
+}
+
 void create_default(Level& level, const Settings& settings)
 {
   reset(level);

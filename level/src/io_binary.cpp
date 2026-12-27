@@ -35,6 +35,15 @@ template <typename S> void serialize(S& s, Settings& v)
   s.value4b(v.cell_width);
   s.value4b(v.cell_height);
   s.value8b(v.seed);
+  // Appended in 0.16; an older file's level leaves its weather grid to the game
+  if (binary::has_version(s, 1600))
+  {
+    s.value4b(v.weather_cell);
+  }
+  else if constexpr (is_reader<S>)
+  {
+    v.weather_cell = 0;
+  }
 }
 
 template <typename S> void serialize(S& s, TileInfo& v)
@@ -449,6 +458,10 @@ Status load_level_binary(const char* path, project::Project& project, Level& lev
   if (extents.width <= 0 or extents.height <= 0 or extents.width > 16384 or extents.height > 16384)
   {
     return Status::error("%s: invalid grid size %dx%d", path, extents.width, extents.height);
+  }
+  if (level.settings.weather_cell < 0 or level.settings.weather_cell > kMaxWeatherCell)
+  {
+    return Status::error("%s: invalid weather cell size %d", path, level.settings.weather_cell);
   }
   if (meta.shared)
   {
