@@ -572,6 +572,20 @@ void animation_window(App& app)
                           static_cast<int>(direction.size()),
                           direction.data()));
 
+  if (ImGui::Button("Boxes and baselines..."))
+  {
+    open_boxes(app, set.name.view());
+    for (const AnimationBinding& binding : set.bindings)
+    {
+      if (binding.action == action and project::find_sequence(pr, binding.entry.frames.view()).found())
+      {
+        tick_sequence(app, binding.entry.frames.view(), true);
+      }
+    }
+  }
+  ImGui::SetItemTooltip("Give every frame this object plays for this action, facing every way, one\n"
+                        "collision box and one baseline at once. Its other actions can be ticked too.");
+
   std::size_t at = find_binding(set, action, direction);
   if (at == kNoBinding)
   {

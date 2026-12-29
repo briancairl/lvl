@@ -98,6 +98,7 @@ enum class FrameLayout : std::uint8_t
  * The frames of one group share their <code>aabb</code>, flags and sorting, since they are one
  * motion drawn several times. Only <code>speeds</code> is per frame -- a swing moves the character
  * on some of its frames and not others.
+ * <code>edit_frames</code> cuts a grid up where some of its frames are to differ (frame_edit.hpp).
  */
 struct FrameGroup
 {

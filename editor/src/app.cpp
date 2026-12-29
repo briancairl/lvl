@@ -2070,6 +2070,8 @@ void main_menu(App& app)
       ImGui::MenuItem("Split tiles", nullptr, &app.split.open);
       ImGui::MenuItem("Sprite sheets", nullptr, &app.sprite.open);
       ImGui::MenuItem("Object animations", nullptr, &app.animation.open);
+      ImGui::MenuItem("Boxes and baselines", nullptr, &app.box.open);
+      ImGui::SetItemTooltip("The collision box and baseline of many frames, of many animations, at once");
       ImGui::MenuItem("Game objects", nullptr, &app.game_object.open);
       ImGui::SetItemTooltip("The characters, items, trees, doors and lights placed in this project's levels");
       ImGui::MenuItem("Weather", nullptr, &app.weather.open);
@@ -6425,6 +6427,128 @@ void smoke(App& app)
     file_action(app, FileAction::kSaveProjectAs, app.project_path.c_str());
     break;
   }
+  case 125: {
+    // One box and one baseline over animations of three lengths, cut three ways, on two sheets
+    project::Project& pr = *app.project;
+    const project::SequenceRef up = project::find_sequence(pr, "smoke_stride_up");
+    const std::size_t sheet = project::add_sprite_sheet(pr, "smoke_boxes");
+    if (!up.found() or sheet == project::kNoSpriteSheet)
+    {
+      report(app, Status::error("no sprite sheets to edit the boxes of"));
+      break;
+    }
+    pr.sprites[sheet].atlas = pr.sprites[up.sheet].atlas;
+    const level::FrameGroup row{
+      .layout = level::FrameLayout::kGrid, .rect = {0, 0, 16, 16}, .aabb = {2, 2, 4, 4}, .rows = 2, .cols = 3};
+    const level::FrameGroup singles[] = {{.rect = {0, 32, 16, 32}}, {.rect = {16, 32, 16, 32}}};
+    level::set_sequence(pr.sprites[sheet], "smoke_stride_down", &row, 1);
+    level::set_sequence(pr.sprites[sheet], "smoke_stride_left", singles, 2);
+    open_boxes(app, {});
+    tick_like(app, "smoke_stride_up");
+    if (app.box.ticked_count != 3 or !is_ticked(app, "smoke_stride_left") or summarize_boxes(app).frames != 12)
+    {
+      report(app, Status::error("the three directions of one animation were not ticked together"));
+    }
+    if (!summarize_boxes(app).is_mixed(level::FrameField::kBoxX))
+    {
+      report(app, Status::error("boxes that differ were not said to"));
+    }
+    app.project_modified = false;
+    break;
+  }
+  case 126: {
+    // Drawn for a frame with the boxes differing; then dragged by the box's own corner and the baseline
+    const ImGuiWindow* window = ImGui::FindWindowByName("Boxes and baselines");
+    if (window == nullptr or !window->Active)
+    {
+      report(app, Status::error("the Boxes and baselines window is not on screen"));
+    }
+    level::FrameSummary from = summarize_boxes(app);
+    const float right = from.value(level::FrameField::kBoxX) + from.value(level::FrameField::kBoxWidth);
+    edit_boxes(app, drag_grip(from, BoxGrip{.edges = BoxGrip::kAll}, 1, 1));
+    from = summarize_boxes(app);
+    if (from.is_mixed(level::FrameField::kBoxWidth) or from.is_mixed(level::FrameField::kBoxY))
+    {
+      report(app, Status::error("dragging the box did not give every frame the one box"));
+    }
+    edit_boxes(app, drag_grip(from, BoxGrip{.edges = BoxGrip::kRight | BoxGrip::kBottom}, 2, 1));
+    if (edit_boxes(app, drag_grip(from, BoxGrip{.reach = true, .edges = BoxGrip::kBottom}, 0, 6)) != 12)
+    {
+      report(app, Status::error("the baseline did not reach every frame of every animation"));
+    }
+    const level::FrameSummary to = summarize_boxes(app);
+    if (
+      to.mixed.any() or to.sorted != 12 or to.value(level::FrameField::kBaseline) != 6.0F or
+      to.value(level::FrameField::kBoxX) + to.value(level::FrameField::kBoxWidth) != right + 3.0F)
+    {
+      report(app, Status::error("the animations were not all given the one box and baseline"));
+    }
+    if (!app.project_modified)
+    {
+      report(app, Status::error("editing the boxes did not mark the project modified"));
+    }
+    // A near edge dragged past the far one stops a pixel short of it
+    const level::FrameEdit past = drag_grip(to, BoxGrip{.edges = BoxGrip::kLeft}, 100, 0);
+    if (past.values[static_cast<std::size_t>(level::FrameField::kBoxWidth)] != 1.0F)
+    {
+      report(app, Status::error("a box was dragged inside out"));
+    }
+    // The last frame of each, whatever its number
+    app.box.pick.align = level::FrameAlign::kStretch;
+    pick_frame(app, 3, 4, PickMode::kOnly);
+    const std::size_t last = edit_boxes(app, level::FrameEdit{}.set(level::FrameField::kBaseline, 9.0F));
+    const project::Project& pr = *app.project;
+    const project::SequenceRef down = project::find_sequence(pr, "smoke_stride_down");
+    const level::SpriteSheet& sheet = pr.sprites[down.sheet];
+    level::SpriteFrame frame;
+    if (
+      last != 3 or level::frame_count(sheet, sheet.sequences[down.sequence]) != 6 or
+      !level::sequence_frame(sheet, sheet.sequences[down.sequence], 5, frame) or
+      frame.rect != (level::PixelRect{32, 16, 16, 16}) or sheet.groups[frame.group].sorting.y_offset_max != 9.0F)
+    {
+      report(app, Status::error("the last frame of each animation was not the one edited"));
+    }
+    // Then the first two by number as well, picked with Ctrl and Shift in animations of two lengths
+    app.box.pick.align = level::FrameAlign::kNumber;
+    pick_frame(app, 0, 6, PickMode::kOnly);
+    pick_frame(app, 1, 2, PickMode::kExtend);
+    pick_frame(app, 4, 6, PickMode::kToggle);
+    if (summarize_boxes(app).frames != 7)
+    {
+      report(app, Status::error("frames picked by number were not the ones each animation has"));
+    }
+    // The game reads what it always did: a file with the grid in pieces comes back as it was
+    file_action(app, FileAction::kSaveProjectAs, app.project_path.c_str());
+    file_action(app, FileAction::kLoadSpriteSheet, "smoke_project/sprites/smoke_boxes.sprite.json");
+    const project::SequenceRef back = project::find_sequence(pr, "smoke_stride_down");
+    if (
+      !back.found() or summarize_boxes(app).frames != 7 or
+      !level::sequence_frame(pr.sprites[back.sheet], pr.sprites[back.sheet].sequences[back.sequence], 5, frame) or
+      pr.sprites[back.sheet].groups[frame.group].sorting.y_offset_max != 9.0F)
+    {
+      report(app, Status::error("the edited boxes did not come back from the sheet's file"));
+    }
+    break;
+  }
+  case 127: {
+    // Every frame alike again, which has the grid whole again; and drawn under a job
+    app.box.pick = level::FramePick{};
+    edit_boxes(app, level::FrameEdit{}.set(level::FrameField::kBaseline, 7.0F));
+    const project::SequenceRef down = project::find_sequence(*app.project, "smoke_stride_down");
+    if (!down.found() or app.project->sprites[down.sheet].sequences[down.sequence].count != 1)
+    {
+      report(app, Status::error("a grid whose frames agree again was left in pieces"));
+    }
+    file_action(app, FileAction::kSaveLevel, app.path.c_str());
+    if (!busy(app) or !ImGui::FindWindowByName("Boxes and baselines")->Active)
+    {
+      report(app, Status::error("the Boxes and baselines window is not on screen to be drawn while busy"));
+      break;
+    }
+    boxes_window(app);
+    app.box.open = false;
+    break;
+  }
   default:
     // Finish through "Save and quit": the editor exits once the save succeeds
     LVL_LOG_INFO() << "Smoke test complete";
@@ -6727,6 +6851,7 @@ void frame(App& app)
   split_window(app);
   sprite_window(app);
   animation_window(app);
+  boxes_window(app);
   game_objects_window(app);
   weather_window(app);
   version_window(app);
