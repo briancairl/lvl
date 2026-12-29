@@ -225,6 +225,10 @@ void viewport_window(App& app);
  */
 std::size_t top_tile_layer(const App& app, level::Cell c);
 
+/// Mean coverage [0, 255] of a tile as drawn in the season, with the ground part split out of it if
+/// <code>with_ground</code>. A tile whose atlas has not loaded counts as covering its cell.
+int tile_coverage(const App& app, level::TileRef t, bool with_ground);
+
 /// Makes <code>t</code> the palette's chosen tile and the paint stamp (the eyedropper, and
 /// Alt+right-click on the map)
 void pick_tile_into_palette(App& app, level::TileRef t);
@@ -243,6 +247,21 @@ void reorder_layer(App& app, std::size_t from, std::size_t to);
  * undo history is cleared, as adding a layer always does.
  */
 void add_ground_layer(App& app, std::size_t source);
+
+/// Raises the "Squash tile layers" dialog with every visible, unlocked tile layer ticked
+void open_squash(App& app);
+
+/**
+ * @brief Squashes the tile layers <code>App::squash</code> names into one (see <code>level::squash_layers</code>)
+ *
+ * What the dialog's button runs. The result is selected, the undo history is cleared, as any change
+ * to the layers themselves does, and the dialog is put away. Fewer than two layers to read is
+ * reported and changes nothing.
+ */
+void squash_tile_layers(App& app);
+
+/// The dialog itself, while <code>App::squash</code> says it is open
+void squash_popup(App& app);
 /**
  * @brief The layer index a row dropped at `y` lands on
  *

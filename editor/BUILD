@@ -87,6 +87,7 @@ cc_library(
         "src/animation.cpp",
         "src/split.cpp",
         "src/sprites.cpp",
+        "src/squash.cpp",
         "src/weather.cpp",
         "src/version.cpp",
         "src/viewport.cpp",

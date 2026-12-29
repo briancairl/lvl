@@ -313,6 +313,7 @@ void new_member_level(App& app, const level::Settings& settings)
   app.undo.clear();
   app.path.clear();
   app.modified = false;
+  app.squash.open = false;
   app.layer = 1;
   app.entity = level::kNullEntity;
   app.view.fit = true;
@@ -486,6 +487,8 @@ void finish_job(App& app)
           // drawing the *previous* level wherever it draws overlays rather than tiles, so the map
           // was right zoomed in and the level before it zoomed out.
           invalidate_view(app);
+          // The layers it had ticked were the other level's
+          app.squash.open = false;
           app.path = job.path;
           app.modified = false;
           refresh_level_entry(app, job.path.view());
@@ -2012,6 +2015,10 @@ void main_menu(App& app)
       }
       ImGui::Separator();
       open_resize = ImGui::MenuItem("Resize level...");
+      if (ImGui::MenuItem("Squash tile layers..."))
+      {
+        open_squash(app);
+      }
       open_collision = ImGui::MenuItem("Refresh collision from tiles...") or open_collision;
       open_semantics = ImGui::MenuItem("Refresh semantics from tiles...") or open_semantics;
       if (ImGui::MenuItem("Derive materials from tiles"))
@@ -2145,6 +2152,7 @@ void main_menu(App& app)
   resize_popup(app, open_resize);
   collision_popup(app, open_collision);
   semantics_popup(app, open_semantics);
+  squash_popup(app);
 }
 
 /// Opaque pixels of one tile of the chosen tileset's decoded atlas (the scripted session's check
@@ -6657,6 +6665,117 @@ void smoke(App& app)
   case 130:
     app.sprite.open = false;
     break;
+  case 131: {
+    // Squashing tile layers, through the dialog's own commands. Three layers of a stack and one above
+    // it: what shows at the first cell is on the middle one, under a tile with nothing drawn on it
+    level::Level& lv = *app.level;
+    constexpr level::TileIndex kBlankTile = 20;
+    const auto id = static_cast<level::TileSetId>(app.tileset);
+    if (
+      app.tileset >= app.project->tilesets.size() or tile_coverage(app, level::TileRef{id, 0}, true) != 255 or
+      tile_coverage(app, level::TileRef{id, kBlankTile}, true) != 0)
+    {
+      report(app, Status::error("the demo atlas does not have the solid and the blank tile the squash needs"));
+      break;
+    }
+    const std::size_t base = level::add_layer(lv, level::LayerKind::kTiles, "smoke base");
+    app.smoke_squash_base = base;
+    for (const char* name : {"smoke middle", "smoke top", "smoke above"})
+    {
+      level::add_layer(lv, level::LayerKind::kTiles, name);
+    }
+    const auto put = [&lv, id](std::size_t layer, int x, level::TileIndex t) {
+      level::plane<level::TileGrid>(lv.layers[layer]).at(x, 0) = level::TileRef{id, t};
+    };
+    put(base, 0, 0);
+    put(base, 1, 2);
+    put(base + 1, 0, 3);
+    put(base + 2, 0, kBlankTile);
+    lv.layers[base + 3].locked = true;
+    app.generators.fill_layer = base + 2;
+    app.generators.scatter_layer = base + 3;
+    open_squash(app);
+    if (
+      app.squash.pick != level::SquashPick::kTopVisible or !app.squash.layers.test(base + 2) or
+      app.squash.layers.test(base + 3))
+    {
+      report(app, Status::error("the squash dialog did not start with the visible, unlocked layers ticked"));
+    }
+    app.squash.layers.reset();
+    for (std::size_t i = 0; i < 3; ++i)
+    {
+      app.squash.layers.set(base + i);
+    }
+    break;
+  }
+  case 132: {
+    // The dialog was drawn, and counted what the choice would do
+    level::Level& lv = *app.level;
+    const std::size_t base = app.smoke_squash_base;
+    const std::size_t before = lv.layers.size();
+    const level::SquashResult& plan = app.squash.plan;
+    if (
+      !ImGui::IsPopupOpen("Squash tile layers") or app.squash.stale or plan.layers != 3 or plan.cells != 2 or
+      plan.dropped != 2)
+    {
+      report(app, Status::error("the squash dialog did not come up and count what it would do"));
+    }
+    squash_tile_layers(app);
+    const auto id = static_cast<level::TileSetId>(app.tileset);
+    if (
+      lv.layers.size() != before - 2 or app.layer != base or lv.layers[base].name.view() != "smoke base squashed" or
+      app.squash.open)
+    {
+      report(app, Status::error("three layers were not squashed into one, selected and in the lowest one's place"));
+      break;
+    }
+    const auto& cells = level::plane<level::TileGrid>(lv.layers[base]);
+    if (cells.at(0, 0) != level::TileRef{id, 3} or cells.at(1, 0) != level::TileRef{id, 2} or !cells.at(2, 0).empty())
+    {
+      report(app, Status::error("the squash did not keep the topmost tile that shows"));
+    }
+    if (app.generators.fill_layer != base or app.generators.scatter_layer != base + 1)
+    {
+      report(app, Status::error("the Generate panel's layers did not follow the squash"));
+    }
+    break;
+  }
+  case 133: {
+    // The dialog has gone. Again with what is above it, taking the lowest tile and keeping both
+    level::Level& lv = *app.level;
+    const std::size_t base = app.smoke_squash_base;
+    if (ImGui::IsPopupOpen("Squash tile layers"))
+    {
+      report(app, Status::error("the squash dialog did not put itself away"));
+    }
+    const auto id = static_cast<level::TileSetId>(app.tileset);
+    level::plane<level::TileGrid>(lv.layers[base + 1]).at(0, 0) = level::TileRef{id, 0};
+    const std::size_t before = lv.layers.size();
+    open_squash(app);
+    app.squash.layers.reset();
+    app.squash.layers.set(base);
+    app.squash.layers.set(base + 1);
+    app.squash.pick = level::SquashPick::kBottomVisible;
+    app.squash.keep = true;
+    squash_tile_layers(app);
+    if (
+      lv.layers.size() != before + 1 or app.layer != base + 1 or !lv.layers[base + 1].visible or
+      lv.layers[base].visible or lv.layers[base + 2].visible or app.generators.scatter_layer != base + 2 or
+      level::plane<level::TileGrid>(lv.layers[base + 1]).at(0, 0) != level::TileRef{id, 3})
+    {
+      report(app, Status::error("squashing with the originals kept did not add a layer and hide them"));
+    }
+    break;
+  }
+  case 134:
+    // The later steps know nothing of these
+    while (app.level->layers.size() > app.smoke_squash_base)
+    {
+      level::remove_layer(*app.level, app.level->layers.size() - 1);
+    }
+    app.layer = 0;
+    invalidate_view(app);
+    break;
   default:
     // Finish through "Save and quit": the editor exits once the save succeeds
     LVL_LOG_INFO() << "Smoke test complete";
@@ -6739,6 +6858,7 @@ void invalidate_view(App& app)
 {
   app.overlays.all_dirty = true;
   app.minimap_dirty = true;
+  app.squash.stale = true;
 }
 
 void invalidate_layer(App& app, std::size_t layer)
@@ -6748,6 +6868,7 @@ void invalidate_layer(App& app, std::size_t layer)
     app.overlays.dirty[layer] = true;
   }
   app.minimap_dirty = true;
+  app.squash.stale = true;
 }
 
 void new_level(App& app, const level::Settings& settings)
@@ -6767,6 +6888,7 @@ void new_level(App& app, const level::Settings& settings)
   app.undo.clear();
   app.path.clear();
   app.modified = false;
+  app.squash.open = false;
   app.layer = 1;
   app.tileset = 0;
   app.entity = level::kNullEntity;

@@ -13,6 +13,7 @@
 #include "lvl/level/frame_edit.hpp"
 #include "lvl/level/level.hpp"
 #include "lvl/level/sprite.hpp"
+#include "lvl/level/squash.hpp"
 
 using namespace lvl;
 using namespace lvl::level;
@@ -821,6 +822,209 @@ TEST_F(LevelModel, AddGroundLayerTakesTheGroundPartsOfOneLayer)
   const Name cut = level.layers[kSource + 1].name;
   EXPECT_EQ(cut.size(), Name::kMaxLength);
   EXPECT_TRUE(cut.view().ends_with(" ground"));
+}
+
+namespace
+{
+
+constexpr std::size_t kSquashGround = 1;
+constexpr std::size_t kSquashDetail = 2;
+
+/**
+ * @brief Three tile layers stacked over six cells ("ground", "detail", "top"); returns the top one
+ *
+ * The tiles are 0 solid, 1 half there, 2 a little of it, 3 all but transparent. By cell, bottom to top:
+ * solid alone; solid, half, little; solid under bare; two bare ones; nothing; little under solid.
+ */
+std::size_t make_squash_stack(Level& level)
+{
+  create_default(level, Settings{.extents = {6, 1}});
+  const std::size_t top = add_layer(level, LayerKind::kTiles, "top");
+  constexpr int kTiles[3][6] = {{0, 0, 0, 3, -1, 2}, {-1, 1, -1, 3, -1, -1}, {-1, 2, 3, -1, -1, 0}};
+  const std::size_t at[] = {kSquashGround, kSquashDetail, top};
+  for (std::size_t n = 0; n < 3; ++n)
+  {
+    for (int x = 0; x < 6; ++x)
+    {
+      if (kTiles[n][x] >= 0)
+      {
+        // The detail layer's come from a second tileset, so which layer a tile is from can be told
+        const auto tileset = static_cast<TileSetId>(at[n] == kSquashDetail ? 1 : 0);
+        plane<TileGrid>(level.layers[at[n]]).at(x, 0) = TileRef{tileset, static_cast<TileIndex>(kTiles[n][x])};
+      }
+    }
+  }
+  return top;
+}
+
+TileCoverage make_squash_coverage(memory::Arena& arena)
+{
+  auto coverage = memory::make_vector<memory::Vector<std::uint8_t>>(arena);
+  coverage.reserve(2);
+  for (int i = 0; i < 2; ++i)
+  {
+    coverage.push_back(memory::make_vector<std::uint8_t>(arena, 4, 255));
+    coverage.back()[1] = 128;
+    coverage.back()[2] = 40;
+    coverage.back()[3] = 2;
+  }
+  return coverage;
+}
+
+/// A layer's cells as tileset * 10 + tile, -1 where there is none
+std::vector<int> tile_codes(const Layer& layer)
+{
+  std::vector<int> out;
+  for (const TileRef t : plane<TileGrid>(layer).values)
+  {
+    out.push_back(t.empty() ? -1 : t.tileset * 10 + static_cast<int>(t.tile));
+  }
+  return out;
+}
+
+}  // namespace
+
+TEST_F(LevelModel, SquashKeepsTheTileThePickNames)
+{
+  memory::Arena scratch;
+  memory::push(arena, scratch, 1 << 16, "scratch");
+  const TileCoverage coverage = make_squash_coverage(arena);
+  const std::pair<SquashPick, std::vector<int>> cases[] = {
+    {SquashPick::kTopVisible, {0, 2, 0, 13, -1, 0}},
+    {SquashPick::kTop, {0, 2, 3, 13, -1, 0}},
+    {SquashPick::kMostOpaque, {0, 0, 0, 13, -1, 0}},
+    {SquashPick::kBottomVisible, {0, 0, 0, 3, -1, 2}},
+  };
+  for (const auto& [pick, expected] : cases)
+  {
+    SCOPED_TRACE(enum_name(pick));
+    Level level{arena};
+    const std::size_t top = make_squash_stack(level);
+    const std::size_t before = level.layers.size();
+    // Listed the wrong way round: the order is the level's
+    const std::size_t layers[] = {top, kSquashDetail, kSquashGround};
+    const SquashResult plan = plan_squash(level, layers, 3, pick, coverage, scratch);
+    EXPECT_EQ(level.layers.size(), before) << "a plan changes nothing";
+    const SquashResult result = squash_layers(level, layers, 3, pick, coverage, false, scratch);
+
+    EXPECT_EQ(result.layers, 3UL);
+    EXPECT_EQ(result.cells, 5UL);
+    EXPECT_EQ(result.dropped, 5UL);
+    EXPECT_EQ(plan.cells, result.cells);
+    EXPECT_EQ(plan.dropped, result.dropped);
+    EXPECT_EQ(plan.see_through, result.see_through);
+    ASSERT_EQ(level.layers.size(), before - 2);
+    ASSERT_EQ(result.layer, kSquashGround) << "the lowest one's place";
+    EXPECT_EQ(tile_codes(level.layers[result.layer]), expected);
+    EXPECT_EQ(level.layers[result.layer].name.view(), "ground squashed");
+    EXPECT_EQ(level.layers[result.layer + 1].kind, LayerKind::kCollision) << "other kinds are left alone";
+    EXPECT_EQ(scratch.utilized, 0UL);
+  }
+}
+
+TEST_F(LevelModel, SquashCountsTheCellsThatMayLookDifferent)
+{
+  memory::Arena scratch;
+  memory::push(arena, scratch, 1 << 16, "scratch");
+  const TileCoverage coverage = make_squash_coverage(arena);
+  Level level{arena};
+  const std::size_t layers[] = {kSquashGround, kSquashDetail, make_squash_stack(level)};
+  // The little one over the rest of cell 1, and the bare ones of cell 3
+  EXPECT_EQ(plan_squash(level, layers, 3, SquashPick::kTopVisible, coverage, scratch).see_through, 2UL);
+  EXPECT_EQ(plan_squash(level, layers, 3, SquashPick::kMostOpaque, coverage, scratch).see_through, 1UL);
+}
+
+TEST_F(LevelModel, SquashLeavesTheLayersItDoesNotReadAlone)
+{
+  memory::Arena scratch;
+  memory::push(arena, scratch, 1 << 16, "scratch");
+  const TileCoverage coverage = make_squash_coverage(arena);
+  {
+    Level level{arena};
+    const std::size_t top = make_squash_stack(level);
+    level.layers[top].visible = false;
+    const std::vector<int> hidden = tile_codes(level.layers[top]);
+    const std::size_t layers[] = {kSquashGround, kSquashDetail, top};
+    const SquashResult result = squash_layers(level, layers, 3, SquashPick::kTopVisible, coverage, false, scratch);
+    EXPECT_EQ(result.layers, 2UL);
+    EXPECT_EQ(tile_codes(level.layers[result.layer]), (std::vector<int>{0, 11, 0, 13, -1, 2}));
+    EXPECT_EQ(level.layers.back().name.view(), "top");
+    EXPECT_EQ(tile_codes(level.layers.back()), hidden);
+  }
+  {
+    // The top-most pick does read it
+    Level level{arena};
+    const std::size_t top = make_squash_stack(level);
+    level.layers[top].visible = false;
+    const std::size_t layers[] = {kSquashGround, kSquashDetail, top};
+    const SquashResult result = squash_layers(level, layers, 3, SquashPick::kTop, coverage, false, scratch);
+    EXPECT_EQ(result.layers, 3UL);
+    EXPECT_EQ(tile_codes(level.layers[result.layer]), (std::vector<int>{0, 2, 3, 13, -1, 0}));
+    EXPECT_TRUE(level.layers[result.layer].visible);
+  }
+  {
+    // One layer left to read, or one of another kind, is nothing to squash
+    Level level{arena};
+    make_squash_stack(level);
+    level.layers[kSquashDetail].opacity = 0.0F;
+    const std::size_t before = level.layers.size();
+    const std::size_t layers[] = {0, kSquashGround, kSquashDetail};
+    EXPECT_EQ(squash_layers(level, layers, 3, SquashPick::kTopVisible, coverage, false, scratch).layers, 1UL);
+    EXPECT_EQ(level.layers.size(), before);
+    EXPECT_EQ(level.layers[kSquashGround].name.view(), "ground");
+  }
+}
+
+TEST_F(LevelModel, SquashCanKeepTheLayersItReadHidden)
+{
+  memory::Arena scratch;
+  memory::push(arena, scratch, 1 << 16, "scratch");
+  const TileCoverage coverage = make_squash_coverage(arena);
+  Level level{arena};
+  const std::size_t top = make_squash_stack(level);
+  level.layers[kSquashDetail].z_sorted = true;
+  level.layers[kSquashDetail].opacity = 0.5F;
+  level.layers[kSquashDetail].animation_fps = 2.0F;
+  const std::vector<int> detail = tile_codes(level.layers[kSquashDetail]);
+  const std::vector<int> over = tile_codes(level.layers[top]);
+  const std::size_t before = level.layers.size();
+
+  const std::size_t layers[] = {kSquashDetail, top};
+  const SquashResult result = squash_layers(level, layers, 2, SquashPick::kTopVisible, coverage, true, scratch);
+  ASSERT_EQ(level.layers.size(), before + 1);
+  ASSERT_EQ(result.layer, kSquashDetail + 1);
+  const Layer& squashed = level.layers[result.layer];
+  EXPECT_EQ(tile_codes(squashed), (std::vector<int>{-1, 2, 3, 13, -1, 0}));
+  EXPECT_EQ(squashed.name.view(), "detail squashed");
+  EXPECT_TRUE(squashed.visible);
+  EXPECT_TRUE(squashed.z_sorted);
+  EXPECT_EQ(squashed.opacity, 0.5F);
+  EXPECT_EQ(squashed.animation_fps, 2.0F);
+
+  EXPECT_FALSE(level.layers[kSquashDetail].visible);
+  EXPECT_FALSE(level.layers[top + 1].visible);
+  EXPECT_EQ(tile_codes(level.layers[kSquashDetail]), detail);
+  EXPECT_EQ(tile_codes(level.layers[top + 1]), over);
+  EXPECT_TRUE(level.layers[kSquashGround].visible) << "not one of those squashed";
+}
+
+TEST_F(LevelModel, SquashedNamesFitAndDoNotPileUp)
+{
+  memory::Arena scratch;
+  memory::push(arena, scratch, 1 << 16, "scratch");
+  const TileCoverage coverage = make_squash_coverage(arena);
+  Level level{arena};
+  const std::size_t top = make_squash_stack(level);
+  const std::string longest(Name::kMaxLength, 'x');
+  level.layers[kSquashGround].name = Name{longest};
+  const std::size_t first[] = {kSquashGround, kSquashDetail};
+  squash_layers(level, first, 2, SquashPick::kTopVisible, coverage, false, scratch);
+  const Name cut = level.layers[kSquashGround].name;
+  EXPECT_EQ(cut.size(), Name::kMaxLength);
+  EXPECT_TRUE(cut.view().ends_with(" squashed"));
+  const std::size_t second[] = {kSquashGround, top - 1};
+  EXPECT_EQ(squash_layers(level, second, 2, SquashPick::kTopVisible, coverage, false, scratch).layers, 2UL);
+  EXPECT_EQ(level.layers[kSquashGround].name, cut);
 }
 
 TEST_F(LevelModel, DeriveSemanticsSquashesTheChosenTileLayersTopFirst)

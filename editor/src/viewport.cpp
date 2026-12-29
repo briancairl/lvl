@@ -1503,15 +1503,13 @@ void toolbar(App& app)
   }
 }
 
-/// Below this mean coverage (of 255) a tile counts as leaving its cell bare
-constexpr int kBareCoverage = 8;
+}  // namespace
 
-/// Whether a tile drawn at a cell leaves it all but bare, its ground part included
-bool all_but_transparent(const App& app, TileRef t)
+int tile_coverage(const App& app, TileRef t, bool with_ground)
 {
-  if (t.tileset >= kMaxTileSets)
+  if (t.tileset >= app.project->tilesets.size() or t.tileset >= kMaxTileSets)
   {
-    return false;
+    return 0;
   }
   const TileSet& ts = app.project->tilesets[t.tileset];
   const TileIndex drawn = seasonal_tile(ts, t.tile, view_season(app));
@@ -1519,21 +1517,18 @@ bool all_but_transparent(const App& app, TileRef t)
   const auto& colors = app.assets.tile_colors[t.tileset];
   const auto coverage = [&colors](TileIndex i) -> int { return i < colors.size() ? colors[i].a : 255; };
   int a = coverage(drawn);
-  if (
-    drawn < ts.tiles.size() and ts.tiles[drawn].beneath_tile != kNoTileIndex and
-    app.view.split_parts != SplitParts::kHidden)
+  if (with_ground and drawn < ts.tiles.size() and ts.tiles[drawn].beneath_tile != kNoTileIndex)
   {
-    a = std::max(a, coverage(ts.tiles[drawn].beneath_tile));
+    // The two halves share out one tile's pixels, so between them they cover what it did
+    a = std::min(255, a + coverage(ts.tiles[drawn].beneath_tile));
   }
-  return a < kBareCoverage;
+  return a;
 }
-
-}  // namespace
 
 std::size_t top_tile_layer(const App& app, Cell c)
 {
   const Level& lv = *app.level;
-  const project::Project& pr = *app.project;
+  const bool with_ground = app.view.split_parts != SplitParts::kHidden;
   for (std::size_t n = lv.layers.size(); n-- > 0;)
   {
     const Layer& layer = lv.layers[n];
@@ -1542,7 +1537,7 @@ std::size_t top_tile_layer(const App& app, Cell c)
       continue;
     }
     const TileRef t = plane<TileGrid>(layer).at(c);
-    if (t.empty() or t.tileset >= pr.tilesets.size() or all_but_transparent(app, t))
+    if (t.empty() or tile_coverage(app, t, with_ground) < kBareCoverage)
     {
       continue;
     }
