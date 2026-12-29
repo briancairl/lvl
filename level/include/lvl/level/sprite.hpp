@@ -42,6 +42,8 @@ inline constexpr std::size_t kMaxSpriteSequences = 256;
 inline constexpr std::size_t kMaxFrameGroups = 2048;
 /// Most per-frame speeds one sheet may hold, across all of its groups
 inline constexpr std::size_t kMaxFrameSpeeds = 4096;
+/// Most offsets one sheet may hold, across all of its repeated frames
+inline constexpr std::size_t kMaxFrameOffsets = 4096;
 /// Most bindings one animation set may hold (120 is the whole action x direction grid)
 inline constexpr std::size_t kMaxAnimationBindings = 256;
 
@@ -85,7 +87,25 @@ enum class FrameLayout : std::uint8_t
   kSingle,
   /// <code>rows</code> x <code>cols</code> frames, each <code>rect</code>-sized, stepping right then down
   kGrid,
+  /// The one frame <code>rect</code> again and again, drawn a way off each time: a frame for each offset
+  kRepeat,
 };
+
+/**
+ * @brief How far from where its object stands a frame is drawn, in the frame's own pixels
+ *
+ * +x is right and +y is down, whichever way the frame is flipped. Only the picture moves: the
+ * collision box and the baseline stay where the object is, so something bobbing in the air is still
+ * touched, and still stood behind, where its shadow would be. A frame's <code>speed</code> is the
+ * other thing, which moves the object itself.
+ */
+struct FrameOffset
+{
+  float x = 0.0F;
+  float y = 0.0F;
+};
+
+[[nodiscard]] inline bool operator==(const FrameOffset& a, const FrameOffset& b) { return a.x == b.x and a.y == b.y; }
 
 /**
  * @brief A run of frames cut from the atlas on one lattice
@@ -97,7 +117,8 @@ enum class FrameLayout : std::uint8_t
  *
  * The frames of one group share their <code>aabb</code>, flags and sorting, since they are one
  * motion drawn several times. Only <code>speeds</code> is per frame -- a swing moves the character
- * on some of its frames and not others.
+ * on some of its frames and not others -- and, for a repeated frame, <code>offsets</code>, which are
+ * all there is to tell its frames apart.
  * <code>edit_frames</code> cuts a grid up where some of its frames are to differ (frame_edit.hpp).
  */
 struct FrameGroup
@@ -123,6 +144,9 @@ struct FrameGroup
   /// Per-frame speeds, spanning <code>SpriteSheet::speeds</code> (kGrid only; empty for none)
   std::uint32_t speeds_first = 0;
   std::uint32_t speeds_count = 0;
+  /// One offset per frame, spanning <code>SpriteSheet::offsets</code> (kRepeat only, which has at least one)
+  std::uint32_t offsets_first = 0;
+  std::uint32_t offsets_count = 0;
 };
 
 /// A named run of frames; its groups are <code>count</code> entries of the sheet's <code>groups</code>
@@ -137,8 +161,8 @@ struct SpriteSequence
 /**
  * @brief An atlas image and the sequences cut from it (one gft sprite-sheet file)
  *
- * <code>groups</code> and <code>speeds</code> are flat tables the sequences and groups span into,
- * always packed and in the order they are listed -- the same shape a tileset's tile groups use, so
+ * <code>groups</code>, <code>speeds</code> and <code>offsets</code> are flat tables the sequences and groups
+ * span into, always packed and in the order they are listed -- the same shape a tileset's tile groups use, so
  * adding a sequence reuses the block rather than leaving the last one behind in a bump arena.
  *
  * The sheet's <code>name</code> is its file name's stem and is not stored in the file, since gft's
@@ -168,7 +192,8 @@ struct SpriteSheet
   explicit SpriteSheet(memory::Arena& arena) :
       sequences{memory::ArenaAllocator<SpriteSequence>{arena}},
       groups{memory::ArenaAllocator<FrameGroup>{arena}},
-      speeds{memory::ArenaAllocator<float>{arena}}
+      speeds{memory::ArenaAllocator<float>{arena}},
+      offsets{memory::ArenaAllocator<FrameOffset>{arena}}
   {}
 
   Name name;
@@ -182,6 +207,7 @@ struct SpriteSheet
   memory::Vector<SpriteSequence> sequences;
   memory::Vector<FrameGroup> groups;
   memory::Vector<float> speeds;
+  memory::Vector<FrameOffset> offsets;
 };
 
 /// A project's sprite sheets, in the order its manifest lists them
@@ -213,6 +239,8 @@ struct SpriteFrame
   bool flip_x = false;
   bool flip_y = false;
   float speed = 0.0F;
+  /// Where it is drawn from where its object stands; zero for all but a repeated frame
+  FrameOffset offset;
   /// The group it came from, for the editor's "which group is this frame?"
   std::uint32_t group = 0;
 };
@@ -241,7 +269,7 @@ inline constexpr std::size_t kNoSequence = static_cast<std::size_t>(-1);
  *
  * A group's <code>speeds_first</code> indexes <code>speeds</code>, the caller's own flat table; the
  * values are copied into the sheet's and the spans re-pointed, so a caller never has to know where
- * in the sheet its frames will land.
+ * in the sheet its frames will land. <code>offsets</code> is the same for <code>offsets_first</code>.
  */
 std::size_t set_sequence(
   SpriteSheet& sheet,
@@ -249,13 +277,57 @@ std::size_t set_sequence(
   const FrameGroup* groups,
   std::size_t count,
   const float* speeds = nullptr,
-  std::size_t speed_count = 0);
+  std::size_t speed_count = 0,
+  const FrameOffset* offsets = nullptr,
+  std::size_t offset_count = 0);
+
+/**
+ * @brief Gives group <code>group</code> of the sheet these offsets in place of the ones it has
+ *
+ * Makes it a repeated frame with as many frames as there are offsets, keeping its rectangle and
+ * everything else its frames share but the speeds of a grid it was; none at all makes it the single
+ * frame it repeated. The later groups' spans move along. <code>offsets</code> may not point into the sheet's own table.
+ *
+ * @return false, with the sheet untouched, if there is no such group or no room for them
+ */
+bool set_frame_offsets(SpriteSheet& sheet, std::size_t group, const FrameOffset* offsets, std::size_t count);
+
+/// How far the frames of a sequence are ever drawn from where its object stands: the least box holding
+/// that place (0, 0) and every offset, which is what a view of it playing has to make room for
+void offset_bounds(const SpriteSheet& sheet, const SpriteSequence& sequence, FrameOffset& low, FrameOffset& high);
+
+/// The path a repeated frame is moved along, there and back, so that it can be played over and over
+enum class MotionPath : std::uint8_t
+{
+  /// To one side and then as far to the other: a thing swaying, or floating up and down
+  kSway,
+  /// Out to one side and back, quickest where it starts: a thing hopping
+  kHop,
+  /// Around an ellipse
+  kCircle,
+};
+
+/// A motion to work the offsets of a repeated frame out from, rather than have them typed one by one
+struct FrameMotion
+{
+  MotionPath path = MotionPath::kSway;
+  /// How many frames it takes to come back to where it started
+  int frames = 8;
+  /// How far it goes each way (up is negative)
+  float x = 0.0F;
+  float y = -2.0F;
+  /// Keep to whole pixels, which is what keeps pixel art from being drawn between them
+  bool whole = true;
+};
+
+/// Where <code>motion</code> has the frame drawn the <code>index</code>th time it is shown
+[[nodiscard]] FrameOffset motion_offset(const FrameMotion& motion, std::size_t index);
 
 /// Removes sequence <code>index</code>, compacting the tables the later sequences span
 void remove_sequence(SpriteSheet& sheet, std::size_t index);
 
 /**
- * @brief Drops every sequence unless they span the group and speed tables exactly
+ * @brief Drops every sequence unless they span the group, speed and offset tables exactly
  *
  * The backstop a file goes through: the tables are always written packed and in the order the
  * sequences are listed, so a file whose sequences do not span them cannot say which groups are

@@ -1503,9 +1503,27 @@ cannot drift from what the game loads. The stored `aabb` is frame-local from the
 top-left (gft re-centres it: `collider.top -= rect.height / 2`), so it is drawn straight over the
 rect.
 
-The sequences span the sheet's flat `groups` table and a group's per-frame speeds span its flat
-`speeds` table -- the same shape a tileset's groups and the level index's object names use, always
-packed and in listing order, with `validate_sequences` the backstop that drops all of them rather
+**`kRepeat` is one frame shown again and again, drawn a way off each time** (`FrameOffset`, one per
+frame): a crystal bobbing, a sign swaying, without art for every step of it. In the file it is a third
+type of element, `{"type": "repeat", "data": {<a single frame>}, "offsets": [{"x": 0, "y": -2}, ...]}`,
++x right and +y down in the frame's own pixels whichever way it is flipped. It needs at least one offset,
+and is the only group with any. **Only the picture moves**: the collision box, the baseline and the ground
+an object stands on stay where the object is, which is how it differs from `speed`, which moves the object
+itself. The type was added to gft for this (`SpriteFrameOffset`): a gft from before it **asserts** on a
+sheet using one, and an lvl from before it refuses the sheet. No other sheet reads any differently, so
+`kSpriteSheetVersion` stayed as it was.
+
+In the Sprite sheets window it is a **Layout**, "repeat", which keeps the first frame the group had and
+starts it on a motion. `level::motion_offset` works one out (`FrameMotion`: a sway, a hop or a circle, how far,
+over how many frames, on whole pixels or not), "Fill" writes it, and each offset can then be moved, repeated,
+reordered or removed by hand (`set_frame_layout`, `set_frame_motion`, `edit_frame_offset`). `set_frame_offsets`
+is the one thing that changes how many there are, since the later groups' spans follow. Previews make room for
+the whole motion (`offset_bounds`), and the map draws and picks an object where its resting frame is offset
+to. The weather ignores offsets, here and in gft: it has a drift of its own.
+
+The sequences span the sheet's flat `groups` table, a group's per-frame speeds its flat `speeds`
+table and a repeated frame's offsets its flat `offsets` table -- the same shape a tileset's groups
+and the level index's object names use, always packed and in listing order, with `validate_sequences` the backstop that drops all of them rather
 than let one sequence read another's frames. A **per-frame speed** is the one thing about a group
 that is not uniform: a swing moves the character on some of its frames and not others.
 
@@ -1577,8 +1595,9 @@ plays, and what is dragged or typed goes to every frame that is picked of every 
   through, so the last frame is every one's last.
 - **How a sequence was cut does not matter.** The frames of a group share one box, so editing some of
   a grid's cuts it into smaller grids around them (`edit_frames`), and neighbouring grids that agree
-  again are joined. The frames, their order and their speeds never change by it. The pieces are grids
-  rather than singles, and never use `start`/`stop`.
+  again are joined; a repeated frame is cut and joined the same way. The frames, their order, their
+  speeds and their offsets never change by it. The pieces of a grid are grids rather than singles, and
+  never use `start`/`stop`.
 - Ticks are held **by name** (`BoxWindow::ticked`), as a binding holds a sequence, since the indices
   move when a sheet is edited; `rename_sequence` carries a tick along.
 - The picked frames are drawn over one another, centred as the game places them, so a box that suits
@@ -2289,7 +2308,10 @@ one check to mark required:
 - `//level`: one box and baseline written over several sequences (from the centre whatever the
   frame's size, only the fields set, part of a grid cut out of it and joined again once it agrees,
   every way of picking frames out of an awkward grid leaving its frames and speeds as they were, and
-  frames picked by number and stretched over other lengths); a sprite sheet round-tripping in gft's own shape (a grid group with per-frame speeds
+  frames picked by number and stretched over other lengths); a repeated frame being a frame for each of its
+  offsets and nothing else, a group given offsets or none moving the later ones' along, one cut by every
+  pick of its frames and joined again with every offset kept, a motion coming back to where it started, and
+  one round-tripping beside a grid and a single frame, with one that has no offsets refused; a sprite sheet round-tripping in gft's own shape (a grid group with per-frame speeds
   beside a single group, the grid's frames stepping right then down, `start`/`stop` picking part of
   a row), one of gft's own sheets reading unchanged, sequences spanning one packed frame table
   (removed with the table and the speeds compacted, and ones that do not pack it all dropped), an
@@ -2633,6 +2655,9 @@ a layer written to the project's artifacts folder as a PNG; an atlas chosen from
   ticked by their name, given one box and one baseline by the window's own drags, the last frame of
   each edited alone, frames picked by number, all of it read back from the sheet's file, and the grid
   whole again once its frames agree, the window drawn throughout and under a job (steps 125-127);
+  a grid made a repeat of its first frame by the window's own controls, its offsets edited one by one down
+  to the last, a static playing it picked on the map where its frame is drawn and not where it stands, its ground
+  unmoved, and the offsets read back from the sheet's file (steps 128-130);
   then "Save and quit"
   ends the session, writing an edit that only the project held. It requires no
   errors logged; the final frame and exports are kept as test outputs. The script gives the

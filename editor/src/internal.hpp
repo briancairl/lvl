@@ -628,8 +628,50 @@ SpriteAtlas* sprite_atlas(App& app, std::size_t sheet);
 /// Drops every decoded sprite atlas and rewinds the arena they live in
 void release_sprite_atlases(App& app);
 
-/// Draws one frame of a sequence as an ImGui image <code>height</code> pixels tall, tinted
-void sprite_frame_image(const SpriteAtlas& atlas, const level::SpriteFrame& frame, float height, std::uint32_t tint);
+/**
+ * @brief Draws one frame of <code>sequence</code> as an ImGui item <code>height</code> pixels tall, tinted
+ *
+ * Where its frames are offset the item is all the room they move in, and stays that size, so that a
+ * sequence that is played is seen to move rather than to be resized.
+ */
+void sprite_frame_image(
+  const SpriteAtlas& atlas,
+  const level::SpriteSheet& sheet,
+  const level::SpriteSequence& sequence,
+  const level::SpriteFrame& frame,
+  float height,
+  std::uint32_t tint);
+
+/**
+ * @brief Changes how frame group <code>group</code> of the open sheet gives its frames
+ *
+ * A group made a repeated frame repeats the first one it had, moved along
+ * <code>App::sprite.motion</code>; one that was keeps its frame and loses its offsets.
+ *
+ * @return false, reported and with nothing changed, if the sheet has no room for the offsets
+ */
+bool set_frame_layout(App& app, std::size_t group, level::FrameLayout layout);
+
+/// Gives a repeated frame of the open sheet the offsets of <code>motion</code> in place of its own
+bool set_frame_motion(App& app, std::size_t group, const level::FrameMotion& motion);
+
+/// What can be done with one of the times a repeated frame is shown, besides moving it
+enum class OffsetEdit : std::uint8_t
+{
+  kEarlier,
+  kLater,
+  /// Shown once more, straight after
+  kDuplicate,
+  kRemove,
+};
+
+/**
+ * @brief Does <code>edit</code> to the <code>index</code>th offset of a repeated frame of the open sheet
+ *
+ * @return false, with nothing changed, for one that cannot be done: the first cannot come earlier, and
+ *         the last one left cannot be removed
+ */
+bool edit_frame_offset(App& app, std::size_t group, std::size_t index, OffsetEdit edit);
 
 /**
  * @brief The colour a name is drawn and boxed in, from a fixed set

@@ -6,6 +6,8 @@
 
 // C++ Standard Library
 #include <algorithm>
+#include <cmath>
+#include <numbers>
 
 // LVL
 #include "lvl/level/sprite.hpp"
@@ -35,6 +37,10 @@ std::size_t frame_count(const FrameGroup& group)
   if (group.layout == FrameLayout::kSingle)
   {
     return 1;
+  }
+  if (group.layout == FrameLayout::kRepeat)
+  {
+    return group.offsets_count;
   }
   const std::size_t lattice = static_cast<std::size_t>(group.rows) * static_cast<std::size_t>(group.cols);
   // gft's getFrameCount: stop caps the run, start skips into it. Neither may take it past the end,
@@ -91,6 +97,10 @@ bool sequence_frame(const SpriteSheet& sheet, const SpriteSequence& sequence, st
         out.speed = sheet.speeds[group.speeds_first + at];
       }
     }
+    else if (group.layout == FrameLayout::kRepeat and group.offsets_first + at < sheet.offsets.size())
+    {
+      out.offset = sheet.offsets[group.offsets_first + at];
+    }
     return true;
   }
   return false;
@@ -114,7 +124,9 @@ std::size_t set_sequence(
   const FrameGroup* groups,
   std::size_t count,
   const float* speeds,
-  std::size_t speed_count)
+  std::size_t speed_count,
+  const FrameOffset* offsets,
+  std::size_t offset_count)
 {
   if (name.empty() or count == 0 or groups == nullptr)
   {
@@ -130,11 +142,13 @@ std::size_t set_sequence(
     return kNoSequence;
   }
   std::size_t needed = 0;
+  std::size_t needed_offsets = 0;
   for (std::size_t i = 0; i < count; ++i)
   {
     needed += groups[i].speeds_count;
+    needed_offsets += groups[i].offsets_count;
   }
-  if (sheet.speeds.size() + needed > kMaxFrameSpeeds)
+  if (sheet.speeds.size() + needed > kMaxFrameSpeeds or sheet.offsets.size() + needed_offsets > kMaxFrameOffsets)
   {
     return kNoSequence;
   }
@@ -145,21 +159,17 @@ std::size_t set_sequence(
   for (std::size_t i = 0; i < count; ++i)
   {
     FrameGroup group = groups[i];
-    // The caller's speeds point at its own buffer; re-span them into the sheet's table
-    if (group.speeds_count > 0)
-    {
-      const auto first = static_cast<std::uint32_t>(sheet.speeds.size());
-      for (std::size_t s = 0; s < group.speeds_count; ++s)
+    // The caller's speeds and offsets point at its own buffers; re-span them into the sheet's tables
+    const auto take = [](auto& table, std::uint32_t& first, std::size_t n, const auto* from, std::size_t from_count) {
+      const auto at = static_cast<std::uint32_t>(table.size());
+      for (std::size_t j = first; j < first + n; ++j)
       {
-        const std::size_t at = static_cast<std::size_t>(group.speeds_first) + s;
-        sheet.speeds.push_back((speeds != nullptr and at < speed_count) ? speeds[at] : 0.0F);
+        table.push_back((from != nullptr and j < from_count) ? from[j] : std::decay_t<decltype(*from)>{});
       }
-      group.speeds_first = first;
-    }
-    else
-    {
-      group.speeds_first = 0;
-    }
+      first = (n > 0) ? at : 0;
+    };
+    take(sheet.speeds, group.speeds_first, group.speeds_count, speeds, speed_count);
+    take(sheet.offsets, group.offsets_first, group.offsets_count, offsets, offset_count);
     sheet.groups.push_back(group);
   }
   sheet.sequences.push_back(sequence);
@@ -175,46 +185,136 @@ void remove_sequence(SpriteSheet& sheet, std::size_t index)
   const SpriteSequence sequence = sheet.sequences[index];
   const std::size_t first = std::min<std::size_t>(sequence.first, sheet.groups.size());
   const std::size_t last = std::min<std::size_t>(first + sequence.count, sheet.groups.size());
-  // The speeds the dropped groups span go with them, and the later groups' spans close up
-  std::size_t speeds_first = sheet.speeds.size();
-  std::size_t speeds_last = 0;
-  for (std::size_t i = first; i < last; ++i)
-  {
-    if (sheet.groups[i].speeds_count > 0)
+  // The speeds and offsets the dropped groups span go with them, and the later groups' spans close up
+  const auto drop = [&](auto& table, std::uint32_t FrameGroup::*span_first, std::uint32_t FrameGroup::*span_count) {
+    std::size_t from = table.size();
+    std::size_t to = 0;
+    for (std::size_t i = first; i < last; ++i)
     {
-      speeds_first = std::min<std::size_t>(speeds_first, sheet.groups[i].speeds_first);
-      speeds_last = std::max<std::size_t>(speeds_last, sheet.groups[i].speeds_first + sheet.groups[i].speeds_count);
+      const FrameGroup& group = sheet.groups[i];
+      if (group.*span_count > 0)
+      {
+        from = std::min<std::size_t>(from, group.*span_first);
+        to = std::max<std::size_t>(to, group.*span_first + group.*span_count);
+      }
     }
-  }
-  const std::size_t speeds_removed = (speeds_last > speeds_first) ? speeds_last - speeds_first : 0;
-  if (speeds_removed > 0)
-  {
-    sheet.speeds.erase(
-      sheet.speeds.begin() + static_cast<std::ptrdiff_t>(speeds_first),
-      sheet.speeds.begin() + static_cast<std::ptrdiff_t>(speeds_last));
-  }
+    if (to <= from)
+    {
+      return;
+    }
+    table.erase(table.begin() + static_cast<std::ptrdiff_t>(from), table.begin() + static_cast<std::ptrdiff_t>(to));
+    for (std::size_t i = last; i < sheet.groups.size(); ++i)
+    {
+      FrameGroup& later = sheet.groups[i];
+      later.*span_first -= (later.*span_count > 0) ? static_cast<std::uint32_t>(to - from) : 0;
+    }
+  };
+  drop(sheet.speeds, &FrameGroup::speeds_first, &FrameGroup::speeds_count);
+  drop(sheet.offsets, &FrameGroup::offsets_first, &FrameGroup::offsets_count);
   sheet.groups.erase(
     sheet.groups.begin() + static_cast<std::ptrdiff_t>(first),
     sheet.groups.begin() + static_cast<std::ptrdiff_t>(last));
   sheet.sequences.erase(sheet.sequences.begin() + static_cast<std::ptrdiff_t>(index));
   const auto removed = static_cast<std::uint32_t>(last - first);
-  for (FrameGroup& later : sheet.groups)
-  {
-    if (speeds_removed > 0 and later.speeds_first >= speeds_last)
-    {
-      later.speeds_first -= static_cast<std::uint32_t>(speeds_removed);
-    }
-  }
   for (SpriteSequence& later : sheet.sequences)
   {
     later.first -= (later.first > first) ? removed : 0;
   }
 }
 
+bool set_frame_offsets(SpriteSheet& sheet, std::size_t group, const FrameOffset* offsets, std::size_t count)
+{
+  if (group >= sheet.groups.size())
+  {
+    return false;
+  }
+  FrameGroup& edited = sheet.groups[group];
+  if (sheet.offsets.size() - edited.offsets_count + count > kMaxFrameOffsets)
+  {
+    return false;
+  }
+  // The tables are packed in the order the groups are listed, so a group's place in one follows from
+  // those before it, and those after it move along
+  const auto replace = [&](
+                         auto& table,
+                         std::uint32_t FrameGroup::*span_first,
+                         std::uint32_t FrameGroup::*span_count,
+                         const auto* with,
+                         std::size_t with_count) {
+    std::ptrdiff_t at = 0;
+    for (std::size_t g = 0; g < group; ++g)
+    {
+      at += sheet.groups[g].*span_count;
+    }
+    table.erase(table.begin() + at, table.begin() + at + edited.*span_count);
+    table.insert(table.begin() + at, with, with + with_count);
+    edited.*span_count = static_cast<std::uint32_t>(with_count);
+    std::uint32_t next = 0;
+    for (FrameGroup& each : sheet.groups)
+    {
+      each.*span_first = (each.*span_count > 0) ? next : 0;
+      next += each.*span_count;
+    }
+  };
+  replace(sheet.offsets, &FrameGroup::offsets_first, &FrameGroup::offsets_count, offsets, count);
+  if (count > 0)
+  {
+    // The speeds of the grid it was are of frames it no longer has
+    replace(sheet.speeds, &FrameGroup::speeds_first, &FrameGroup::speeds_count, static_cast<const float*>(nullptr), 0);
+  }
+  edited.layout = (count > 0) ? FrameLayout::kRepeat : FrameLayout::kSingle;
+  return true;
+}
+
+void offset_bounds(const SpriteSheet& sheet, const SpriteSequence& sequence, FrameOffset& low, FrameOffset& high)
+{
+  low = high = FrameOffset{};
+  const std::size_t last = std::min<std::size_t>(sequence.first + sequence.count, sheet.groups.size());
+  for (std::size_t g = std::min<std::size_t>(sequence.first, sheet.groups.size()); g < last; ++g)
+  {
+    const FrameGroup& group = sheet.groups[g];
+    const std::size_t end = std::min<std::size_t>(group.offsets_first + group.offsets_count, sheet.offsets.size());
+    for (std::size_t i = group.offsets_first; i < end; ++i)
+    {
+      const FrameOffset& offset = sheet.offsets[i];
+      low = FrameOffset{std::min(low.x, offset.x), std::min(low.y, offset.y)};
+      high = FrameOffset{std::max(high.x, offset.x), std::max(high.y, offset.y)};
+    }
+  }
+}
+
+FrameOffset motion_offset(const FrameMotion& motion, std::size_t index)
+{
+  const double turn = 2.0 * std::numbers::pi * static_cast<double>(index) / std::max(motion.frames, 1);
+  double along_x = std::sin(turn);
+  double along_y = along_x;
+  switch (motion.path)
+  {
+  case MotionPath::kSway:
+    break;
+  case MotionPath::kHop:
+    // Half a turn, over which the sine only goes out and back
+    along_x = std::sin(turn / 2.0);
+    along_y = along_x;
+    break;
+  case MotionPath::kCircle:
+    along_y = std::cos(turn);
+    break;
+  }
+  // Nobody can see a hundredth of a pixel, and it reads better in the file than what a sine comes to
+  const double steps = motion.whole ? 1.0 : 100.0;
+  // Adding zero makes a negative zero, which a file would have as "-0.0", a plain one
+  const auto placed = [&](float reach, double along) {
+    return static_cast<float>(std::round(static_cast<double>(reach) * along * steps) / steps) + 0.0F;
+  };
+  return FrameOffset{placed(motion.x, along_x), placed(motion.y, along_y)};
+}
+
 std::size_t validate_sequences(SpriteSheet& sheet)
 {
   std::size_t next = 0;
   std::size_t speeds = 0;
+  std::size_t offsets = 0;
   bool packed = true;
   for (const SpriteSequence& sequence : sheet.sequences)
   {
@@ -225,10 +325,13 @@ std::size_t validate_sequences(SpriteSheet& sheet)
       const FrameGroup& group = sheet.groups[i];
       packed = packed and (group.speeds_count == 0 or group.speeds_first == speeds);
       speeds += group.speeds_count;
+      packed = packed and (group.offsets_count == 0 or group.offsets_first == offsets);
+      packed = packed and (group.layout == FrameLayout::kRepeat) == (group.offsets_count > 0);
+      offsets += group.offsets_count;
     }
     next += sequence.count;
   }
-  if (packed and next == sheet.groups.size() and speeds == sheet.speeds.size())
+  if (packed and next == sheet.groups.size() and speeds == sheet.speeds.size() and offsets == sheet.offsets.size())
   {
     return 0;
   }
@@ -236,6 +339,7 @@ std::size_t validate_sequences(SpriteSheet& sheet)
   sheet.sequences.clear();
   sheet.groups.clear();
   sheet.speeds.clear();
+  sheet.offsets.clear();
   return dropped;
 }
 

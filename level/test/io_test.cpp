@@ -1409,6 +1409,95 @@ TEST_F(LevelIo, OneOfGftsOwnSpriteSheetsReadsUnchanged)
   EXPECT_EQ(in.version, kSpriteSheetVersion);
 }
 
+TEST_F(LevelIo, ARepeatedFrameRoundTripsWithItsOffsets)
+{
+  project::reset(*pr_a);
+  const std::size_t sheet = project::add_sprite_sheet(*pr_a, "crystal");
+  pr_a->sprites[sheet].atlas = "assets/atlases/crystal.png";
+  const FrameGroup groups[] = {
+    {.layout = FrameLayout::kGrid, .rect = {0, 0, 16, 16}, .rows = 1, .cols = 2, .speeds_first = 0, .speeds_count = 2},
+    {.layout = FrameLayout::kRepeat,
+     .rect = {32, 0, 16, 24},
+     .aabb = {4, 16, 8, 8},
+     .flip_x = true,
+     .sorting = {0, 0, 0, 12},
+     .has_sorting = true,
+     .speed = 0.5F,
+     .has_speed = true,
+     .offsets_first = 0,
+     .offsets_count = 4},
+    {.rect = {48, 0, 16, 16}}};
+  const float speeds[] = {1, 2};
+  const FrameOffset offsets[] = {{0, 0}, {0.25F, -2}, {0, -3.5F}, {-1, 0}};
+  const FrameGroup alone{.layout = FrameLayout::kRepeat, .rect = {0, 0, 8, 8}, .offsets_first = 0, .offsets_count = 1};
+  const FrameOffset still[] = {{7, 9}};
+  ASSERT_NE(set_sequence(pr_a->sprites[sheet], "bob", groups, 3, speeds, 2, offsets, 4), kNoSequence);
+  ASSERT_NE(set_sequence(pr_a->sprites[sheet], "off", &alone, 1, nullptr, 0, still, 1), kNoSequence);
+  const std::string path = temp("crystal.sprite.json");
+  ASSERT_TRUE(save_sprite_sheet(path.c_str(), *pr_a, sheet, ctx).ok);
+  const std::string written = read_text(path);
+  EXPECT_NE(written.find(R"("type": "repeat")"), std::string::npos) << written;
+
+  project::reset(*pr_b);
+  std::size_t back = project::kNoSpriteSheet;
+  // Twice: the second replaces the first, offsets and all
+  for (int pass = 0; pass < 2; ++pass)
+  {
+    ASSERT_TRUE(load_sprite_sheet(path.c_str(), *pr_b, ctx, back).ok);
+    const SpriteSheet& in = pr_b->sprites[back];
+    ASSERT_EQ(in.offsets.size(), 5U);
+    const SpriteSequence& bob = in.sequences[find_sequence(in, "bob")];
+    ASSERT_EQ(frame_count(in, bob), 7U);
+    for (std::size_t i = 0; i < 7; ++i)
+    {
+      SpriteFrame was;
+      SpriteFrame now;
+      ASSERT_TRUE(sequence_frame(pr_a->sprites[sheet], pr_a->sprites[sheet].sequences[0], i, was));
+      ASSERT_TRUE(sequence_frame(in, bob, i, now));
+      EXPECT_EQ(now.offset, was.offset) << i;
+      EXPECT_EQ(now.rect, was.rect) << i;
+      EXPECT_EQ(now.aabb, was.aabb) << i;
+      EXPECT_EQ(now.flip_x, was.flip_x) << i;
+      EXPECT_EQ(now.speed, was.speed) << i;
+      EXPECT_EQ(in.groups[now.group].sorting.y_offset_max, pr_a->sprites[sheet].groups[was.group].sorting.y_offset_max);
+    }
+    SpriteFrame one;
+    ASSERT_TRUE(sequence_frame(in, in.sequences[find_sequence(in, "off")], 0, one));
+    EXPECT_EQ(one.offset, still[0]);
+  }
+  // And comes out again as it went in
+  const std::string again = temp("crystal-again.sprite.json");
+  ASSERT_TRUE(save_sprite_sheet(again.c_str(), *pr_b, back, ctx).ok);
+  EXPECT_EQ(read_text(again), written);
+}
+
+TEST_F(LevelIo, ARepeatedFrameNeedsAnOffsetForEachTimeItIsShown)
+{
+  project::reset(*pr_a);
+  std::size_t sheet = project::kNoSpriteSheet;
+  const auto read = [&](std::string_view group) {
+    const std::string path = temp("repeat.sprite.json");
+    put_text(path, R"({"atlas":"a.png","sequences":{"a":[)" + std::string{group} + "]}}");
+    return load_sprite_sheet(path.c_str(), *pr_a, ctx, sheet);
+  };
+  constexpr std::string_view kData = R"("data":{"rect":{"x":0,"y":0,"w":4,"h":4}})";
+  const std::string head = std::string{R"({"type":"repeat",)"} + std::string{kData};
+  // By hand, a direction it does not move in can be left out
+  ASSERT_TRUE(read(head + R"(,"offsets":[{},{"x":3},{"y":-1.5}]})").ok);
+  const SpriteSheet& in = pr_a->sprites[sheet];
+  ASSERT_EQ(in.offsets.size(), 3U);
+  EXPECT_EQ(in.offsets[0], FrameOffset{});
+  EXPECT_EQ(in.offsets[1], (FrameOffset{3, 0}));
+  EXPECT_EQ(in.offsets[2], (FrameOffset{0, -1.5F}));
+
+  EXPECT_FALSE(read(head + "}").ok);
+  EXPECT_FALSE(read(head + R"(,"offsets":[]})").ok);
+  EXPECT_FALSE(read(head + R"(,"offsets":3})").ok);
+  EXPECT_FALSE(read(head + R"(,"offsets":[1,2]})").ok);
+  EXPECT_FALSE(read(head + R"(,"offsets":[{"x":"left"}]})").ok);
+  EXPECT_FALSE(read(R"({"type":"repeat","offsets":[{"x":1}]})").ok);
+}
+
 TEST_F(LevelIo, ASheetFromALaterLvlIsReadAndKeepsItsOwnVersion)
 {
   // A version this build has never heard of: read as far as it is understood rather than refused,

@@ -421,6 +421,8 @@ struct ObjectLook
   /// Half its size, in world pixels, and the ground it stands on; meaningful only if <code>sized</code>
   ImVec2 half;
   GroundBox ground;
+  /// How far from where it stands it is drawn, in world pixels, which moves nothing else of it
+  ImVec2 offset;
   bool sized = false;
   /// Its type and animations are there, which is most of what can be wrong with one
   bool well_formed = false;
@@ -521,6 +523,8 @@ struct SpriteWindow
   /// What that sequence is being renamed to; a field of its own because a rename rewrites every
   /// binding naming the sequence, so it happens when it is asked for rather than per keystroke
   Name rename;
+  /// The motion a repeated frame is given: what one starts out with, and what "Fill" writes
+  level::FrameMotion motion;
 };
 
 /// What of the box and baseline is being dragged: a set of edges of one or the other

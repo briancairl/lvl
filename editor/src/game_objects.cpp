@@ -58,6 +58,7 @@ void find_look(App& app, const GameObject& object, ObjectLook& out)
   out.half = ImVec2{
     static_cast<float>(frame.rect.w) * 0.5F * rest.entry.frame_scaling,
     static_cast<float>(frame.rect.h) * 0.5F * rest.entry.frame_scaling};
+  out.offset = ImVec2{frame.offset.x * rest.entry.frame_scaling, frame.offset.y * rest.entry.frame_scaling};
   // The box is from the frame's corner in the file and from its middle in the game, which does not scale it
   const PixelRect& box = frame.aabb.empty() ? frame.rect : frame.aabb;
   out.ground = GroundBox{
@@ -519,9 +520,10 @@ std::size_t game_object_at(App& app, float cell_x, float cell_y)
     {
       continue;
     }
-    const ImVec2 half = half_extent(app, object, look_of(app, object));
+    const ObjectLook& look = look_of(app, object);
+    const ImVec2 half = half_extent(app, object, look);
     if (
-      std::abs(object.x - x) <= half.x and std::abs(object.y - y) <= half.y and
+      std::abs(object.x + look.offset.x - x) <= half.x and std::abs(object.y + look.offset.y - y) <= half.y and
       (top == kNoGameObject or drawn_before(pr, top, i)))
     {
       top = i;
@@ -559,8 +561,11 @@ memory::Vector<std::size_t> game_object_draw_order(App& app, memory::Arena& aren
   {
     const GameObject& object = pr.game_objects[i];
     // The nearest its light or its sprite comes to the view, whichever way round it is turned
-    const ImVec2 half = half_extent(app, object, look_of(app, object));
-    const float reach = std::max(half.x + half.y, object.light.has_value() ? object.light->radius : 0.0F);
+    const ObjectLook& look = look_of(app, object);
+    const ImVec2 half = half_extent(app, object, look);
+    const float reach = std::max(
+      half.x + half.y + std::abs(look.offset.x) + std::abs(look.offset.y),
+      object.light.has_value() ? object.light->radius : 0.0F);
     if (
       object.x + reach < lo.x * w or object.x - reach > hi.x * w or object.y + reach < lo.y * h or
       object.y - reach > hi.y * h or !stands_in(pr, i, here))
@@ -601,11 +606,12 @@ void draw_game_object(
   }
   else
   {
-    // Rotated about its middle, as the game does
+    // Rotated about its middle, as the game does, which is wherever its frame is offset to
+    const ImVec2 middle{center.x + look.offset.x * scale.x, center.y + look.offset.y * scale.y};
     const float c = std::cos(object.angle);
     const float s = std::sin(object.angle);
     const auto corner = [&](float x, float y) {
-      return ImVec2{center.x + x * reach.x * c - y * reach.y * s, center.y + x * reach.x * s + y * reach.y * c};
+      return ImVec2{middle.x + x * reach.x * c - y * reach.y * s, middle.y + x * reach.x * s + y * reach.y * c};
     };
     const ImVec2 p[4] = {corner(-1, -1), corner(1, -1), corner(1, 1), corner(-1, 1)};
     if (look.texture != nullptr)
