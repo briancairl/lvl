@@ -448,6 +448,9 @@ std::size_t create_game_object(App& app, level::GameObjectKind kind, std::string
 /// Has the Object tool place more of what game object <code>index</code> is, without what it carries
 void place_more_like(App& app, std::size_t index);
 
+/// Puts the Object tool down, for the Select tool: there is nothing under the cursor to place any more
+void stop_placing(App& app);
+
 /// Copies game object <code>index</code>, and all it carries, to one cell beside it
 std::size_t duplicate_game_object(App& app, std::size_t index);
 

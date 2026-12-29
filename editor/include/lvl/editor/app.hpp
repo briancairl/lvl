@@ -1275,6 +1275,9 @@ struct App
    */
   bool welcome = false;
 
+  /// A menu or a dialog was up as of the last frame, so an Escape is for that (see app.cpp's shortcuts())
+  bool popup_open = false;
+
   /// The sector size being typed in the Project panel, until the edit is done
   int sector_size_edit = 0;
 

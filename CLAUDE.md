@@ -1662,6 +1662,9 @@ In the editor:
 
 - **The Object tool** (O) places the *prototype* the **Game objects** window (View > Game objects)
   describes, with its sprite under the cursor as it will land. Every placement gets a name of its own.
+  "Place more like it" arms it with a copy of one. Escape, whichever window has the focus, or a right
+  click on the map puts it down again (`stop_placing`), back to Select; an Escape that closes a menu or
+  ends typing is only for that.
 - **The window** lists what is in the open level, or in every level, as a tree: a section for each kind,
   the **folders** objects are filed in, the objects with their pictures, and under each what it carries.
   "New..." or a section's "+" makes one of a type in the middle of the view. Dragging a row onto another
@@ -2642,7 +2645,8 @@ a layer written to the project's artifacts folder as a PNG; an atlas chosen from
   to an untidily typed new folder landing in it tidied, a folder moved into another with its
   subfolder, a group brought back to the top level, and re-filing the chosen group keeping it chosen
   (steps 108-110; the drags themselves are not scripted, since the GLFW backend feeds the real
-  cursor position every frame); game objects placed with the Object tool's own command, drawn from
+  cursor position every frame); the Object tool put down by Escape and by a right click on the map, each a
+  real input event; game objects placed with the Object tool's own command, drawn from
   the first frame of their sprite, selected, dragged, handed to one another and put down, deleted
   leaving what they carried, their windows drawn under a job, and read back from the project's file
   (steps 114-119); a static made from the window, given an

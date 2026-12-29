@@ -1171,6 +1171,12 @@ void handle_tools(App& app, const Canvas& cv, bool hovered)
     }
     break;
   case Tool::kObject: {
+    // With Alt it is the viewport's "select the layer under the cursor", whatever the tool
+    if (hovered and ImGui::IsMouseClicked(ImGuiMouseButton_Right) and !io.KeyAlt)
+    {
+      stop_placing(app);
+      break;
+    }
     if (!hovered or !lv.settings.extents.contains(cell))
     {
       break;
@@ -1352,7 +1358,7 @@ void toolbar(App& app)
     {Tool::kObject,
      "Object",
      "Place a game object (O): a character, an item, a tree, a light. What, the Game objects window says; Shift "
-     "places it off the half-cell grid"},
+     "places it off the half-cell grid. Escape or a right click stops"},
     {Tool::kPathNode,
      "Node",
      "Path nodes (N): click to add (chains from selected; Alt starts a new chain), right-click deletes"},

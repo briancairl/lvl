@@ -11,6 +11,7 @@
 #include <cmath>
 #include <cstring>
 #include <new>
+#include <utility>
 
 // Dear ImGui
 #include <imgui.h>
@@ -1361,9 +1362,17 @@ void save(App& app)
 void shortcuts(App& app)
 {
   const ImGuiIO& io = ImGui::GetIO();
+  // ImGui has already closed a menu that this frame's Escape was for, so it is the last frame's that count
+  const bool popup_was_open =
+    std::exchange(app.popup_open, ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel));
   if (io.WantTextInput or !std::holds_alternative<std::monostate>(app.job))
   {
     return;
+  }
+  // Whatever window has the focus, which after "Place more like it" is the one that was clicked in
+  if (!popup_was_open and !app.popup_open and ImGui::IsKeyPressed(ImGuiKey_Escape, false))
+  {
+    stop_placing(app);
   }
   const bool ctrl = io.KeyCtrl;
   if (ctrl and ImGui::IsKeyPressed(ImGuiKey_Z))
@@ -6188,9 +6197,17 @@ void smoke(App& app)
   }
   case 116:
     ImGui::SetWindowFocus("Game objects");
+    // Placing more of one is asked for in that window, and Escape, which the next frame sees, puts an end to it
+    place_more_like(app, 0);
+    ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, true);
+    ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, false);
     break;
   case 117: {
     project::Project& pr = *app.project;
+    if (app.tool != Tool::kSelect)
+    {
+      report(app, Status::error("Escape did not put the Object tool down"));
+    }
     const std::size_t walker = project::find_game_object(pr, level::GameObjectKind::kObject, "smoke_animation");
     const std::size_t sheet = project::find_sprite_sheet(pr, "smoke_sprites");
     const bool drawn = sheet != project::kNoSpriteSheet and
@@ -6224,11 +6241,25 @@ void smoke(App& app)
     object_properties_window(app);
     break;
   }
-  case 118:
-    // The delete waited for the save, and is applied at the end of the first frame without one
+  case 118: {
+    // The delete waited for the save, and is applied at the end of the first frame without one. Meanwhile a
+    // right click on the map puts the Object tool down too
+    place_more_like(app, 0);
+    if (const ImGuiWindow* window = ImGui::FindWindowByName("Viewport"); window != nullptr)
+    {
+      const ImVec2 at = window->InnerRect.GetCenter();
+      ImGui::GetIO().AddMousePosEvent(at.x, at.y);
+      ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Right, true);
+      ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Right, false);
+    }
     break;
+  }
   case 119: {
     project::Project& pr = *app.project;
+    if (app.tool != Tool::kSelect)
+    {
+      report(app, Status::error("a right click on the map did not put the Object tool down"));
+    }
     const std::size_t left = project::find_game_object(pr, level::GameObjectKind::kObject, "smoke_lamp_1");
     if (
       project::find_game_object(pr, level::GameObjectKind::kObject, "smoke_animation_2") != level::kNoGameObject or

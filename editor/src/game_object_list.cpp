@@ -461,6 +461,7 @@ void object_menu(App& app, const Row& row, TreeEdit& edit)
   {
     place_more_like(app, index);
   }
+  ImGui::SetItemTooltip("Wherever the map is clicked, until Escape or a right click");
   if (!is_character(object) and ImGui::MenuItem("Scatter it..."))
   {
     scatter_game_object(app, index);
@@ -783,7 +784,7 @@ void place_section(App& app)
   info_header(
     "Place",
     "The characters, items, trees, doors and lights of the game. Choose what to place, then click the map with the "
-    "Object tool (O).\n\n"
+    "Object tool (O). Escape or a right click on the map puts the tool down again.\n\n"
     "They belong to the project and are each assigned to a level: the game shows one, and lets it act, only while "
     "the player is in that level, and keeps it as it was meanwhile. Something carried goes where its carrier goes.");
   GameObject& next = w.prototype;
@@ -805,8 +806,9 @@ void place_section(App& app)
   ImGui::SetItemTooltip("A number is added to one that is taken. Empty names it after its animations or its type.");
   if (ImGui::Button("Stop placing"))
   {
-    app.tool = Tool::kSelect;
+    stop_placing(app);
   }
+  ImGui::SetItemTooltip("So does Escape, or a right click on the map");
 }
 
 /// "Give it something...": what there is that it could carry, and new things to carry
