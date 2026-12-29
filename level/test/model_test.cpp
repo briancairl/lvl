@@ -1,10 +1,13 @@
 // C++ Standard Library
+#include <array>
+#include <initializer_list>
 #include <string>
 
 // GTest
 #include <gtest/gtest.h>
 
 // LVL
+#include "lvl/level/frame_edit.hpp"
 #include "lvl/level/level.hpp"
 #include "lvl/level/sprite.hpp"
 
@@ -1679,6 +1682,273 @@ TEST_F(LevelModel, AGridsStartAndStopPickPartOfARow)
   ASSERT_TRUE(sequence_frame(sheet, sheet.sequences[0], 1, frame));
   EXPECT_EQ(frame.rect, (PixelRect{10, 20 + 8, 8, 8}));
   EXPECT_FALSE(sequence_frame(sheet, sheet.sequences[0], 3, frame));
+}
+
+// -------------------------------------------------------------------------------------------------
+// Editing the frames of several sequences at once
+// -------------------------------------------------------------------------------------------------
+
+namespace
+{
+
+/// Everything about one frame that the game reads, for telling whether an edit moved anything
+struct FrameFacts
+{
+  SpriteFrame frame;
+  bool sorted = false;
+  float baseline = 0.0F;
+};
+
+FrameFacts facts(const SpriteSheet& sheet, std::string_view name, std::size_t index)
+{
+  FrameFacts out;
+  EXPECT_TRUE(sequence_frame(sheet, sheet.sequences[find_sequence(sheet, name)], index, out.frame)) << name << index;
+  out.sorted = sheet.groups[out.frame.group].has_sorting;
+  out.baseline = frame_field(sheet.groups[out.frame.group], FrameField::kBaseline);
+  return out;
+}
+
+FramePick pick_of(std::size_t length, std::initializer_list<std::size_t> frames, FrameAlign align = FrameAlign::kNumber)
+{
+  FramePick pick{.every = false, .align = align, .length = length};
+  for (const std::size_t i : frames)
+  {
+    pick.frames.set(i);
+  }
+  return pick;
+}
+
+}  // namespace
+
+TEST_F(LevelModel, OneBoxAndBaselineGoToGridsAndSingleFramesAlike)
+{
+  memory::Arena scratch;
+  memory::create(scratch, 1 << 20, "scratch");
+  SpriteSheet sheet{arena};
+  const FrameGroup grid{
+    .layout = FrameLayout::kGrid, .rect = {0, 0, 64, 64}, .aabb = {1, 2, 3, 4}, .rows = 1, .cols = 6};
+  const FrameGroup singles[] = {{.rect = {0, 64, 64, 64}}, {.rect = {64, 64, 64, 64}, .aabb = {9, 9, 9, 9}}};
+  ASSERT_NE(set_sequence(sheet, "walk_down", &grid, 1), kNoSequence);
+  ASSERT_NE(set_sequence(sheet, "walk_up", singles, 2), kNoSequence);
+
+  FrameSummary before;
+  summarize_frames(sheet, sheet.sequences[0], FramePick{}, before);
+  summarize_frames(sheet, sheet.sequences[1], FramePick{}, before);
+  EXPECT_EQ(before.frames, 8U);
+  EXPECT_EQ(before.sorted, 0U);
+  EXPECT_TRUE(before.is_mixed(FrameField::kBoxX));
+  EXPECT_FALSE(before.is_mixed(FrameField::kBaseline));
+
+  FrameEdit edit;
+  edit.set(FrameField::kBoxX, -4)
+    .set(FrameField::kBoxY, 2)
+    .set(FrameField::kBoxWidth, 8)
+    .set(FrameField::kBoxHeight, 6);
+  edit.set(FrameField::kBaseline, 8);
+  std::size_t changed = 0;
+  ASSERT_TRUE(edit_frames(sheet, 0, FramePick{}, edit, scratch, &changed).ok);
+  EXPECT_EQ(changed, 6U);
+  ASSERT_TRUE(edit_frames(sheet, 1, FramePick{}, edit, scratch, &changed).ok);
+  EXPECT_EQ(changed, 2U);
+
+  // A grid edited whole stays the one grid it was, and single frames stay single
+  ASSERT_EQ(sheet.groups.size(), 3U);
+  EXPECT_EQ(sheet.groups[0].layout, FrameLayout::kGrid);
+  EXPECT_EQ(sheet.groups[1].layout, FrameLayout::kSingle);
+  for (const FrameGroup& group : sheet.groups)
+  {
+    EXPECT_EQ(group.aabb, (PixelRect{28, 34, 8, 6}));
+    EXPECT_TRUE(group.has_sorting);
+    EXPECT_FLOAT_EQ(group.sorting.y_offset_max, 8.0F);
+  }
+  FrameSummary after;
+  summarize_frames(sheet, sheet.sequences[0], FramePick{}, after);
+  summarize_frames(sheet, sheet.sequences[1], FramePick{}, after);
+  EXPECT_TRUE(after.mixed.none());
+  EXPECT_EQ(after.sorted, 8U);
+  // Saying the same again changes nothing, and is not reported as a change
+  ASSERT_TRUE(edit_frames(sheet, 0, FramePick{}, edit, scratch, &changed).ok);
+  EXPECT_EQ(changed, 0U);
+  EXPECT_EQ(scratch.utilized, 0U);
+  memory::destroy(scratch);
+}
+
+TEST_F(LevelModel, ABoxIsTheSamePlaceOnFramesOfDifferentSizes)
+{
+  memory::Arena scratch;
+  memory::create(scratch, 1 << 20, "scratch");
+  SpriteSheet sheet{arena};
+  const FrameGroup groups[] = {{.rect = {0, 0, 64, 64}, .aabb = {28, 34, 8, 6}}, {.rect = {0, 64, 16, 26}}};
+  ASSERT_NE(set_sequence(sheet, "a", groups, 2), kNoSequence);
+  // What one frame says, given to the other: the corner-relative numbers differ, the place does not
+  ASSERT_TRUE(edit_frames(sheet, 0, FramePick{}, frame_edit_of(sheet.groups[0]), scratch).ok);
+  EXPECT_EQ(sheet.groups[0].aabb, (PixelRect{28, 34, 8, 6}));
+  EXPECT_EQ(sheet.groups[1].aabb, (PixelRect{4, 15, 8, 6}));
+  EXPECT_FALSE(sheet.groups[1].has_sorting);
+  memory::destroy(scratch);
+}
+
+TEST_F(LevelModel, EditingPartOfAGridMovesNoFrameAndJoinsBackUp)
+{
+  memory::Arena scratch;
+  memory::create(scratch, 1 << 20, "scratch");
+  constexpr std::size_t kFrames = 8;
+  // A 3x3 lattice starting one frame in, with a speed for each frame but the last: every way a piece
+  // can start and end mid-row, and a list of speeds that runs out
+  const FrameGroup grid{
+    .layout = FrameLayout::kGrid,
+    .rect = {10, 20, 8, 12},
+    .aabb = {1, 1, 4, 4},
+    .rows = 3,
+    .cols = 3,
+    .start = 1,
+    .speeds_first = 0,
+    .speeds_count = 7};
+  const float speeds[] = {1, 2, 3, 4, 5, 6, 7};
+  const FrameGroup other{
+    .layout = FrameLayout::kGrid, .rect = {0, 99, 8, 8}, .rows = 1, .cols = 2, .speeds_first = 0, .speeds_count = 2};
+  const float other_speeds[] = {50, 60};
+
+  for (unsigned mask = 1; mask < (1U << kFrames); ++mask)
+  {
+    SpriteSheet sheet{arena};
+    // Between two others, whose groups and speeds have to stay their own
+    ASSERT_NE(set_sequence(sheet, "before", &other, 1, other_speeds, 2), kNoSequence);
+    ASSERT_NE(set_sequence(sheet, "it", &grid, 1, speeds, 7), kNoSequence);
+    ASSERT_NE(set_sequence(sheet, "after", &other, 1, other_speeds, 2), kNoSequence);
+    std::array<SpriteFrame, kFrames> was;
+    for (std::size_t i = 0; i < kFrames; ++i)
+    {
+      was[i] = facts(sheet, "it", i).frame;
+    }
+    FramePick pick{.every = false, .length = kFrames};
+    pick.frames = std::bitset<kMaxPickedFrames>{mask};
+    std::size_t changed = 0;
+    ASSERT_TRUE(edit_frames(sheet, 1, pick, FrameEdit{}.set(FrameField::kBaseline, 5), scratch, &changed).ok);
+    EXPECT_EQ(changed, pick.frames.count());
+    ASSERT_EQ(frame_count(sheet, sheet.sequences[1]), kFrames);
+    for (std::size_t i = 0; i < kFrames; ++i)
+    {
+      const FrameFacts now = facts(sheet, "it", i);
+      EXPECT_EQ(now.frame.rect, was[i].rect) << "mask " << mask << " frame " << i;
+      EXPECT_EQ(now.frame.speed, was[i].speed) << "mask " << mask << " frame " << i;
+      EXPECT_EQ(now.frame.aabb, was[i].aabb);
+      EXPECT_EQ(now.baseline, pick.has(i, kFrames) ? 5.0F : 0.0F) << "mask " << mask << " frame " << i;
+    }
+    EXPECT_EQ(facts(sheet, "before", 1).frame.speed, 60.0F);
+    EXPECT_EQ(facts(sheet, "after", 1).frame.speed, 60.0F);
+    EXPECT_EQ(facts(sheet, "after", 1).frame.rect, (PixelRect{8, 99, 8, 8}));
+
+    // Agreeing again, they are the fewest grids that lattice makes: the short first row, and the rest
+    ASSERT_TRUE(edit_frames(sheet, 1, FramePick{}, FrameEdit{}.set(FrameField::kBaseline, 6), scratch).ok);
+    if (mask != (1U << kFrames) - 1U)
+    {
+      EXPECT_EQ(sheet.sequences[1].count, 2U) << "mask " << mask;
+    }
+    for (std::size_t i = 0; i < kFrames; ++i)
+    {
+      EXPECT_EQ(facts(sheet, "it", i).frame.rect, was[i].rect);
+      EXPECT_EQ(facts(sheet, "it", i).frame.speed, was[i].speed);
+    }
+    // Packed throughout, which is what a file is held to when it is read back
+    ASSERT_EQ(validate_sequences(sheet), 0U) << "mask " << mask;
+    ASSERT_EQ(sheet.sequences.size(), 3U);
+  }
+  memory::destroy(scratch);
+}
+
+TEST_F(LevelModel, APickIsFoundInAnimationsOfOtherLengths)
+{
+  // Every frame is every frame, however many there are
+  EXPECT_TRUE(FramePick{}.has(8, 9));
+  EXPECT_FALSE(FramePick{}.has(9, 9));
+
+  // By number: the ones an animation is too short for are not there, and no others stand in
+  const FramePick last_two = pick_of(6, {4, 5});
+  EXPECT_TRUE(last_two.has(4, 9));
+  EXPECT_FALSE(last_two.has(8, 9));
+  for (std::size_t i = 0; i < 4; ++i)
+  {
+    EXPECT_FALSE(last_two.has(i, 4));
+  }
+
+  // Stretched: the first is the first and the last is the last, in one longer and one shorter
+  const FramePick ends = pick_of(6, {0, 5}, FrameAlign::kStretch);
+  for (const std::size_t count : {2U, 4U, 6U, 9U, 37U})
+  {
+    EXPECT_TRUE(ends.has(0, count)) << count;
+    EXPECT_TRUE(ends.has(count - 1, count)) << count;
+  }
+  EXPECT_FALSE(ends.has(1, 4));
+  EXPECT_FALSE(ends.has(4, 9));
+  // Nothing picked is ever without a counterpart, even in a single frame
+  for (std::size_t i = 0; i < 6; ++i)
+  {
+    for (std::size_t count = 1; count < 12; ++count)
+    {
+      std::size_t found = 0;
+      for (std::size_t j = 0; j < count; ++j)
+      {
+        found += pick_of(6, {i}, FrameAlign::kStretch).has(j, count) ? 1 : 0;
+      }
+      EXPECT_GE(found, 1U) << "frame " << i << " of 6 in " << count;
+    }
+  }
+  // Said again of another length, it picks the same frames there
+  const FramePick again = repick(ends, 9);
+  EXPECT_EQ(again.length, 9U);
+  for (std::size_t i = 0; i < 9; ++i)
+  {
+    EXPECT_EQ(again.has(i, 9), ends.has(i, 9)) << i;
+  }
+}
+
+TEST_F(LevelModel, SortingIsTakenAwayAndGivenBack)
+{
+  memory::Arena scratch;
+  memory::create(scratch, 1 << 20, "scratch");
+  SpriteSheet sheet{arena};
+  const FrameGroup tree{.rect = {0, 0, 80, 112}, .sorting = {-32, 32, -64, 32}, .has_sorting = true};
+  ASSERT_NE(set_sequence(sheet, "tree", &tree, 1), kNoSequence);
+  // One of the four leaves the others as they were
+  ASSERT_TRUE(edit_frames(sheet, 0, FramePick{}, FrameEdit{}.set(FrameField::kBaseline, 40), scratch).ok);
+  EXPECT_FLOAT_EQ(sheet.groups[0].sorting.x_offset_min, -32.0F);
+  EXPECT_FLOAT_EQ(sheet.groups[0].sorting.y_offset_max, 40.0F);
+  FrameEdit off;
+  off.sorting = false;
+  ASSERT_TRUE(edit_frames(sheet, 0, FramePick{}, off, scratch).ok);
+  EXPECT_FALSE(sheet.groups[0].has_sorting);
+  EXPECT_FLOAT_EQ(sheet.groups[0].sorting.x_offset_min, 0.0F);
+  EXPECT_FALSE(edit_frames(sheet, 1, FramePick{}, off, scratch).ok);
+  memory::destroy(scratch);
+}
+
+TEST_F(LevelModel, ASheetTooFullToCutAGridIsLeftAlone)
+{
+  memory::Arena scratch;
+  memory::create(scratch, 8 << 20, "scratch");
+  SpriteSheet sheet{arena};
+  const FrameGroup grid{.layout = FrameLayout::kGrid, .rect = {0, 0, 8, 8}, .rows = 1, .cols = 6};
+  auto filler = memory::make_vector<FrameGroup>(scratch, kMaxFrameGroups - 1, FrameGroup{.rect = {0, 0, 8, 8}});
+  ASSERT_NE(set_sequence(sheet, "filler", filler.data(), filler.size()), kNoSequence);
+  ASSERT_NE(set_sequence(sheet, "walk", &grid, 1), kNoSequence);
+  const FrameEdit edit = FrameEdit{}.set(FrameField::kBaseline, 5);
+  EXPECT_FALSE(edit_frames(sheet, 1, pick_of(6, {2}), edit, scratch).ok);
+  EXPECT_EQ(sheet.groups.size(), kMaxFrameGroups);
+  EXPECT_FALSE(sheet.groups.back().has_sorting);
+  // Edited whole it needs no more room than it has
+  EXPECT_TRUE(edit_frames(sheet, 1, FramePick{}, edit, scratch).ok);
+  memory::destroy(scratch);
+}
+
+TEST_F(LevelModel, TheStemOfASequenceIsItsNameWithoutADirection)
+{
+  EXPECT_EQ(sequence_stem("red_walk_down"), "red_walk");
+  EXPECT_EQ(sequence_stem("red_walk_down_right"), "red_walk");
+  EXPECT_EQ(sequence_stem("red_walk_up_left"), "red_walk");
+  EXPECT_EQ(sequence_stem("red_idle_tired"), "red_idle_tired");
+  EXPECT_EQ(sequence_stem("breakdown"), "breakdown");
+  EXPECT_EQ(sequence_stem("_down"), "_down");
 }
 
 // -------------------------------------------------------------------------------------------------

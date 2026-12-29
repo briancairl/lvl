@@ -36,48 +36,6 @@ namespace
 
 using namespace level;
 
-/// The texture of the image an atlas path names, uploaded once; nullptr while it cannot be
-const Texture* sprite_texture(App& app, const Path& atlas)
-{
-  SpriteTexture* free_slot = nullptr;
-  for (SpriteTexture& slot : app.sprite_textures)
-  {
-    if (slot.atlas == atlas)
-    {
-      return slot.texture.valid() and !slot.failed ? &slot.texture : nullptr;
-    }
-    if (free_slot == nullptr and slot.atlas.empty())
-    {
-      free_slot = &slot;
-    }
-  }
-  // The decode borrows the jobs arena, which a running job has carved up; the next idle frame does it
-  if (free_slot == nullptr or atlas.empty() or busy(app))
-  {
-    return nullptr;
-  }
-  free_slot->atlas = atlas;
-  free_slot->failed = true;
-  Path absolute;
-  Status status = project::resolve(app.project->root.view(), atlas.view(), absolute);
-  if (status.ok)
-  {
-    memory::Scope scope{app.memory.jobs};
-    image::Image image;
-    status = image::load(absolute.c_str(), app.memory.jobs, image);
-    if (status.ok)
-    {
-      upload(free_slot->texture, image);
-      free_slot->failed = false;
-    }
-  }
-  if (!status.ok)
-  {
-    LVL_LOG_WARN() << "Sprite atlas '" << atlas.c_str() << "': " << status.message.c_str();
-  }
-  return free_slot->failed ? nullptr : &free_slot->texture;
-}
-
 /// Works out what <code>look_of</code> keeps
 void find_look(App& app, const GameObject& object, ObjectLook& out)
 {
@@ -170,6 +128,47 @@ std::size_t stand(App& app, GameObject object, float cell_x, float cell_y)
 }
 
 }  // namespace
+
+const Texture* sprite_texture(App& app, const Path& atlas)
+{
+  SpriteTexture* free_slot = nullptr;
+  for (SpriteTexture& slot : app.sprite_textures)
+  {
+    if (slot.atlas == atlas)
+    {
+      return slot.texture.valid() and !slot.failed ? &slot.texture : nullptr;
+    }
+    if (free_slot == nullptr and slot.atlas.empty())
+    {
+      free_slot = &slot;
+    }
+  }
+  // The decode borrows the jobs arena, which a running job has carved up; the next idle frame does it
+  if (free_slot == nullptr or atlas.empty() or busy(app))
+  {
+    return nullptr;
+  }
+  free_slot->atlas = atlas;
+  free_slot->failed = true;
+  Path absolute;
+  Status status = project::resolve(app.project->root.view(), atlas.view(), absolute);
+  if (status.ok)
+  {
+    memory::Scope scope{app.memory.jobs};
+    image::Image image;
+    status = image::load(absolute.c_str(), app.memory.jobs, image);
+    if (status.ok)
+    {
+      upload(free_slot->texture, image);
+      free_slot->failed = false;
+    }
+  }
+  if (!status.ok)
+  {
+    LVL_LOG_WARN() << "Sprite atlas '" << atlas.c_str() << "': " << status.message.c_str();
+  }
+  return free_slot->failed ? nullptr : &free_slot->texture;
+}
 
 /// "RangedWeapon1" as "ranged_weapon1": what an object of a type is called until it is given a name
 Name object_type_name(std::string_view type)

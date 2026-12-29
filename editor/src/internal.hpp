@@ -353,6 +353,45 @@ void sprite_window(App& app);
 void animation_window(App& app);
 
 /**
+ * @name Boxes and baselines (View > Boxes and baselines) -- see boxes.cpp
+ *
+ * The commands the window, the buttons that open it and the scripted session share.
+ * @{
+ */
+void boxes_window(App& app);
+
+/// Opens the window on what an animation set plays (empty for every animation), with nothing ticked
+void open_boxes(App& app, std::string_view set);
+
+[[nodiscard]] bool is_ticked(const App& app, std::string_view name);
+void tick_sequence(App& app, std::string_view name, bool on);
+
+/// Ticks every direction of the animation a sequence is one direction of (level::sequence_stem)
+void tick_like(App& app, std::string_view name);
+
+/// What a click on a frame does to the ones picked: plain, with Ctrl, and with Shift
+enum class PickMode : std::uint8_t
+{
+  kOnly,
+  kToggle,
+  kExtend,
+};
+
+/// Picks frame <code>frame</code> of an animation <code>length</code> long, and its like in the others
+void pick_frame(App& app, std::size_t frame, std::size_t length, PickMode mode);
+
+/// What the picked frames of the ticked animations have in common
+[[nodiscard]] level::FrameSummary summarize_boxes(const App& app);
+
+/// Writes an edit to the picked frames of every ticked animation; returns how many are now different
+std::size_t edit_boxes(App& app, const level::FrameEdit& edit);
+
+/// The edit that drags <code>grip</code> of what was <code>from</code> by whole pixels of the art.
+/// Dragging any part of the collision box gives the frames the whole of it, whatever theirs were.
+[[nodiscard]] level::FrameEdit drag_grip(const level::FrameSummary& from, const BoxGrip& grip, int dx, int dy);
+/** @} */
+
+/**
  * @name Game objects (View > Game objects) -- see game_objects.cpp, game_object_list.cpp and
  *       game_object_fields.cpp
  *
@@ -497,6 +536,9 @@ void draw_game_object(
 
 /// The same still as an item <code>height</code> pixels square, or a mark for its kind where there is none
 void game_object_image(App& app, const level::GameObject& object, float height);
+
+/// The texture of the image an atlas path names, uploaded once; nullptr while it cannot be
+const Texture* sprite_texture(App& app, const Path& atlas);
 
 /// Forgets which atlases the placed objects are drawn from, so that each is read again
 void release_sprite_textures(App& app);

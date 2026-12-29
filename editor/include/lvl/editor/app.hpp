@@ -30,6 +30,7 @@
 #include "lvl/editor/platform.hpp"
 #include "lvl/editor/style.hpp"
 #include "lvl/editor/undo.hpp"
+#include "lvl/level/frame_edit.hpp"
 #include "lvl/level/level.hpp"
 #include "lvl/level/sprite.hpp"
 #include "lvl/procgen/fill.hpp"
@@ -520,6 +521,56 @@ struct SpriteWindow
   /// What that sequence is being renamed to; a field of its own because a rename rewrites every
   /// binding naming the sequence, so it happens when it is asked for rather than per keystroke
   Name rename;
+};
+
+/// What of the box and baseline is being dragged: a set of edges of one or the other
+struct BoxGrip
+{
+  static constexpr std::uint8_t kLeft = 1;
+  static constexpr std::uint8_t kRight = 2;
+  static constexpr std::uint8_t kTop = 4;
+  static constexpr std::uint8_t kBottom = 8;
+  /// Every edge, which is moving the box
+  static constexpr std::uint8_t kAll = 15;
+
+  /// The sorting reach, whose bottom edge is the baseline, rather than the collision box
+  bool reach = false;
+  std::uint8_t edges = 0;
+};
+
+/**
+ * @brief The Boxes and baselines window: the frames being given one collision box and one baseline
+ *
+ * The animations are held by name, as everything naming a sequence does, so that one renamed, deleted
+ * or moved along by another is not mistaken for its neighbor.
+ */
+struct BoxWindow
+{
+  /// Most animations edited together
+  static constexpr std::size_t kMaxTicked = 512;
+  static constexpr float kMinZoom = 1.0F;
+  static constexpr float kMaxZoom = 24.0F;
+
+  bool open = false;
+  /// The animation set whose sequences are listed (empty for every sequence)
+  Name set;
+  /// Only sequences whose names hold this are listed
+  Name filter;
+  std::array<Name, kMaxTicked> ticked = {};
+  std::size_t ticked_count = 0;
+  /// Which of their frames are edited
+  level::FramePick pick;
+  /// Where a shift+click picks from
+  std::size_t anchor = 0;
+  float zoom = 5.0F;
+  /// Draw every picked frame over the others rather than only the first
+  bool overlay = true;
+  /// What is being dragged, whether it has moved yet, where from, and what it was
+  BoxGrip grip;
+  bool gripped = false;
+  float grip_x = 0.0F;
+  float grip_y = 0.0F;
+  level::FrameSummary grip_from;
 };
 
 /**
@@ -1068,6 +1119,7 @@ struct App
   SplitTiles split;
   /// The Sprite sheets window, and the atlases it has decoded
   SpriteWindow sprite;
+  BoxWindow box;
   std::array<SpriteAtlas, kResidentSpriteAtlases> sprite_atlases = {};
   /// The Object animations window
   AnimationWindow animation;

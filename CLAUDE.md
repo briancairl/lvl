@@ -109,11 +109,11 @@ allocations, GL/GLFW, `std::thread` bookkeeping, and `std::filesystem` in the fi
 | package | contents |
 |---|---|
 | `//core` | `logging` (`LVL_LOG_*`, `LVL_ASSERT*`, thread-safe line buffering, log history for the UI), `types` (`FixedString`, `overloaded`), `text` (`Text`: a string stored once, elsewhere), `memory`, `file` (atomic `file::Writer`), `json`, `binary`, `jobs` (`parallel_for`, `Background<Job>`, `Progress`, seeded `random`), `image`, `process` (run a program from an argument vector, output captured into an arena, cancellable) |
-| `//level` | `model`: `Level`, `Grid<T>`, `Layer` (`LayerKind` → plane type, plus `z_sorted`), tileset slicing and metadata (`TileInfo`, properties, `SeasonalVariant`, `TileGroup` multi-tile stamps), `WfcRules` (side adjacency, plus corner adjacency when `diagonals` is set), `AutoTileRules` (terrains keyed on a neighbor pattern), `StepRules` (terrains keyed on the difference in height level), EnTT objects (portals, regions and their ambient tracks, markers, path nodes/edges). A `Level` is now its settings, layers, path graphs and objects: the tilesets its cells name, the catalogs they index, the seasons it follows and all three kinds of tile rules belong to its `//project`. `for_each_id_cell`/`count_id_cells` and the four `clear_tileset_refs` overloads (one per `Level`/`WfcRules`/`AutoTileRules`/`StepRules`) are the primitives the project drives them through, and `derive_collision`/`derive_materials`/`derive_semantics` take the `TileSets` they read. `weather`: `WeatherEffect` (a sprite sequence tiled across the view, drifting, at an opacity and a rate) and `WeatherPattern` (the `rain_shed` tiers that say which effects draw in which season and what standing in them does), with `tier_at` the lookup a game reads. `sprite`: `SpriteSheet` (named frame sequences cut out of an atlas) and `AnimationSet` (which sequence a gft object plays for each action it performs), in gft's own shapes. `io`: level/tileset/rules/path files in JSON and binary, and sprite sheets / animation sets / game objects in gft's own JSON. `game_object`: `GameObject`, what stands in the levels, field for field as gft configures it |
+| `//level` | `model`: `Level`, `Grid<T>`, `Layer` (`LayerKind` → plane type, plus `z_sorted`), tileset slicing and metadata (`TileInfo`, properties, `SeasonalVariant`, `TileGroup` multi-tile stamps), `WfcRules` (side adjacency, plus corner adjacency when `diagonals` is set), `AutoTileRules` (terrains keyed on a neighbor pattern), `StepRules` (terrains keyed on the difference in height level), EnTT objects (portals, regions and their ambient tracks, markers, path nodes/edges). A `Level` is now its settings, layers, path graphs and objects: the tilesets its cells name, the catalogs they index, the seasons it follows and all three kinds of tile rules belong to its `//project`. `for_each_id_cell`/`count_id_cells` and the four `clear_tileset_refs` overloads (one per `Level`/`WfcRules`/`AutoTileRules`/`StepRules`) are the primitives the project drives them through, and `derive_collision`/`derive_materials`/`derive_semantics` take the `TileSets` they read. `weather`: `WeatherEffect` (a sprite sequence tiled across the view, drifting, at an opacity and a rate) and `WeatherPattern` (the `rain_shed` tiers that say which effects draw in which season and what standing in them does), with `tier_at` the lookup a game reads. `sprite`: `SpriteSheet` (named frame sequences cut out of an atlas) and `AnimationSet` (which sequence a gft object plays for each action it performs), in gft's own shapes. `frame_edit`: one collision box and baseline written to some of the frames of many sequences (`FrameEdit`, `FramePick`, `edit_frames`, `summarize_frames`), cutting the grids they are in. `io`: level/tileset/rules/path files in JSON and binary, and sprite sheets / animation sets / game objects in gft's own JSON. `game_object`: `GameObject`, what stands in the levels, field for field as gft configures it |
 | `//project` | `paths`: the folder tree a project owns (`Folder`, `subfolder`/`resolve`/`relativize`, `ensure_tree`, `plan_copy`/`apply_copy` for copying an asset in). `model`: `Project` (the tilesets its levels draw from, the `RuleSet`s they auto-tile with (`find_rules`/`add_rules`/`intern_rules`/`rules_of`/`remove_rules`), the seasons they follow and the semantic/material catalogs their cells index, the tileset/rule-set files it owns, the `ScatterProfile`s its levels are populated from (`find_scatter`/`add_scatter`/`remove_scatter`/`add_scatter_object`/`remove_scatter_object`/`validate_scatter`), the `WeatherEffect`s and `WeatherPattern`s its regions draw their weather from (`find_weather_effect`/`add_weather_effect`/`remove_weather_effect`, the four for patterns, `add_weather_tier`/`remove_weather_tier` and `weather_of`), the `SpriteSheet`s its objects are drawn from and the `AnimationSet`s that bind their actions to sequences (`find_sprite_sheet`/`add_sprite_sheet`/`intern_sprite_sheet`/`remove_sprite_sheet` and the four for sets, plus `find_sequence`/`duplicate_sequence`/`rename_sequence`), and a `LevelEntry` index of its member levels), `portal_link`. `game_objects`: the project's `GameObject`s and the tree they are carried in. `io`: the `project.json` manifest |
 | `//procgen` | `noise` (heightmaps), `watershed` (erosion, flow routing, rivers/lakes/tunnels; a river's bed widens with the flow it gathers past the threshold and tapers into the terrain over its banks), `wfc` (solver), `autotile` (`paint_terrain`: a terrain and its border; `autotile`: the WFC-scored fallback), `fill` (`fill_masked`: a whole-map fill masked by the other layers), `scatter` (`scatter`: tile groups and footprints placed over an area, whole and clear of each other; `scatter_groups`: the same for groups alone), `steps` (`terrace`: a heightmap cut into whole levels; `tidy_levels`: squaring them into shapes the tiles can draw; `tile_steps`: the cliffs between them), `shape` (`apply_pyramid`: a mound stamped over a rectangle; `smooth_scalar`/`blurred_at`: a heightmap box-blurred) |
 | `//render` | `preview` (`colorize`: a layer as one RGBA pixel per cell, used by the editor's overlays, the layer export and the mini-preview; a tile's pixel is its atlas tile's alpha-weighted mean color with its mean *coverage* as the alpha, so a part-transparent tile lets the layers under it through there as it does when drawn from the atlas), `compose` (full map PNG, mini-preview, `export_layer_png`) |
-| `//editor` | `undo`, `jobs` (background jobs, incl. `RescanProjectJob` and `CompactCatalogsJob`), `style` (ImGui style profiles <-> JSON), `editor` (UI: `app.cpp` menus/jobs/dialogs/demo level, `viewport.cpp` canvas and tools, `panels.cpp`, `generate.cpp` the Generate panel's tabs (heightmap, water-shedding, WFC, fill, scatter, height steps), `panels.cpp` (including the Project panel: members, tilesets, rule sets), `adjacency.cpp` the Tile adjacency rules window, `neighbors.cpp` the pop-out drag-and-drop neighbor editor, `platform.cpp` window/GL/ImGui, `file_dialog.cpp` file dialogs, `recent.cpp` the recent levels, `layout.cpp` the UI layout kept between sessions, `deletion.cpp` delete buttons, `split.cpp` the Split tiles window, `sprites.cpp` the Sprite sheets window, `animation.cpp` the Object animations window, `weather.cpp` the Weather window, `game_objects.cpp` what can be done to a game object and how one is drawn, `game_object_list.cpp` the Game objects window and the menu it shares with the map, `game_object_fields.cpp` an object's fields, `version.cpp` the Version control window, `web.cpp` browser file upload/download), `config` (`config_path`/`write_config`: per-user settings files), `lvl` binary, `web` (wasm) |
+| `//editor` | `undo`, `jobs` (background jobs, incl. `RescanProjectJob` and `CompactCatalogsJob`), `style` (ImGui style profiles <-> JSON), `editor` (UI: `app.cpp` menus/jobs/dialogs/demo level, `viewport.cpp` canvas and tools, `panels.cpp`, `generate.cpp` the Generate panel's tabs (heightmap, water-shedding, WFC, fill, scatter, height steps), `panels.cpp` (including the Project panel: members, tilesets, rule sets), `adjacency.cpp` the Tile adjacency rules window, `neighbors.cpp` the pop-out drag-and-drop neighbor editor, `platform.cpp` window/GL/ImGui, `file_dialog.cpp` file dialogs, `recent.cpp` the recent levels, `layout.cpp` the UI layout kept between sessions, `deletion.cpp` delete buttons, `split.cpp` the Split tiles window, `sprites.cpp` the Sprite sheets window, `animation.cpp` the Object animations window, `boxes.cpp` the Boxes and baselines window, `weather.cpp` the Weather window, `game_objects.cpp` what can be done to a game object and how one is drawn, `game_object_list.cpp` the Game objects window and the menu it shares with the map, `game_object_fields.cpp` an object's fields, `version.cpp` the Version control window, `web.cpp` browser file upload/download), `config` (`config_path`/`write_config`: per-user settings files), `lvl` binary, `web` (wasm) |
 | `//vcs` | `git`: a project folder's history, kept in the user's own git and limited to the folder (`read_snapshot` and its parsers, `init`, `commit`, `add_remote`, `push`, `restore`) |
 | `//tools` | `lvl_convert` |
 | `//platform/web` | HTML shell, browser smoke test |
@@ -630,7 +630,7 @@ else is taken over once, so nobody loses the one they had.
 
 **Which windows are open is the editor's half, and rides in the same file.** A panel being open is
 an App flag (`App::panels`, and the `open` of the Split tiles, Sprite sheets, Object animations,
-Weather, Version control and Game objects windows, and `App::properties_window`), which ImGui never sees -- so ImGui's own file alone
+Boxes and baselines, Weather, Version control and Game objects windows, and `App::properties_window`), which ImGui never sees -- so ImGui's own file alone
 brings every closed panel back next session. A settings handler (one of the function pointers ImGui
 demands) writes them as a `[lvl][Windows]` section, `key=0|1`, one key per window. The keys are
 never renamed, and an unknown key or a malformed line is skipped, so a file from a build with more
@@ -1557,6 +1557,37 @@ its sequences `<stem>_<direction suffix>` (`red_walk_down`, `red_walk_down_right
 and how many named nothing -- the data already holds the answer, exactly as a tile group's footprint
 already holds each row's baseline. A binding is never written for a sequence that is not there.
 
+**The Boxes and baselines window** (View > Boxes and baselines, or the button in either window above)
+is one collision box and one baseline for many frames at once. The Sprite sheets window edits a
+frame group at a time, and a character is a hundred sequences over a dozen sheets: where its feet
+are is one fact about all of them, and typing it a hundred times is how they came to disagree. So
+this window is about **sequences, not sheets**. They are ticked by the name the directions of one
+animation share (`level::sequence_stem`: `red_walk` is all eight), or as everything one animation set
+plays, and what is dragged or typed goes to every frame that is picked of every one ticked.
+
+- **Fields are measured from the frame's centre** (`level::FrameField`), collision box included,
+  though a file stores that one from the corner. The centre is where the object stands, so the same
+  numbers fit a 16x26 frame and a 64x64 one, which the stored numbers do not.
+- **Only the fields that are set are written** (`FrameEdit`), so a baseline can be made one over
+  frames whose boxes differ. Dragging any part of the *box* sets the whole of it, though: the one
+  that is drawn is the one every frame gets. A field the picked frames differ in reads "mixed".
+- **Some frames can be picked instead of all of them** (`FramePick`), and animations are of different
+  lengths, so a pick says how it is read in the others (`FrameAlign`): `kNumber` is the same frame
+  numbers, leaving out what a shorter one does not have; `kStretch` is the same part of the way
+  through, so the last frame is every one's last.
+- **How a sequence was cut does not matter.** The frames of a group share one box, so editing some of
+  a grid's cuts it into smaller grids around them (`edit_frames`), and neighbouring grids that agree
+  again are joined. The frames, their order and their speeds never change by it. The pieces are grids
+  rather than singles, and never use `start`/`stop`.
+- Ticks are held **by name** (`BoxWindow::ticked`), as a binding holds a sequence, since the indices
+  move when a sheet is edited; `rename_sequence` carries a tick along.
+- The picked frames are drawn over one another, centred as the game places them, so a box that suits
+  all of them can be seen to. The atlases come from `sprite_texture`, as the viewport's objects do:
+  a character's sheets are more than `kResidentSpriteAtlases`, which would decode in turn forever.
+
+It marks the project modified and is not undoable, as with the rest of a sheet. A box belongs to the
+sequence, so every object playing it gets the change.
+
 **Renaming a sequence takes everything playing it along** (`project::rename_sequence`): every
 animation binding, every set's preview and every weather effect naming it is rewritten to the new
 name, and the editor logs how many followed. A sequence is addressed by name from outside its sheet,
@@ -2255,7 +2286,10 @@ one check to mark required:
 - `//core`: logging (incl. no interleaving across threads, death tests on `cond:`), memory, JSON/binary
   serialization and file errors (including a file written before a field existed still reading, via
   the header version in the serializer's context), JSON zero-heap check, jobs/random, images.
-- `//level`: a sprite sheet round-tripping in gft's own shape (a grid group with per-frame speeds
+- `//level`: one box and baseline written over several sequences (from the centre whatever the
+  frame's size, only the fields set, part of a grid cut out of it and joined again once it agrees,
+  every way of picking frames out of an awkward grid leaving its frames and speeds as they were, and
+  frames picked by number and stretched over other lengths); a sprite sheet round-tripping in gft's own shape (a grid group with per-frame speeds
   beside a single group, the grid's frames stepping right then down, `start`/`stop` picking part of
   a row), one of gft's own sheets reading unchanged, sequences spanning one packed frame table
   (removed with the table and the speeds compacted, and ones that do not pack it all dropped), an
@@ -2594,7 +2628,12 @@ a layer written to the project's artifacts folder as a PNG; an atlas chosen from
   half typed kept, a folder of them renamed, the listing opening onto the selected one, the map's menu
   staying open, the static scattered (every copy filed and in the open level, a second run putting the same
   copies in the place of the first, all of them read back from the file as written) and their folder
-  deleted without touching the rest (steps 120-124); then "Save and quit"
+  deleted without touching the rest (steps 120-124);
+  three like animations of different lengths, cut differently and on two sheets,
+  ticked by their name, given one box and one baseline by the window's own drags, the last frame of
+  each edited alone, frames picked by number, all of it read back from the sheet's file, and the grid
+  whole again once its frames agree, the window drawn throughout and under a job (steps 125-127);
+  then "Save and quit"
   ends the session, writing an edit that only the project held. It requires no
   errors logged; the final frame and exports are kept as test outputs. The script gives the
   session a config folder of its own (`XDG_CONFIG_HOME`), checks the layout was written there and

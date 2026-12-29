@@ -70,6 +70,7 @@ cc_library(
     srcs = [
         "src/adjacency.cpp",
         "src/app.cpp",
+        "src/boxes.cpp",
         "src/deletion.cpp",
         "src/file_dialog.cpp",
         "src/game_object_fields.cpp",

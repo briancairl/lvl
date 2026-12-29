@@ -391,6 +391,9 @@ bool rename_sequence(App& app, const std::size_t sequence, const std::string_vie
   {
     return false;
   }
+  const Name was = (sequence < p.sprites[app.sprite.sheet].sequences.size())
+    ? p.sprites[app.sprite.sheet].sequences[sequence].name
+    : Name{};
   std::size_t rebound = 0;
   if (const Status renamed = project::rename_sequence(p, app.sprite.sheet, sequence, name, &rebound); !renamed.ok)
   {
@@ -400,6 +403,12 @@ bool rename_sequence(App& app, const std::size_t sequence, const std::string_vie
   if (rebound > 0)
   {
     LVL_LOG_INFO() << "Renamed sequence to '" << name << "'; " << rebound << " reference(s) to it followed";
+  }
+  // Held by name in the Boxes and baselines window too
+  if (is_ticked(app, was.view()))
+  {
+    tick_sequence(app, was.view(), false);
+    tick_sequence(app, name, true);
   }
   app.project_modified = true;
   return true;
@@ -793,6 +802,13 @@ void sprite_window(App& app)
         draw_frame(*atlas, frame, 96.0F);
       }
     }
+    if (ImGui::Button("Boxes and baselines..."))
+    {
+      open_boxes(app, {});
+      tick_like(app, sheet.sequences[w.sequence].name.view());
+    }
+    ImGui::SetItemTooltip("Give every frame of this animation, in all of its directions, one collision\n"
+                          "box and one baseline at once -- or only some of the frames.");
     sequence_groups(app, sheet, w.sequence);
   }
 
