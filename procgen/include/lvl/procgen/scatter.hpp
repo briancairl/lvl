@@ -14,6 +14,10 @@
  * a height band, a height level, a ground type, the collision mask, the cells that already have a tile -- plus the
  * room the objects already placed have taken, which is why this cannot be a per-cell function and
  * has to walk candidate positions instead.
+ *
+ * What is placed need not be tiles. A game object -- a tree that is one sprite and not nine tiles -- has
+ * only the cells it stands on, and goes through the same criteria and the same room as the groups do,
+ * so the two can be scattered together.
  */
 #pragma once
 
@@ -44,6 +48,23 @@ struct ScatterObject
   level::GroupId group = level::kNoGroup;
   /// Share of the placements this object takes, relative to the others; 0 keeps it out
   float weight = 1.0F;
+  /**
+   * @brief Cells taken by something that is not tiles (a game object), in place of the two ids
+   *
+   * All of them are solid. Such a one writes nothing: where it went is a <code>ScatterPlacement</code>, for
+   * the caller to stand something there.
+   */
+  level::Extents footprint = {0, 0};
+
+  [[nodiscard]] constexpr bool is_footprint() const { return footprint.width > 0 and footprint.height > 0; }
+};
+
+/// Where one object went: which entry of the list it is, and the cell its top-left corner is on
+struct ScatterPlacement
+{
+  std::uint32_t object = 0;
+  int x = 0;
+  int y = 0;
 };
 
 /**
@@ -75,8 +96,12 @@ struct ScatterMask
   std::uint8_t blocked = level::collision::kSolid;
   /// Cells outside this rectangle are left alone (zero width or height: the whole grid)
   Region region;
-  /// Only place where every cell of the object has no tile yet, so what is drawn survives
+  /// Only place where every cell of the object has no tile yet, so what is drawn survives. A footprint
+  /// draws nothing over anything, so it is not held to this
   bool only_empty = true;
+  /// Boxes already taken, which nothing is placed within the spacing of
+  const Region* occupied = nullptr;
+  std::size_t occupied_count = 0;
 };
 
 struct ScatterParams
@@ -127,7 +152,24 @@ struct ScatterResult
  * <code>scratch</code> holds one byte per cell (the room taken so far) and is rewound on return.
  * Objects naming a tileset or group that is not there, and ones whose group is larger than the
  * region, are skipped.
+ *
+ * @param tiles       written with the tile groups placed; may be null where every object is a footprint
+ * @param placements  every placement in the order made, if not null. It must have room for
+ *                    <code>params.count</code> already, since it may be in <code>scratch</code>
  */
+ScatterResult scatter(
+  const level::TileSets& tilesets,
+  const ScatterObject* objects,
+  std::size_t object_count,
+  const ScatterMask& mask,
+  const ScatterParams& params,
+  std::uint64_t seed,
+  memory::Arena& scratch,
+  level::Extents extents,
+  level::Grid<level::TileRef>* tiles,
+  memory::Vector<ScatterPlacement>* placements);
+
+/// <code>scatter</code>, for tile groups alone
 ScatterResult scatter_groups(
   const level::TileSets& tilesets,
   const ScatterObject* objects,

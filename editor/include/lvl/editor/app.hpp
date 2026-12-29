@@ -18,6 +18,9 @@
 #include <optional>
 #include <variant>
 
+// Dear ImGui
+#include <imgui.h>
+
 // LVL
 #include "lvl/core/fixed_string.hpp"
 #include "lvl/core/image.hpp"
@@ -396,6 +399,60 @@ struct SpriteTexture
   bool failed = false;
 };
 
+/// A box about an object's position, in world pixels
+struct GroundBox
+{
+  float left = 0.0F;
+  float top = 0.0F;
+  float width = 0.0F;
+  float height = 0.0F;
+};
+
+/// How an object is drawn: the first frame of what it does standing still
+struct ObjectLook
+{
+  /// Null while there is nothing to draw it with
+  const Texture* texture = nullptr;
+  /// Corners in the texture, already flipped
+  ImVec2 uv0;
+  ImVec2 uv1;
+  ImU32 tint = IM_COL32_WHITE;
+  /// Half its size, in world pixels, and the ground it stands on; meaningful only if <code>sized</code>
+  ImVec2 half;
+  GroundBox ground;
+  bool sized = false;
+  /// Its type and animations are there, which is most of what can be wrong with one
+  bool well_formed = false;
+};
+
+/**
+ * @brief What <code>look_of</code> has worked out this frame, for the thousands of objects that look alike
+ *
+ * Keyed on the strings that decide it, by address, since a project keeps one copy of each
+ * (project::intern_text). Two that fall on one entry take turns with it, which costs time and nothing else.
+ */
+struct LookCache
+{
+  struct Entry
+  {
+    const char* type = nullptr;
+    const char* animations = nullptr;
+    const char* action = nullptr;
+    ObjectLook look;
+    int frame = -1;
+    level::GameObjectKind kind = level::GameObjectKind::kObject;
+  };
+  std::array<Entry, 251> entries = {};
+};
+
+/// Text being typed for a field of a game object, kept out of the project until it is done with
+struct TextEdit
+{
+  std::size_t object = level::kNoGameObject;
+  Text level::GameObject::*field = nullptr;
+  FixedString<level::kMaxObjectDescription + 1> text;
+};
+
 /// The Game objects window, and what the Object tool places
 struct GameObjectWindow
 {
@@ -409,6 +466,15 @@ struct GameObjectWindow
   /// The name being typed, and for which object
   Name rename;
   std::size_t renaming = level::kNoGameObject;
+  TextEdit text;
+  /// Only what has this in its name, type, folder or animations is listed
+  FixedString<64> filter;
+  /// A folder's name being typed, in a menu
+  Name new_group;
+  /// The object last brought into view in the listing; another selected since is scrolled to
+  std::size_t shown = level::kNoGameObject;
+  /// How many rows the listing had when it was last drawn
+  std::size_t rows = 0;
   /// The open level's name before it was edited, for the objects in it to follow
   Name level_was;
   /// The tool as of the last frame: choosing the Object tool opens the window
@@ -544,6 +610,8 @@ struct AnimationWindow
   /// What the last fill bound, for the window to report
   std::size_t filled = 0;
   std::size_t fill_missing = 0;
+  /// What the "New set" prompt makes: an object's, or a static's
+  int new_kind = 0;
 };
 
 /// Atlas images (in the current asset arena) and their GPU textures/average colors
@@ -620,6 +688,18 @@ struct Generators
   Name scatter_name;
   /// What the last scatter did, so the panel can report it
   procgen::ScatterResult scatter_result;
+  /// Of those, how many were game objects, and how many of an earlier run's they took the place of
+  std::size_t scatter_stood = 0;
+  std::size_t scatter_replaced = 0;
+  /// Take away what the profile stood in this level before, so that running it again is not running it twice
+  bool scatter_replace = true;
+  /// The game object the "Add" button beside the picker adds
+  Name scatter_pick;
+  level::GameObjectKind scatter_pick_kind = level::GameObjectKind::kStatic;
+  /// The folder of the profile being renamed, for what is filed there to follow
+  FixedString<96> scatter_group_was;
+  /// Bring the Scatter tab to the front when the panel is next drawn
+  bool show_scatter = false;
 
   /// Height steps (Generate > Height steps): the layers it reads and writes
   std::size_t step_height_layer = 0;
@@ -742,6 +822,8 @@ enum class DeleteKind : std::uint8_t
   kWeatherTier,
   /// A game object of the project
   kGameObject,
+  /// Everything filed in a folder of game objects of kind <code>index</code>
+  kGameObjectGroup,
 };
 
 /// A delete waiting for confirmation (or, when confirmed, for the end of the frame)
@@ -755,6 +837,9 @@ struct PendingDelete
   FixedString<128> what;
   /// What else changes, e.g. "312 cells and 4 tiles use it; they become 'none'."
   FixedString<256> detail;
+  /// The folder kGameObjectGroup empties, and whether in every level rather than the open one
+  Text group;
+  bool every_level = false;
   bool confirmed = false;
 };
 
@@ -989,6 +1074,7 @@ struct App
   /// The Game objects window, and the atlases what is placed is drawn from
   GameObjectWindow game_object;
   std::array<SpriteTexture, kSpriteTextures> sprite_textures = {};
+  LookCache looks;
   /// The Weather window
   WeatherWindow weather;
   VersionWindow version;

@@ -892,6 +892,10 @@ Status load_scatter_binary(const char* path, project::Project& project, IoContex
   project.scatter[index].settings = settings;
   for (const project::ScatterObject& object : objects)
   {
+    if (object.kind > GameObjectKind::kLight)
+    {
+      return Status::error("%s: an object of no kind there is", path);
+    }
     if (!project::add_scatter_object(project, index, object))
     {
       return Status::error(

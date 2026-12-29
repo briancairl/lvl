@@ -69,7 +69,7 @@ inline constexpr std::size_t kNoScatterProfile = static_cast<std::size_t>(-1);
 /// Most sprite sheets a project may hold
 inline constexpr std::size_t kMaxSpriteSheets = 64;
 /// Most animation sets a project may hold
-inline constexpr std::size_t kMaxAnimationSets = 64;
+inline constexpr std::size_t kMaxAnimationSets = 256;
 
 inline constexpr std::size_t kNoSpriteSheet = static_cast<std::size_t>(-1);
 inline constexpr std::size_t kNoAnimationSet = static_cast<std::size_t>(-1);
@@ -106,7 +106,11 @@ struct RuleSet
 };
 
 /**
- * @brief One object a scatter profile places, and how often
+ * @brief One thing a scatter profile places, and how often
+ *
+ * Either a <b>tile group</b>, which is drawn into a tile layer, or a <b>game object</b> of the
+ * project, copies of which are stood on the map (<code>object</code> is set, and <code>tileset</code> and
+ * <code>group</code> are not). A profile may have both: rocks that are tiles among trees that are objects.
  *
  * The tileset and the group are named rather than indexed, as a portal names its destination level,
  * because a profile outlives what it was written against: a tileset removed renumbers the ones
@@ -122,6 +126,12 @@ struct ScatterObject
   Name group;
   /// Share of the placements this object takes, relative to the others; 0 keeps it out
   float weight = 1.0F;
+  /// The game object it is a copy of, by name; empty for a tile group
+  Name object;
+  /// Which kind that is, since a name is only unique among its kind
+  level::GameObjectKind kind = level::GameObjectKind::kStatic;
+
+  [[nodiscard]] bool is_game_object() const { return !object.empty(); }
 };
 
 /**
@@ -158,6 +168,8 @@ struct ScatterSettings
   bool only_empty = true;
   /// Whether the scatter honours the select tool's region
   bool region = true;
+  /// Set game objects off the grid, as far as the cells they stand on leave room; tiles are always on it
+  bool jitter = true;
 };
 
 // Binary serialization of what a scatter-profile file carries (the spans are in-memory bookkeeping,
@@ -167,6 +179,12 @@ template <typename S> void serialize(S& s, ScatterObject& v)
   s.object(v.tileset);
   s.object(v.group);
   s.value4b(v.weight);
+  // Appended in 0.18: until then a profile placed nothing but tile groups
+  if (binary::has_version(s, 1800))
+  {
+    s.object(v.object);
+    s.value1b(v.kind);
+  }
 }
 
 template <typename S> void serialize(S& s, ScatterSettings& v)
@@ -188,6 +206,10 @@ template <typename S> void serialize(S& s, ScatterSettings& v)
   {
     s.value1b(v.use_level);
     s.value2b(v.level);
+  }
+  if (binary::has_version(s, 1800))
+  {
+    s.value1b(v.jitter);
   }
 }
 
@@ -248,6 +270,40 @@ struct LevelObjects
   std::size_t portal_count = 0;
   const Name* markers = nullptr;
   std::size_t marker_count = 0;
+};
+
+/**
+ * @brief Finds a game object by name, and by what carries it, without looking through them all
+ *
+ * Both are asked for every object each frame it is listed or drawn, and a scan each time would cost
+ * the square of how many there are. Kept in step by the functions in project/game_objects.hpp;
+ * whatever changes a name or a slot some other way calls <code>index_game_objects</code> after.
+ */
+struct GameObjectIndex
+{
+  explicit GameObjectIndex(memory::Arena& arena) :
+      slots{memory::ArenaAllocator<std::uint32_t>{arena}},
+      carrier{memory::ArenaAllocator<std::uint32_t>{arena}},
+      carriers{memory::ArenaAllocator<std::uint8_t>{arena}}
+  {}
+
+  /// Open-addressed table over kind and name, holding an object's index plus one and 0 where free
+  memory::Vector<std::uint32_t> slots;
+  /// Parallel to the objects: the first that carries it, or all ones for none
+  memory::Vector<std::uint32_t> carrier;
+  /// Parallel to the objects: how many name it (a file may have several; only one is right)
+  memory::Vector<std::uint8_t> carriers;
+  /// Equipment slots naming an object that is not there, any of which a new one may turn out to be
+  std::size_t dangling = 0;
+};
+
+/// The strings a project's game objects share: an open-addressed set of them (see <code>intern_text</code>)
+struct TextTable
+{
+  explicit TextTable(memory::Arena& arena) : slots{memory::ArenaAllocator<const char*>{arena}} {}
+
+  memory::Vector<const char*> slots;
+  std::size_t count = 0;
 };
 
 struct Project
@@ -369,6 +425,10 @@ struct Project
    * file, in the shape gft's own config has them.
    */
   level::GameObjects game_objects;
+  /// Which of them has a name and which carries which; kept by the functions in project/game_objects.hpp
+  GameObjectIndex game_object_index;
+  /// Every string they share, kept once (see <code>intern_text</code>)
+  TextTable texts;
   /// Where that file is, relative to the root; empty until the project first has something to put in it
   Path game_objects_file;
 };

@@ -880,10 +880,14 @@ TEST_F(LevelIo, StandaloneScatterProfileMovesBetweenProjects)
       .use_collision = true,
       .blocked = collision::kSolid | collision::kPlatform,
       .only_empty = false,
-      .region = false};
+      .region = false,
+      .jitter = false};
     ASSERT_TRUE(project::add_scatter_object(
       *pr_a, index, project::ScatterObject{.tileset = "trees", .group = "oak", .weight = 3.0F}));
     ASSERT_TRUE(project::add_scatter_object(*pr_a, index, project::ScatterObject{.tileset = "trees", .group = "pine"}));
+    // And a game object, which there need be no tileset for
+    ASSERT_TRUE(project::add_scatter_object(
+      *pr_a, index, project::ScatterObject{.weight = 2.0F, .object = "birch", .kind = GameObjectKind::kObject}));
 
     const auto path = temp(name);
     ASSERT_TRUE(save_scatter(path.c_str(), *pr_a, index, ctx).ok);
@@ -913,21 +917,27 @@ TEST_F(LevelIo, StandaloneScatterProfileMovesBetweenProjects)
     EXPECT_EQ(profile.settings.blocked, collision::kSolid | collision::kPlatform);
     EXPECT_FALSE(profile.settings.only_empty);
     EXPECT_FALSE(profile.settings.region);
-    ASSERT_EQ(profile.count, 2U);
+    EXPECT_FALSE(profile.settings.jitter);
+    ASSERT_EQ(profile.count, 3U);
     const project::ScatterObject* objects = project::objects_of(*pr_b, profile);
     ASSERT_NE(objects, nullptr);
     EXPECT_EQ(objects[0].group, std::string_view{"oak"});
     EXPECT_FLOAT_EQ(objects[0].weight, 3.0F);
     EXPECT_EQ(objects[1].group, std::string_view{"pine"});
     EXPECT_FLOAT_EQ(objects[1].weight, 1.0F);
+    EXPECT_FALSE(objects[1].is_game_object());
+    EXPECT_TRUE(objects[2].is_game_object());
+    EXPECT_EQ(objects[2].object, std::string_view{"birch"});
+    EXPECT_EQ(objects[2].kind, GameObjectKind::kObject);
+    EXPECT_FLOAT_EQ(objects[2].weight, 2.0F);
 
     // Reading the same file twice interns by name, so it replaces rather than leaving two -- and
     // the objects are the file's, not the file's on top of what was there
     ASSERT_TRUE(load_scatter(path.c_str(), *pr_b, ctx, landed).ok);
     EXPECT_EQ(landed, 0U);
     EXPECT_EQ(pr_b->scatter.size(), 1U);
-    EXPECT_EQ(pr_b->scatter[0].count, 2U);
-    EXPECT_EQ(pr_b->scatter_objects.size(), 2U);
+    EXPECT_EQ(pr_b->scatter[0].count, 3U);
+    EXPECT_EQ(pr_b->scatter_objects.size(), 3U);
     EXPECT_EQ(project::validate_scatter(*pr_b), 0U);
 
     // A second profile of another name sits beside it, each addressed on its own

@@ -10,6 +10,7 @@
 
 // C++ Standard Library
 #include <algorithm>
+#include <cmath>
 
 // Dear ImGui
 #include <imgui.h>
@@ -18,6 +19,7 @@
 #include "internal.hpp"
 #include "lvl/core/logging.hpp"
 #include "lvl/core/random.hpp"
+#include "lvl/project/game_objects.hpp"
 #include "lvl/project/paths.hpp"
 
 namespace lvl::editor
@@ -26,6 +28,10 @@ namespace
 {
 
 using namespace level;
+
+/// How the folder of what a scatter profile stood on the map ends, which is how its copies are told from
+/// what was put there by hand
+constexpr std::string_view kScattered = " (scattered)";
 
 /// Combo over the layers of one kind; returns false if there are none
 bool layer_combo(const char* label, const Level& lv, LayerKind kind, std::size_t& index)
@@ -528,11 +534,144 @@ void fill_section(App& app)
 constexpr float kScatterPreviewExtent = 192.0F;
 constexpr float kScatterPreviewCell = 48.0F;
 
+/// Which game objects a profile has stood in the open level, whatever is carried included, and how many
+/// stand there; <code>out</code> gets a byte for each of the project's, if it is not null
+std::size_t scattered(App& app, std::string_view profile, memory::Vector<std::uint8_t>* out)
+{
+  const project::Project& pr = *app.project;
+  const FixedString<96> group = scatter_group(profile);
+  const Name here = open_level_name(app);
+  if (out != nullptr)
+  {
+    out->assign(pr.game_objects.size(), 0);
+  }
+  std::size_t count = 0;
+  for (std::size_t i = 0; i < pr.game_objects.size(); ++i)
+  {
+    if (pr.game_objects[i].group != group or pr.game_objects[project::root_of(pr, i)].level != here)
+    {
+      continue;
+    }
+    // What is being copied is never one of the copies, however it came to be filed with them
+    const bool source =
+      std::any_of(pr.scatter_objects.begin(), pr.scatter_objects.end(), [&](const project::ScatterObject& o) {
+        return o.object == pr.game_objects[i].name and o.kind == pr.game_objects[i].kind;
+      });
+    if (source)
+    {
+      continue;
+    }
+    count += stands_in(pr, i, here) ? 1 : 0;
+    if (out != nullptr)
+    {
+      (*out)[i] = 1;
+    }
+  }
+  return count;
+}
+
+/// Removes them; returns how many stood there
+std::size_t clear_scattered(App& app, std::string_view profile)
+{
+  memory::Scope scope{app.memory.frame};
+  auto doomed = memory::make_vector<std::uint8_t>(app.memory.frame);
+  const std::size_t count = scattered(app, profile, &doomed);
+  if (count > 0)
+  {
+    remove_game_objects(app, doomed);
+  }
+  return count;
+}
+
+/// Whether game object <code>index</code> is something to scatter: not the player, not carried, not itself a copy
+bool can_scatter(const project::Project& pr, std::size_t index)
+{
+  const GameObject& object = pr.game_objects[index];
+  return object.type.view() != "Player" and project::carrier_of(pr, index) == kNoGameObject and
+    !object.group.view().ends_with(kScattered);
+}
+
+/// The name of a scatter entry that is a game object, with what it looks like
+void scatter_source_row(App& app, const project::ScatterObject& entry)
+{
+  const project::Project& pr = *app.project;
+  const std::size_t source = project::find_game_object(pr, entry.kind, entry.object.view());
+  if (source == kNoGameObject)
+  {
+    ImGui::TextColored(ImVec4{1.0F, 0.45F, 0.4F, 1.0F}, "%s", entry.object.c_str());
+    ImGui::SetItemTooltip("This project has no %s of that name, so it is skipped", enum_name(entry.kind).data());
+    return;
+  }
+  game_object_image(app, pr.game_objects[source], ImGui::GetTextLineHeight());
+  ImGui::SameLine();
+  ImGui::Text("%s (%s)", entry.object.c_str(), enum_name(entry.kind).data());
+  if (ImGui::BeginItemTooltip())
+  {
+    game_object_image(app, pr.game_objects[source], kScatterPreviewExtent);
+    ImGui::EndTooltip();
+  }
+}
+
+/// Chooses a game object of the project to add to the profile
+void scatter_source_picker(App& app)
+{
+  const project::Project& pr = *app.project;
+  Generators& g = app.generators;
+  ImGui::SetNextItemWidth(220.0F);
+  const bool chosen = project::find_game_object(pr, g.scatter_pick_kind, g.scatter_pick.view()) != kNoGameObject;
+  if (ImGui::BeginCombo("##object", chosen ? g.scatter_pick.c_str() : "(a game object)"))
+  {
+    memory::Scope scope{app.memory.frame};
+    auto sources = memory::make_vector<std::size_t>(app.memory.frame);
+    // Statics first: scenery is what there is usually a lot of
+    for (const GameObjectKind kind : {GameObjectKind::kStatic, GameObjectKind::kObject, GameObjectKind::kLight})
+    {
+      for (std::size_t i = 0; i < pr.game_objects.size(); ++i)
+      {
+        if (pr.game_objects[i].kind == kind and can_scatter(pr, i))
+        {
+          sources.push_back(i);
+        }
+      }
+    }
+    if (sources.empty())
+    {
+      ImGui::TextDisabled("None yet: make one in View > Game objects");
+    }
+    ImGuiListClipper clipper;
+    clipper.Begin(static_cast<int>(sources.size()));
+    while (clipper.Step())
+    {
+      for (int row = clipper.DisplayStart; row < clipper.DisplayEnd; ++row)
+      {
+        const GameObject& object = pr.game_objects[sources[static_cast<std::size_t>(row)]];
+        ImGui::PushID(row);
+        game_object_image(app, object, ImGui::GetTextLineHeight());
+        ImGui::SameLine();
+        if (ImGui::Selectable(format<96>("%s (%s)", object.name.c_str(), enum_name(object.kind).data())))
+        {
+          g.scatter_pick = object.name;
+          g.scatter_pick_kind = object.kind;
+        }
+        ImGui::PopID();
+      }
+    }
+    ImGui::EndCombo();
+  }
+  ImGui::SameLine();
+  ImGui::BeginDisabled(!chosen);
+  if (ImGui::Button("Add the object"))
+  {
+    scatter_game_object(app, project::find_game_object(pr, g.scatter_pick_kind, g.scatter_pick.view()));
+  }
+  ImGui::EndDisabled();
+}
+
 /**
  * @brief Generate > Scatter: objects dropped over an area, from a saved profile
  *
- * The objects are the tile groups the project's tilesets carry, so this tab is where a group stops
- * being a stamp you place by hand and becomes something the map is populated with. What the panel
+ * The objects are the tile groups the project's tilesets carry and its game objects, so this tab is
+ * where either stops being something placed by hand and becomes what the map is populated with. What the panel
  * edits is a <code>project::ScatterProfile</code>, which lives in the project and is saved with it,
  * so "oaks and pines on grass between these two heights, two cells apart" is written down once.
  *
@@ -628,6 +767,19 @@ void scatter_section(App& app)
   {
     app.project_modified = true;
   }
+  if (ImGui::IsItemDeactivatedAfterEdit())
+  {
+    // What it stood on the map goes on being its own
+    const FixedString<96> now = scatter_group(profile.name.view());
+    for (const GameObjectKind kind : {GameObjectKind::kObject, GameObjectKind::kStatic, GameObjectKind::kLight})
+    {
+      rename_group(app, kind, g.scatter_group_was.view(), now.view(), true);
+    }
+  }
+  if (!ImGui::IsItemActive())
+  {
+    g.scatter_group_was = scatter_group(profile.name.view());
+  }
   if (g.scatter_profile < pr.scatter_files.size() and !pr.scatter_files[g.scatter_profile].empty())
   {
     ImGui::TextDisabled("%s", pr.scatter_files[g.scatter_profile].c_str());
@@ -638,17 +790,28 @@ void scatter_section(App& app)
     }
   }
 
-  if (!layer_combo("Target tile layer", lv, LayerKind::kTiles, g.scatter_layer))
+  project::ScatterObject* objects = project::objects_of(pr, profile);
+  std::size_t stands = 0;
+  for (std::uint32_t i = 0; objects != nullptr and i < profile.count; ++i)
+  {
+    stands += objects[i].is_game_object() ? 1 : 0;
+  }
+  // Only tiles go into a layer
+  if (
+    (stands == 0 or stands < profile.count) and
+    !layer_combo("Target tile layer", lv, LayerKind::kTiles, g.scatter_layer) and stands == 0)
   {
     return;
   }
 
   info_header(
     "Objects",
-    "The tile groups the profile may place, each with its share of the placements. Each is placed whole or not "
-    "at all.\n\nObjects overlap neither each other nor the cells the criteria rule out, so a crowded area "
-    "places fewer than asked for.");
-  project::ScatterObject* objects = project::objects_of(pr, profile);
+    "What the profile may place, each with its share of the placements. Each is placed whole or not at all.\n\n"
+    "A tile group is drawn into the target layer. A game object -- a tree, a rock, a chest -- has copies of itself "
+    "stood on the map, with everything set on it, which the game loads like any other. Where one may go is judged "
+    "by the ground it stands on (its collision box), so a canopy can hang over what a trunk may not stand in.\n\n"
+    "They overlap neither each other nor the cells the criteria rule out, so a crowded area places fewer than "
+    "asked for.");
   float total = 0.0F;
   for (std::uint32_t i = 0; objects != nullptr and i < profile.count; ++i)
   {
@@ -667,7 +830,21 @@ void scatter_section(App& app)
           .kind = DeleteKind::kScatterObject,
           .index = i,
           .owner = g.scatter_profile,
-          .what = format<128>("object '%s' of scatter profile '%s'", object.group.c_str(), profile.name.c_str())});
+          .what = format<128>(
+            "object '%s' of scatter profile '%s'",
+            object.is_game_object() ? object.object.c_str() : object.group.c_str(),
+            profile.name.c_str())});
+    }
+    if (object.is_game_object())
+    {
+      scatter_source_row(app, object);
+      ImGui::SameLine();
+      ImGui::SetNextItemWidth(90.0F);
+      app.project_modified |= ImGui::DragFloat("##weight", &object.weight, 0.05F, 0.0F, 1000.0F, "w %.2f");
+      ImGui::SameLine();
+      ImGui::TextDisabled("%.0f%%", std::max(object.weight, 0.0F) / total * 100.0F);
+      ImGui::PopID();
+      continue;
     }
     // A profile outlives the tilesets it was written against, so a name that resolves to nothing is
     // shown rather than dropped -- the same way a dangling portal is
@@ -769,6 +946,8 @@ void scatter_section(App& app)
     }
   }
 
+  scatter_source_picker(app);
+
   project::ScatterSettings& st = profile.settings;
   bool changed = false;
 
@@ -854,7 +1033,15 @@ void scatter_section(App& app)
   changed |= ImGui::Checkbox("Only empty cells##scatter", &st.only_empty);
   if (ImGui::IsItemHovered())
   {
-    ImGui::SetTooltip("Place only where every cell of the object has no tile yet, so what is drawn survives");
+    ImGui::SetTooltip(
+      "Place tiles only where every cell of the group has none yet, so what is drawn survives. Game objects draw over "
+      "nothing, so they are not held to this.");
+  }
+  if (stands > 0)
+  {
+    changed |= ImGui::Checkbox("Off the grid", &st.jitter);
+    ImGui::SetItemTooltip("Stand game objects anywhere in the cells they take up rather than in the middle, which "
+                          "keeps a wood from looking planted in rows");
   }
   changed |= ImGui::Checkbox("Honour the selected region##scatter", &st.region);
   ImGui::SameLine();
@@ -870,6 +1057,21 @@ void scatter_section(App& app)
   app.project_modified = app.project_modified or changed;
 
   seed_input(app);
+  const std::size_t standing = scattered(app, profile.name.view(), nullptr);
+  if (stands > 0 or standing > 0)
+  {
+    ImGui::Checkbox("Replace what it stood here before", &g.scatter_replace);
+    ImGui::SetItemTooltip(
+      "Takes away the game objects filed in '%s' in this level first, so that running it again moves them about "
+      "instead of adding more. Move one to another folder to keep it.",
+      scatter_group(profile.name.view()).c_str());
+    ImGui::BeginDisabled(standing == 0);
+    if (ImGui::Button(format<64>("Take away the %zu it stood here###clear", standing)))
+    {
+      clear_scattered(app, profile.name.view());
+    }
+    ImGui::EndDisabled();
+  }
   if (ImGui::Button("Scatter", ImVec2{-1, 0}))
   {
     apply_scatter(app);
@@ -883,6 +1085,10 @@ void scatter_section(App& app)
       result.cells,
       result.unplaced,
       result.rejected);
+    if (g.scatter_stood > 0)
+    {
+      ImGui::TextDisabled("%zu of them game objects, in place of %zu", g.scatter_stood, g.scatter_replaced);
+    }
   }
 }
 
@@ -1394,6 +1600,179 @@ void smooth_heights(App& app, std::size_t layer)
                  << " cell(s) changed, largest " << g.smooth_result.max_delta;
 }
 
+namespace
+{
+
+/// A game object being scattered: the entry naming it, the ground it stands on, and where naming is up to
+struct Source
+{
+  const project::ScatterObject* entry = nullptr;
+  GroundBox ground;
+  level::Extents footprint = {1, 1};
+  std::size_t hint = 1;
+};
+
+/// How many objects a copy of <code>index</code> makes, what it carries being copied with it
+std::size_t size_of_tree(const project::Project& pr, std::size_t index, std::size_t steps = 0)
+{
+  std::size_t count = 1;
+  const GameObject& object = pr.game_objects[index];
+  for (std::size_t i = 0; i < object.equipment_count and steps < kMaxEquipment; ++i)
+  {
+    const std::size_t child = project::find_game_object(pr, GameObjectKind::kObject, object.equipment[i].view());
+    count += (child == kNoGameObject) ? 0 : size_of_tree(pr, child, steps + 1);
+  }
+  return count;
+}
+
+/// The cells taken by whatever stands in the open level already
+void standing_boxes(App& app, memory::Vector<procgen::Region>& out)
+{
+  const project::Project& pr = *app.project;
+  const Name here = open_level_name(app);
+  const float w = static_cast<float>(app.level->settings.cell_width);
+  const float h = static_cast<float>(app.level->settings.cell_height);
+  out.reserve(pr.game_objects.size());
+  for (std::size_t i = 0; i < pr.game_objects.size(); ++i)
+  {
+    const GameObject& object = pr.game_objects[i];
+    if (object.kind == GameObjectKind::kLight or !stands_in(pr, i, here))
+    {
+      continue;
+    }
+    const GroundBox box = ground_box(app, object);
+    const int x0 = static_cast<int>(std::floor((object.x + box.left) / w));
+    const int y0 = static_cast<int>(std::floor((object.y + box.top) / h));
+    const int x1 = static_cast<int>(std::ceil((object.x + box.left + box.width) / w));
+    const int y1 = static_cast<int>(std::ceil((object.y + box.top + box.height) / h));
+    out.push_back(procgen::Region{.x = x0, .y = y0, .width = std::max(x1 - x0, 1), .height = std::max(y1 - y0, 1)});
+  }
+}
+
+/// Files a copy and what it carries in a folder
+void file_tree(project::Project& pr, std::size_t index, const Text& group, std::size_t steps = 0)
+{
+  pr.game_objects[index].group = group;
+  for (std::size_t i = 0; i < pr.game_objects[index].equipment_count and steps < kMaxEquipment; ++i)
+  {
+    const std::size_t child =
+      project::find_game_object(pr, GameObjectKind::kObject, pr.game_objects[index].equipment[i].view());
+    if (child != kNoGameObject)
+    {
+      file_tree(pr, child, group, steps + 1);
+    }
+  }
+}
+
+/// Stands a copy of its source at every placement that is a game object's; returns how many
+std::size_t stand_copies(
+  App& app,
+  const memory::Vector<procgen::ScatterPlacement>& placements,
+  memory::Vector<Source>& sources,
+  const project::ScatterProfile& profile)
+{
+  project::Project& pr = *app.project;
+  const Settings& s = app.level->settings;
+  const Name here = open_level_name(app);
+  const Text group = project::intern_text(pr, scatter_group(profile.name.view()).view());
+  // One run of numbers of its own, so that where things go does not depend on whether they are nudged
+  random::State rng = random::seeded(s.seed ^ 0x6F66662D67726964ULL);
+  // Made at once, not grown into
+  project::reserve_game_objects(pr, placements.size());
+  std::size_t count = 0;
+  for (const procgen::ScatterPlacement& at : placements)
+  {
+    Source& source = sources[at.object];
+    if (source.entry == nullptr)
+    {
+      continue;
+    }
+    const std::size_t index = project::find_game_object(pr, source.entry->kind, source.entry->object.view());
+    std::size_t copy = kNoGameObject;
+    if (pr.game_objects[index].equipment_count > 0)
+    {
+      copy = project::duplicate_game_object(pr, index);
+    }
+    else
+    {
+      GameObject object = pr.game_objects[index];
+      object.name = project::unique_game_object_name(pr, object.kind, object.name.view(), &source.hint);
+      // A marker it starts at is the original's
+      object.spawn = {};
+      copy = project::add_game_object(pr, object);
+    }
+    if (copy == kNoGameObject)
+    {
+      report_full(app);
+      break;
+    }
+    file_tree(pr, copy, group);
+    // Its box somewhere in the cells it was given, which it may not fill
+    const float spare_x = static_cast<float>(source.footprint.width * s.cell_width) - source.ground.width;
+    const float spare_y = static_cast<float>(source.footprint.height * s.cell_height) - source.ground.height;
+    const float u = random::unit(rng);
+    const float v = random::unit(rng);
+    GameObject& object = pr.game_objects[copy];
+    object.level = here;
+    object.x = std::round(
+      static_cast<float>(at.x * s.cell_width) - source.ground.left + spare_x * (profile.settings.jitter ? u : 0.5F));
+    object.y = std::round(
+      static_cast<float>(at.y * s.cell_height) - source.ground.top + spare_y * (profile.settings.jitter ? v : 0.5F));
+    ++count;
+  }
+  return count;
+}
+
+}  // namespace
+
+FixedString<96> scatter_group(std::string_view profile)
+{
+  // Short enough for a folder's name whatever the profile's is
+  FixedString<96> out;
+  out.assign(format<96>(
+    "%.*s%s",
+    static_cast<int>(std::min(profile.size(), kMaxObjectWord - kScattered.size())),
+    profile.data(),
+    kScattered.data()));
+  return out;
+}
+
+bool scatter_game_object(App& app, std::size_t index)
+{
+  project::Project& pr = *app.project;
+  Generators& g = app.generators;
+  if (index >= pr.game_objects.size() or !can_scatter(pr, index))
+  {
+    report(app, Status::error("the player, something carried, or a scattered copy is not a thing to scatter"));
+    return false;
+  }
+  if (pr.scatter.empty())
+  {
+    project::add_scatter(pr, "scatter");
+  }
+  g.scatter_profile = std::min(g.scatter_profile, pr.scatter.size() - 1);
+  const GameObject& object = pr.game_objects[index];
+  const project::ScatterProfile& profile = pr.scatter[g.scatter_profile];
+  const project::ScatterObject* entries = project::objects_of(pr, profile);
+  const bool there =
+    entries != nullptr and std::any_of(entries, entries + profile.count, [&object](const project::ScatterObject& o) {
+      return o.object == object.name and o.kind == object.kind;
+    });
+  if (
+    !there and
+    !project::add_scatter_object(
+      pr, g.scatter_profile, project::ScatterObject{.object = object.name, .kind = object.kind}))
+  {
+    report(app, Status::error("the scatter profiles are full"));
+    return false;
+  }
+  app.project_modified = true;
+  app.panels.generate = true;
+  g.show_scatter = true;
+  ImGui::SetWindowFocus("Generate");
+  return true;
+}
+
 void apply_scatter(App& app)
 {
   Level& lv = *app.level;
@@ -1404,22 +1783,40 @@ void apply_scatter(App& app)
     report(app, Status::error("no scatter profile selected"));
     return;
   }
-  if (g.scatter_layer >= lv.layers.size() or lv.layers[g.scatter_layer].kind != LayerKind::kTiles)
-  {
-    report(app, Status::error("no tile layer selected to scatter into"));
-    return;
-  }
+  commit_text_edit(app);
   const project::ScatterProfile& profile = pr.scatter[g.scatter_profile];
   const project::ScatterSettings& st = profile.settings;
 
   memory::Scope scope{app.memory.frame};
-  // The profile names its objects, so they are resolved here; one naming a tileset or group that
-  // has gone is dropped, which is what the panel's red row says will happen
+  // The profile names what it places, so that is looked up here; an entry naming something that has gone
+  // is dropped, which is what the panel's red row says will happen
   auto objects = memory::make_vector<procgen::ScatterObject>(app.memory.frame);
+  auto sources = memory::make_vector<Source>(app.memory.frame);
   const project::ScatterObject* entries = project::objects_of(pr, profile);
   std::size_t dangling = 0;
+  std::size_t stands = 0;
+  // Most of the project's objects one placement can come to: itself, and what it carries
+  std::size_t largest = 1;
   for (std::uint32_t i = 0; entries != nullptr and i < profile.count; ++i)
   {
+    if (entries[i].is_game_object())
+    {
+      const std::size_t source = project::find_game_object(pr, entries[i].kind, entries[i].object.view());
+      if (source == kNoGameObject or pr.game_objects[source].type.view() == "Player")
+      {
+        ++dangling;
+        continue;
+      }
+      const GroundBox box = ground_box(app, pr.game_objects[source]);
+      const level::Extents footprint{
+        std::max(static_cast<int>(std::ceil(box.width / static_cast<float>(lv.settings.cell_width))), 1),
+        std::max(static_cast<int>(std::ceil(box.height / static_cast<float>(lv.settings.cell_height))), 1)};
+      objects.push_back(procgen::ScatterObject{.weight = entries[i].weight, .footprint = footprint});
+      sources.push_back(Source{&entries[i], box, footprint, 1});
+      largest = std::max(largest, size_of_tree(pr, source));
+      ++stands;
+      continue;
+    }
     const std::size_t set = project::find_tileset(pr, entries[i].tileset.view());
     const GroupId group =
       (set >= pr.tilesets.size()) ? kNoGroup : find_group(pr.tilesets[set], entries[i].group.view());
@@ -1430,10 +1827,17 @@ void apply_scatter(App& app)
     }
     objects.push_back(
       procgen::ScatterObject{.tileset = static_cast<TileSetId>(set), .group = group, .weight = entries[i].weight});
+    sources.push_back(Source{});
   }
   if (objects.empty())
   {
     report(app, Status::error("scatter profile '%s' names no object that is still there", profile.name.c_str()));
+    return;
+  }
+  const bool tiles = stands < objects.size();
+  if (tiles and (g.scatter_layer >= lv.layers.size() or lv.layers[g.scatter_layer].kind != LayerKind::kTiles))
+  {
+    report(app, Status::error("no tile layer selected to scatter into"));
     return;
   }
 
@@ -1484,10 +1888,34 @@ void apply_scatter(App& app)
     mask.region = procgen::Region{.x = g.region_x, .y = g.region_y, .width = g.region_w, .height = g.region_h};
   }
   mask.only_empty = st.only_empty;
-  const procgen::ScatterParams params{.count = st.count, .spacing = st.spacing, .attempts = st.attempts};
+  procgen::ScatterParams params{.count = st.count, .spacing = st.spacing, .attempts = st.attempts};
 
-  app.undo.snapshot(lv, g.scatter_layer, "Scatter");
-  g.scatter_result = procgen::scatter_groups(
+  auto placements = memory::make_vector<procgen::ScatterPlacement>(app.memory.frame);
+  auto occupied = memory::make_vector<procgen::Region>(app.memory.frame);
+  g.scatter_replaced = 0;
+  g.scatter_stood = 0;
+  std::size_t room = 0;
+  if (stands > 0)
+  {
+    g.scatter_replaced = g.scatter_replace ? clear_scattered(app, profile.name.view()) : 0;
+    room = (kMaxGameObjects - pr.game_objects.size()) / largest;
+    if (room == 0)
+    {
+      report_full(app);
+      return;
+    }
+    params.count = static_cast<int>(std::min<std::size_t>(static_cast<std::size_t>(std::max(params.count, 0)), room));
+    placements.reserve(static_cast<std::size_t>(params.count));
+    // Clear of what stands there already, the ones being copied among them
+    standing_boxes(app, occupied);
+    mask.occupied = occupied.data();
+    mask.occupied_count = occupied.size();
+  }
+  if (tiles)
+  {
+    app.undo.snapshot(lv, g.scatter_layer, "Scatter");
+  }
+  g.scatter_result = procgen::scatter(
     pr.tilesets,
     objects.data(),
     objects.size(),
@@ -1495,13 +1923,31 @@ void apply_scatter(App& app)
     params,
     lv.settings.seed,
     app.memory.frame,
-    plane<TileGrid>(lv.layers[g.scatter_layer]));
+    lv.settings.extents,
+    tiles ? &plane<TileGrid>(lv.layers[g.scatter_layer]) : nullptr,
+    (stands > 0) ? &placements : nullptr);
   if (g.scatter_result.cells > 0)
   {
     app.modified = true;
   }
-  invalidate_layer(app, g.scatter_layer);
+  if (tiles)
+  {
+    invalidate_layer(app, g.scatter_layer);
+  }
+  if (stands > 0)
+  {
+    g.scatter_stood = stand_copies(app, placements, sources, profile);
+    app.project_modified = true;
+    if (static_cast<int>(room) < st.count and g.scatter_result.unplaced == 0)
+    {
+      report(
+        app,
+        Status::error(
+          "only %zu were placed: a project holds at most %zu game objects", g.scatter_result.placed, kMaxGameObjects));
+    }
+  }
   LVL_LOG_INFO() << "Scatter '" << profile.name.c_str() << "': " << g.scatter_result.placed << " object(s) placed, "
+                 << g.scatter_stood << " of them game objects in place of " << g.scatter_replaced << ", "
                  << g.scatter_result.cells << " cell(s) written, " << g.scatter_result.unplaced << " with no room, "
                  << dangling << " object kind(s) skipped";
 }
@@ -1678,13 +2124,15 @@ void generate_panel(App& app)
       ImGui::EndChild();
       ImGui::EndTabItem();
     }
-    if (ImGui::BeginTabItem("Scatter"))
+    if (ImGui::BeginTabItem(
+          "Scatter", nullptr, app.generators.show_scatter ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None))
     {
       ImGui::BeginChild("tab");
       scatter_section(app);
       ImGui::EndChild();
       ImGui::EndTabItem();
     }
+    app.generators.show_scatter = false;
     if (ImGui::BeginTabItem("Height steps"))
     {
       ImGui::BeginChild("tab");

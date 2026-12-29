@@ -21,6 +21,11 @@
  *
  * These are the sections of gft's root.json, so the same reader brings the objects of an existing
  * game config into a project. There the lights are one level down, under "scene".
+ *
+ * There may be thousands of them (a forest is a static for every tree), so they are read and written one
+ * at a time: neither ever has the whole file as a DOM. Statics and lights are written a line each, which
+ * keeps a forest's file and its diffs to a line a tree. "group" is lvl's own, the folder the editor lists
+ * one in; the game ignores it.
  */
 
 // C++ Standard Library
@@ -28,11 +33,13 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
-#include <cstring>
 #include <limits>
+#include <numeric>
+#include <string_view>
 
 // LVL
 #include "io_common.hpp"
+#include "lvl/core/file.hpp"
 #include "lvl/core/logging.hpp"
 #include "lvl/level/game_object.hpp"
 #include "lvl/project/game_objects.hpp"
@@ -63,7 +70,7 @@ constexpr std::array<std::string_view, 16> kObjectKeys = {
   "light_emitter",
   "speed_profile",
   "equipment",
-  ""};
+  "group"};
 constexpr std::array<std::string_view, 16> kStaticKeys = {
   "type",
   "world",
@@ -75,14 +82,14 @@ constexpr std::array<std::string_view, 16> kStaticKeys = {
   "action",
   "description",
   "status_applied",
-  "",
+  "group",
   "",
   "",
   "",
   "",
   ""};
 constexpr std::array<std::string_view, 16> kLightKeys =
-  {"world", "position", "radius", "intensity", "", "", "", "", "", "", "", "", "", "", "", ""};
+  {"world", "position", "radius", "intensity", "group", "", "", "", "", "", "", "", "", "", "", ""};
 
 const std::array<std::string_view, 16>& keys_of(GameObjectKind kind)
 {
@@ -138,6 +145,53 @@ template <typename Fn> void with_block(json::Reader& r, const Json& j, std::stri
   }
 }
 
+/// A string the object shares with others, kept by <code>project</code> (see project::intern_text)
+bool keep_text(json::Reader& r, project::Project& project, std::string_view text, Text& out)
+{
+  // How much text a file has is the user's to say, so running out of room for it is no assert
+  if (!project::can_intern_text(project, text.size()))
+  {
+    return r.fail("the project has no memory left for its text");
+  }
+  out = project::intern_text(project, text);
+  return true;
+}
+
+bool convert_text(
+  json::Reader& r,
+  const Json& value,
+  std::string_view key,
+  std::size_t longest,
+  project::Project& project,
+  Text& out)
+{
+  if (!value.is_string())
+  {
+    return r.fail("'%.*s': expected a string", static_cast<int>(key.size()), key.data());
+  }
+  const std::string_view text{value.get_ref<const JsonString&>()};
+  if (text.size() > longest or text.find('\0') != std::string_view::npos)
+  {
+    return r.fail("'%.*s' is more than %zu characters", static_cast<int>(key.size()), key.data(), longest);
+  }
+  return keep_text(r, project, text, out);
+}
+
+/// A shared string that may also be missing or null
+void get_text(
+  json::Reader& r,
+  const Json& j,
+  std::string_view key,
+  std::size_t longest,
+  project::Project& project,
+  Text& out)
+{
+  if (const auto itr = j.find(key); r.ok() and itr != j.end() and !itr->is_null())
+  {
+    convert_text(r, *itr, key, longest, project, out);
+  }
+}
+
 /// A string member that may also be missing or null
 template <std::size_t N> void get_text(json::Reader& r, const Json& j, std::string_view key, FixedString<N>& out)
 {
@@ -178,7 +232,7 @@ bool is_known(GameObjectKind kind, std::string_view key, const Json& value)
     !(key == "animations" and value.is_object());
 }
 
-void load_object_blocks(json::Reader& r, const Json& j, GameObject& out)
+void load_object_blocks(json::Reader& r, const Json& j, project::Project& project, GameObject& out)
 {
   with_block(r, j, "velocity", [&](const Json& b) {
     VelocityData& v = out.velocity.emplace();
@@ -228,12 +282,12 @@ void load_object_blocks(json::Reader& r, const Json& j, GameObject& out)
     }
     for (const Json& element : *list)
     {
-      Name child;
-      if (!r.convert(element, child, "equipment"))
+      Text child;
+      if (!convert_text(r, element, "equipment", Name::kMaxLength, project, child))
       {
         return;
       }
-      if (!insert_equipment(out, child.view()))
+      if (!insert_equipment(out, child))
       {
         r.fail("more than %zu things in 'equipment'", kMaxEquipment);
         return;
@@ -242,10 +296,10 @@ void load_object_blocks(json::Reader& r, const Json& j, GameObject& out)
   }
 }
 
-void load_static_blocks(json::Reader& r, const Json& j, GameObject& out)
+void load_static_blocks(json::Reader& r, const Json& j, project::Project& project, GameObject& out)
 {
-  get_text(r, j, "action", out.action);
-  get_text(r, j, "description", out.description);
+  get_text(r, j, "action", kMaxObjectWord, project, out.action);
+  get_text(r, j, "description", kMaxObjectDescription, project, out.description);
   with_block(r, j, "status_applied", [&](const Json& b) {
     StatusData& v = out.status_applied.emplace();
     get_count(r, b, "chargeup", v.chargeup);
@@ -253,7 +307,31 @@ void load_static_blocks(json::Reader& r, const Json& j, GameObject& out)
   });
 }
 
-bool load_game_object(json::Reader& r, const Json& j, GameObjectKind kind, std::string_view name, GameObject& out)
+/// Keeps what the file says of this one that lvl does not read, as compact JSON
+void keep_unknown(json::Reader& r, const Json& j, GameObjectKind kind, project::Project& project, Text& out)
+{
+  Json extra = Json::object();
+  for (auto itr = j.begin(); itr != j.end(); ++itr)
+  {
+    if (!is_known(kind, std::string_view{itr.key()}, itr.value()))
+    {
+      extra[itr.key()] = itr.value();
+    }
+  }
+  if (r.ok() and !extra.empty())
+  {
+    const JsonString text = json::dump(extra, -1);
+    keep_text(r, project, std::string_view{text.data(), text.size()}, out);
+  }
+}
+
+bool load_game_object(
+  json::Reader& r,
+  const Json& j,
+  GameObjectKind kind,
+  std::string_view name,
+  project::Project& project,
+  GameObject& out)
 {
   out = GameObject{};
   out.kind = kind;
@@ -270,6 +348,8 @@ bool load_game_object(json::Reader& r, const Json& j, GameObjectKind kind, std::
     return false;
   }
   get_text(r, j, "world", out.level);
+  get_text(r, j, "group", kMaxObjectWord, project, out.group);
+  keep_unknown(r, j, kind, project, out.extra);
   if (kind == GameObjectKind::kLight)
   {
     LightData& light = out.light.emplace();
@@ -281,78 +361,227 @@ bool load_game_object(json::Reader& r, const Json& j, GameObjectKind kind, std::
     r.get_optional(j, "intensity", light.intensity);
     return r.ok();
   }
-  get_text(r, j, "type", out.type);
+  get_text(r, j, "type", kMaxObjectWord, project, out.type);
   if (const auto animations = j.find("animations"); animations != j.end() and !animations->is_object())
   {
-    get_text(r, j, "animations", out.animations);
+    get_text(r, j, "animations", kMaxObjectAnimations, project, out.animations);
   }
-  get_text(r, j, "label", out.label);
-  get_text(r, j, "material", out.material);
-  get_text(r, j, "spawn", out.spawn);
+  get_text(r, j, "label", kMaxObjectLabel, project, out.label);
+  get_text(r, j, "material", kMaxObjectWord, project, out.material);
+  get_text(r, j, "spawn", kMaxObjectWord, project, out.spawn);
   with_block(r, j, "position", [&](const Json& b) { load_motion(r, b, out.x, out.y, out.angle); });
   if (kind == GameObjectKind::kObject)
   {
-    load_object_blocks(r, j, out);
+    load_object_blocks(r, j, project, out);
   }
   else
   {
-    load_static_blocks(r, j, out);
+    load_static_blocks(r, j, project, out);
   }
   return r.ok();
 }
 
-/// What the file says of this one that lvl does not read, as compact JSON in <code>arena</code>
-std::string_view unknown_keys(const Json& j, GameObjectKind kind, memory::Arena& arena)
+/**
+ * @brief Walks the members of a JSON object's text without building it
+ *
+ * A project may have thousands of objects, and a DOM of them all at once would be many times their
+ * text. So the file is split up here, and each object is then parsed on its own.
+ */
+class Members
 {
-  Json extra = Json::object();
-  for (auto itr = j.begin(); itr != j.end(); ++itr)
-  {
-    if (!is_known(kind, std::string_view{itr.key()}, itr.value()))
-    {
-      extra[itr.key()] = itr.value();
-    }
-  }
-  if (extra.empty())
-  {
-    return {};
-  }
-  const JsonString text = json::dump(extra, -1);
-  char* const out = memory::allocate<char>(arena, text.size());
-  std::memcpy(out, text.data(), text.size());
-  return std::string_view{out, text.size()};
-}
+public:
+  explicit Members(std::string_view object) : text_{object} {}
 
-/// The section of <code>j</code> holding <code>kind</code>, or nullptr
-const Json* find_section(const Json& j, GameObjectKind kind)
-{
-  const std::string_view key = kSections[static_cast<std::size_t>(kind)];
-  if (const auto itr = j.find(key); itr != j.end())
+  /// The next member, its key with the quotes still on; false at the end, or where the text is wrong
+  bool next(std::string_view& key, std::string_view& value)
   {
-    return &*itr;
-  }
-  if (kind == GameObjectKind::kLight)
-  {
-    // gft's root.json keeps its lights with the scene
-    if (const auto scene = j.find("scene"); scene != j.end() and scene->is_object())
+    skip_space();
+    if (at_ == 0 or !open_)
     {
-      if (const auto itr = scene->find(key); itr != scene->end())
+      if (!take('{'))
       {
-        return &*itr;
+        return false;
+      }
+      open_ = true;
+      skip_space();
+      if (take('}'))
+      {
+        return finish();
       }
     }
+    else if (take('}'))
+    {
+      return finish();
+    }
+    else if (!take(','))
+    {
+      return false;
+    }
+    skip_space();
+    const std::size_t key_begin = at_;
+    if (at_ >= text_.size() or text_[at_] != '"' or !skip_value())
+    {
+      return false;
+    }
+    key = text_.substr(key_begin, at_ - key_begin);
+    skip_space();
+    if (!take(':'))
+    {
+      return false;
+    }
+    skip_space();
+    const std::size_t value_begin = at_;
+    if (!skip_value())
+    {
+      return false;
+    }
+    value = text_.substr(value_begin, at_ - value_begin);
+    return !value.empty();
   }
-  return nullptr;
+
+  /// Whether it was walked to its end, with nothing but space after it
+  [[nodiscard]] bool finished() const { return finished_; }
+
+private:
+  void skip_space()
+  {
+    const std::size_t to = text_.find_first_not_of(" \n\r\t", at_);
+    at_ = (to == std::string_view::npos) ? text_.size() : to;
+  }
+
+  bool take(char c)
+  {
+    if (at_ < text_.size() and text_[at_] == c)
+    {
+      ++at_;
+      return true;
+    }
+    return false;
+  }
+
+  bool finish()
+  {
+    skip_space();
+    finished_ = at_ == text_.size();
+    return false;
+  }
+
+  /// Past the value at the cursor, going by strings and brackets alone; the parser judges the rest
+  bool skip_value()
+  {
+    int depth = 0;
+    for (; at_ < text_.size(); ++at_)
+    {
+      const char c = text_[at_];
+      if (c == '"')
+      {
+        for (++at_; at_ < text_.size() and text_[at_] != '"'; ++at_)
+        {
+          at_ += static_cast<std::size_t>(text_[at_] == '\\');
+        }
+        if (at_ >= text_.size())
+        {
+          return false;
+        }
+      }
+      else if (c == '{' or c == '[')
+      {
+        ++depth;
+        continue;
+      }
+      else if (depth == 0 and (c == ',' or c == '}' or c == ']' or c == ':'))
+      {
+        return true;
+      }
+      else if (c == '}' or c == ']')
+      {
+        --depth;
+      }
+      if (depth == 0 and (c == '"' or c == '}' or c == ']'))
+      {
+        ++at_;
+        return true;
+      }
+    }
+    return depth == 0;
+  }
+
+  std::string_view text_;
+  std::size_t at_ = 0;
+  bool open_ = false;
+  bool finished_ = false;
+};
+
+/// The text of each kind's section in <code>file</code>, empty where it has none
+Status find_sections(std::string_view file, std::array<std::string_view, 3>& out)
+{
+  std::string_view scene;
+  const auto collect = [&out](std::string_view text, std::string_view* nested) {
+    std::string_view key;
+    std::string_view value;
+    Members members{text};
+    while (members.next(key, value))
+    {
+      key = key.substr(1, key.size() - 2);
+      const auto section = std::find(kSections.begin(), kSections.end(), key);
+      if (section != kSections.end() and (nested != nullptr or key == kSections.back()))
+      {
+        out[static_cast<std::size_t>(section - kSections.begin())] = value;
+      }
+      else if (nested != nullptr and key == "scene")
+      {
+        *nested = value;
+      }
+    }
+    return members.finished();
+  };
+  if (!collect(file, &scene))
+  {
+    return Status::error("not a JSON object of game objects");
+  }
+  // gft's root.json keeps its lights with the scene
+  if (out.back().empty() and !scene.empty() and scene.front() == '{' and !collect(scene, nullptr))
+  {
+    return Status::error("invalid JSON in 'scene'");
+  }
+  return Status::okay();
+}
+
+/// Calls <code>fn(name, const Json&)</code> for each object of a section, parsing one at a time
+template <typename Fn> void for_each_entry(json::Reader& r, std::string_view section, Fn&& fn)
+{
+  std::string_view key;
+  std::string_view value;
+  Members members{section};
+  while (r.ok() and members.next(key, value))
+  {
+    json::Scope scope;
+    Json name;
+    Json j;
+    Status parsed = json::parse(key, name);
+    parsed = parsed.ok ? json::parse(value, j) : parsed;
+    if (!parsed.ok)
+    {
+      r.fail("%.*s: %s", static_cast<int>(std::min<std::size_t>(key.size(), 80)), key.data(), parsed.message.c_str());
+      return;
+    }
+    fn(std::string_view{name.get_ref<const JsonString&>()}, j);
+  }
+  if (r.ok() and !members.finished())
+  {
+    r.fail("invalid JSON");
+  }
 }
 
 // -------------------------------------------------------------------------------------------------
 // Writing
 // -------------------------------------------------------------------------------------------------
 
-template <std::size_t N> void save_text(Json& j, std::string_view key, const FixedString<N>& value)
+void save_text(Json& j, std::string_view key, std::string_view value)
 {
   if (!value.empty())
   {
-    json::write(j, key, value);
+    j[JsonString{key}] = JsonString{value};
   }
 }
 
@@ -449,12 +678,13 @@ void save_game_object(Json& j, const project::Project& project, std::size_t inde
   if (!object.extra.empty())
   {
     // Parsed when it was read, so it parses now
-    const Status s = json::parse(object.extra, j);
+    const Status s = json::parse(object.extra.view(), j);
     LVL_ASSERT_TRUE(s.ok) << s.message;
   }
   // What something carries is wherever its carrier is, whatever level it was last put down in
   const Name& level = project.game_objects[project::root_of(project, index)].level;
   save_text(j, "world", level);
+  save_text(j, "group", object.group);
   if (object.kind == GameObjectKind::kLight)
   {
     const LightData light = object.light.value_or(LightData{});
@@ -492,20 +722,61 @@ void save_game_object(Json& j, const project::Project& project, std::size_t inde
 
 Status save_game_objects_json(const char* path, const project::Project& project, IoContext& ctx)
 {
-  return write_document(path, ctx, [&](Json& j) {
-    j = Json::object();
-    for (const std::string_view section : kSections)
+  return with_json(ctx.workers[0], [&](IoWorker&) {
+    memory::Arena& arena = shared_arena(ctx);
+    memory::Scope scratch{arena};
+    const GameObjects& objects = project.game_objects;
+    if (memory::available(arena) / sizeof(std::uint32_t) <= objects.size())
     {
-      j[JsonString{section}] = Json::object();
+      return Status::error("%s: not enough memory to sort %zu objects", path, objects.size());
     }
-    for (std::size_t i = 0; i < project.game_objects.size(); ++i)
+    // By name, so that where one is in the file does not depend on when it was added
+    auto order = memory::make_vector<std::uint32_t>(arena);
+    order.resize(objects.size());
+    std::iota(order.begin(), order.end(), 0U);
+    std::sort(order.begin(), order.end(), [&objects](std::uint32_t a, std::uint32_t b) {
+      return objects[a].name < objects[b].name;
+    });
+
+    file::Writer out;
+    LVL_RETURN_IF_ERROR(out.open(path));
+    out.write("{");
+    for (const GameObjectKind kind : {GameObjectKind::kLight, GameObjectKind::kObject, GameObjectKind::kStatic})
     {
-      const GameObject& object = project.game_objects[i];
-      Json element;
-      save_game_object(element, project, i);
-      j[JsonString{kSections[static_cast<std::size_t>(object.kind)]}][JsonString{object.name.view()}] =
-        std::move(element);
+      out.write((kind == GameObjectKind::kLight) ? "\n  \"" : ",\n  \"");
+      out.write(kSections[static_cast<std::size_t>(kind)]);
+      out.write("\": {");
+      bool any = false;
+      for (const std::uint32_t index : order)
+      {
+        if (objects[index].kind != kind)
+        {
+          continue;
+        }
+        // One at a time: a DOM of thousands of trees is many times what they come to as text
+        json::Scope scope;
+        Json j;
+        save_game_object(j, project, index);
+        out.write(any ? ",\n    " : "\n    ");
+        any = true;
+        const JsonString name = json::dump(Json(JsonString{objects[index].name.view()}), -1);
+        out.write(std::string_view{name.data(), name.size()});
+        out.write(": ");
+        // A character is worth reading over many lines; ten thousand trees are not
+        const JsonString text = json::dump(j, (kind == GameObjectKind::kObject) ? 2 : -1);
+        std::string_view rest{text.data(), text.size()};
+        for (std::size_t end = rest.find('\n'); end != std::string_view::npos; end = rest.find('\n'))
+        {
+          out.write(rest.substr(0, end + 1));
+          out.write("    ");
+          rest.remove_prefix(end + 1);
+        }
+        out.write(rest);
+      }
+      out.write(any ? "\n  }" : "}");
     }
+    out.write("\n}");
+    return out.commit();
   });
 }
 
@@ -513,11 +784,24 @@ Status
 load_game_objects_json(const char* path, project::Project& project, IoContext& ctx, project::GameObjectImport& imported)
 {
   imported = project::GameObjectImport{};
-  const Status status = read_document(path, ctx, [&](json::Reader& r, const Json& j) {
-    if (!r.object(j, "game objects"))
+  return with_json(ctx.workers[0], [&](IoWorker&) {
+    memory::Arena& arena = shared_arena(ctx);
+    memory::Scope scratch{arena};
+    char* data = nullptr;
+    std::size_t size = 0;
+    LVL_RETURN_IF_ERROR(file::read(path, arena, data, size));
+    std::string_view file{data, size};
+    if (file.starts_with("\xEF\xBB\xBF"))
     {
-      return;
+      file.remove_prefix(3);
     }
+    std::array<std::string_view, 3> sections;
+    if (const Status s = find_sections(file, sections); !s.ok)
+    {
+      return Status::error("%s: %s", path, s.message.c_str());
+    }
+
+    json::Reader r;
     // Read through once before anything is put in the project, which may be the open one: a file that
     // is wrong half-way down must leave it as it was
     std::size_t found = 0;
@@ -527,17 +811,19 @@ load_game_objects_json(const char* path, project::Project& project, IoContext& c
       for (std::size_t k = 0; k < kSections.size() and r.ok(); ++k)
       {
         const auto kind = static_cast<GameObjectKind>(k);
-        const Json* const section = find_section(j, kind);
-        if (section == nullptr or !r.object(*section, kSections[k]))
+        if (sections[k].empty())
         {
           continue;
         }
-        ++found;
-        for (auto itr = section->begin(); itr != section->end() and r.ok(); ++itr)
+        if (sections[k].front() != '{')
         {
-          const std::string_view name{itr.key()};
+          r.fail("'%s' must be an object", kSections[k].data());
+          break;
+        }
+        ++found;
+        for_each_entry(r, sections[k], [&](std::string_view name, const Json& j) {
           GameObject object;
-          if (!load_game_object(r, itr.value(), kind, name, object))
+          if (!load_game_object(r, j, kind, name, project, object))
           {
             const FixedString<512> why = r.status.message;
             r.status = Status::error(
@@ -548,40 +834,43 @@ load_game_objects_json(const char* path, project::Project& project, IoContext& c
           if (!commit)
           {
             added += static_cast<std::size_t>(existing == kNoGameObject);
-            continue;
+            return;
           }
-          object.extra = unknown_keys(itr.value(), kind, *project.arena);
           if (existing != kNoGameObject)
           {
             project.game_objects[existing] = object;
             ++imported.replaced;
-            continue;
+            return;
           }
-          const std::size_t at = project::add_game_object(project, object);
-          LVL_ASSERT_NE(at, kNoGameObject) << "counted before anything was added";
+          const std::size_t at = project::add_game_object(project, object, false);
+          LVL_ASSERT_NE(at, kNoGameObject) << "room was made before anything was added";
           ++imported.added;
-        }
+        });
       }
       if (r.ok() and found == 0)
       {
         r.fail("no 'objects', 'statics' or 'light_emitters' in it");
       }
-      if (r.ok() and project.game_objects.size() + added > kMaxGameObjects)
+      if (r.ok() and !commit)
       {
-        r.fail("a project holds at most %zu objects", kMaxGameObjects);
+        if (project.game_objects.size() + added > kMaxGameObjects)
+        {
+          r.fail("a project holds at most %zu objects", kMaxGameObjects);
+        }
+        else if (!project::reserve_game_objects(project, added))
+        {
+          r.fail("not enough memory for %zu objects", added);
+        }
       }
       if (!r.ok())
       {
-        return;
+        return Status::error("%s: %s", path, r.status.message.c_str());
       }
-      added = 0;
     }
-  });
-  if (status.ok)
-  {
+    project::index_game_objects(project);
     project::adopt_animations(project);
-  }
-  return status;
+    return Status::okay();
+  });
 }
 
 }  // namespace lvl::level::io

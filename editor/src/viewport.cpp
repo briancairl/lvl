@@ -660,15 +660,21 @@ void draw_placed(App& app, const Canvas& cv)
 {
   const Settings& s = app.level->settings;
   const std::size_t selected = selected_game_object(app);
+  const Name here = open_level_name(app);
+  const ImVec2 scale = world_scale(app, cv);
+  const ImVec2 lo = cv.to_cells(app.view, cv.origin);
+  const ImVec2 hi = cv.to_cells(app.view, ImVec2{cv.origin.x + cv.size.x, cv.origin.y + cv.size.y});
   memory::Scope scope{app.memory.frame};
-  for (const std::size_t index : game_object_draw_order(app, app.memory.frame))
+  for (const std::size_t index : game_object_draw_order(app, app.memory.frame, lo, hi))
   {
     const GameObject& object = app.project->game_objects[index];
     const ImVec2 p =
       cv.to_screen(app.view, object.x / static_cast<float>(s.cell_width), object.y / static_cast<float>(s.cell_height));
-    const bool wrong = !game_object_problem(app, index).empty();
+    // It is in this level, so for something that carries nothing that leaves its type and its animations
+    const bool simple = object.kind != GameObjectKind::kObject and object.equipment_count == 0;
+    const bool wrong = simple ? !look_of(app, object).well_formed : !game_object_problem(app, index, here).empty();
     const ImU32 outline = (index == selected) ? IM_COL32(255, 255, 255, 255) : wrong ? IM_COL32(245, 115, 100, 255) : 0;
-    draw_game_object(app, object, cv.draw, p, world_scale(app, cv), 1.0F, outline);
+    draw_game_object(app, object, cv.draw, p, scale, 1.0F, outline);
     if (index == selected)
     {
       cv.draw->AddText(ImVec2{p.x + 8, p.y - 14}, IM_COL32(255, 255, 255, 255), object.name.c_str());
@@ -921,6 +927,16 @@ void handle_tools(App& app, const Canvas& cv, bool hovered)
     break;
   case Tool::kRect:
   case Tool::kSelect: {
+    if (
+      tool == Tool::kSelect and hovered and app.view.objects and !io.KeyAlt and
+      ImGui::IsMouseClicked(ImGuiMouseButton_Right))
+    {
+      if (const std::size_t object = game_object_at(app, mouse_cells.x, mouse_cells.y); object != kNoGameObject)
+      {
+        select_game_object(app, object);
+        ImGui::OpenPopup(kMapMenu);
+      }
+    }
     if (tool == Tool::kSelect and pressed)
     {
       // The selected area object's own bottom-right handle comes first, because it sits inside the
@@ -1818,6 +1834,7 @@ void viewport_window(App& app)
   }
   // Over the world and its objects, as gft draws its own overlay pass
   draw_weather(app, cv);
+  game_object_map_menu(app);
   const Generators& g = app.generators;
   if (g.region_w > 0 and g.region_h > 0)
   {

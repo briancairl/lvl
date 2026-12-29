@@ -33,17 +33,31 @@
 #include "lvl/core/fixed_string.hpp"
 #include "lvl/core/json.hpp"
 #include "lvl/core/memory.hpp"
+#include "lvl/core/text.hpp"
 
 namespace lvl::level
 {
 
-/// Most game objects of every kind one project may hold
-inline constexpr std::size_t kMaxGameObjects = 1024;
+/// Most game objects of every kind one project may hold: a few levels' worth of scattered trees
+inline constexpr std::size_t kMaxGameObjects = 16384;
 
 /// Most things one object may carry: gft's largest base capacity plus its largest bonus, and room to spare
 inline constexpr std::size_t kMaxEquipment = 16;
 
 inline constexpr std::size_t kNoGameObject = static_cast<std::size_t>(-1);
+
+/**
+ * @name Longest each piece of text an object has may be, in characters
+ *
+ * Held to on the way in rather than by the type, since a <code>Text</code> is a pointer.
+ * @{
+ */
+/// A type, material, spawn, action or group
+inline constexpr std::size_t kMaxObjectWord = 63;
+inline constexpr std::size_t kMaxObjectLabel = 127;
+inline constexpr std::size_t kMaxObjectAnimations = 511;
+inline constexpr std::size_t kMaxObjectDescription = 1023;
+/** @} */
 
 /// Which of gft's three tables a game object belongs to
 enum class GameObjectKind : std::uint8_t
@@ -141,6 +155,10 @@ struct StatusData
  * Which fields mean anything follows from the kind; gft reads <code>equipment</code>, the
  * <code>health</code>..<code>light</code> blocks and <code>velocity</code> on an object, <code>action</code>,
  * <code>description</code> and <code>status_applied</code> on a static, and nothing but the light on a light.
+ *
+ * <b>Its text is shared.</b> A project may hold ten thousand trees, and they say the same few things:
+ * so each string but the two that tell objects apart is a <code>Text</code>, kept once by the project
+ * (<code>project::intern_text</code>). Assigning one that is not a literal goes through that.
  */
 struct GameObject
 {
@@ -148,7 +166,9 @@ struct GameObject
   Name name;
   GameObjectKind kind = GameObjectKind::kObject;
   /// One of <code>kObjectTypeNames</code> or <code>kStaticTypeNames</code>, or whatever the file said
-  Name type;
+  Text type;
+  /// The folder the editor lists it in, empty for none; written to the file, and nothing to the game
+  Text group;
   /// The level it is assigned to, by name (gft's "world"). What something carries is wherever its carrier is
   Name level;
   /// Where it stands, in world pixels: cells times the level's cell size, as gft measures the world
@@ -157,16 +177,16 @@ struct GameObject
   /// Radians
   float angle = 0.0F;
   /// The project's animation set of that name, or a path of the game's own (gft's "animations")
-  Path animations;
+  Text animations;
   /// What the player is shown; empty to use <code>name</code>
-  FixedString<128> label;
-  Name material;
+  Text label;
+  Text material;
   /// A marker name or type it is moved to when the game starts, in place of its own position
-  Name spawn;
+  Text spawn;
   /// A static's text when looked at
-  FixedString<1024> description;
+  Text description;
   /// A static's starting activity, one of <code>kActivityNames</code>; empty for gft's own default
-  Name action;
+  Text action;
 
   std::optional<HealthData> health;
   std::optional<StaminaData> stamina;
@@ -179,12 +199,15 @@ struct GameObject
   std::optional<LightData> light;
 
   /// What it carries, by name, in slot order; the first <code>equipment_count</code> are used
-  std::array<Name, kMaxEquipment> equipment = {};
+  std::array<Text, kMaxEquipment> equipment = {};
   std::uint8_t equipment_count = 0;
 
-  /// Keys this build does not know, as compact JSON text in the project's arena; empty for none
-  std::string_view extra;
+  /// Keys this build does not know, as compact JSON text; empty for none
+  Text extra;
 };
+
+// Every one of them is walked each frame its level is drawn, and they are reserved for in advance
+static_assert(sizeof(GameObject) <= 512);
 
 /// A project's game objects, every kind together, in the order they were added
 using GameObjects = memory::Vector<GameObject>;
@@ -203,11 +226,13 @@ using GameObjects = memory::Vector<GameObject>;
 [[nodiscard]] bool known_type(GameObjectKind kind, std::string_view type);
 
 /// An object of <code>kind</code> with the fields a new one starts with: its first type, and a light if it is one
+///
+/// <code>type</code> is one gft knows for that kind, or empty.
 [[nodiscard]] GameObject make_game_object(GameObjectKind kind, std::string_view type = {});
 
 /// Puts <code>child</code> in slot <code>slot</code> of <code>object</code>, moving later ones along (past the end
 /// appends); false if there is no room
-bool insert_equipment(GameObject& object, std::string_view child, std::size_t slot = kMaxEquipment);
+bool insert_equipment(GameObject& object, Text child, std::size_t slot = kMaxEquipment);
 
 /// Takes slot <code>slot</code> out of <code>object</code>, closing the gap
 void erase_equipment(GameObject& object, std::size_t slot);

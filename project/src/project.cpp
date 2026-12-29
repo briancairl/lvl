@@ -55,7 +55,9 @@ Project::Project(memory::Arena& arena) :
     weather_effects{memory::ArenaAllocator<level::WeatherEffect>{arena}},
     weather_patterns{memory::ArenaAllocator<level::WeatherPattern>{arena}},
     weather_tiers{memory::ArenaAllocator<level::WeatherTier>{arena}},
-    game_objects{memory::ArenaAllocator<level::GameObject>{arena}}
+    game_objects{memory::ArenaAllocator<level::GameObject>{arena}},
+    game_object_index{arena},
+    texts{arena}
 {
   semantics.push_back(level::SemanticType{.name = "none", .color = {0, 0, 0, 0}});
   materials.push_back(level::Material{.name = "none", .color = {0, 0, 0, 0}});

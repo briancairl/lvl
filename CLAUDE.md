@@ -60,7 +60,9 @@ The editor's layout (`editor/src/app.cpp`, `reserve_memory`):
 | `jobs` | split per job by `editor::partition()` into one general arena plus a JSON and a scratch arena per worker; cleared after the job's result is applied. The general arena doubles as level I/O's shared arena (`IoContext::shared`), which is safe because a job's I/O and its other uses of that arena are separate phases |
 
 The EnTT registry uses `ArenaAllocator` (`level::Registry`). Names and paths are inline
-`FixedString`s (`Name`, `Path`), so documents never touch the heap.
+`FixedString`s (`Name`, `Path`), so documents never touch the heap. A game object's strings are the
+exception: `lvl::Text` (`core/text.hpp`) is 8 bytes naming the one copy its project keeps of that string
+(`project::intern_text`), since a wood is thousands of objects that say the same things.
 
 **JSON** works as in gft. `lvl::Json` is an `nlohmann::basic_json` whose allocator draws from the
 thread's installed JSON arena, inside a `json::Scope`. Two patches in `//third_party/patches` route
@@ -106,12 +108,12 @@ allocations, GL/GLFW, `std::thread` bookkeeping, and `std::filesystem` in the fi
 
 | package | contents |
 |---|---|
-| `//core` | `logging` (`LVL_LOG_*`, `LVL_ASSERT*`, thread-safe line buffering, log history for the UI), `types` (`FixedString`, `overloaded`), `memory`, `file` (atomic `file::Writer`), `json`, `binary`, `jobs` (`parallel_for`, `Background<Job>`, `Progress`, seeded `random`), `image`, `process` (run a program from an argument vector, output captured into an arena, cancellable) |
+| `//core` | `logging` (`LVL_LOG_*`, `LVL_ASSERT*`, thread-safe line buffering, log history for the UI), `types` (`FixedString`, `overloaded`), `text` (`Text`: a string stored once, elsewhere), `memory`, `file` (atomic `file::Writer`), `json`, `binary`, `jobs` (`parallel_for`, `Background<Job>`, `Progress`, seeded `random`), `image`, `process` (run a program from an argument vector, output captured into an arena, cancellable) |
 | `//level` | `model`: `Level`, `Grid<T>`, `Layer` (`LayerKind` → plane type, plus `z_sorted`), tileset slicing and metadata (`TileInfo`, properties, `SeasonalVariant`, `TileGroup` multi-tile stamps), `WfcRules` (side adjacency, plus corner adjacency when `diagonals` is set), `AutoTileRules` (terrains keyed on a neighbor pattern), `StepRules` (terrains keyed on the difference in height level), EnTT objects (portals, regions and their ambient tracks, markers, path nodes/edges). A `Level` is now its settings, layers, path graphs and objects: the tilesets its cells name, the catalogs they index, the seasons it follows and all three kinds of tile rules belong to its `//project`. `for_each_id_cell`/`count_id_cells` and the four `clear_tileset_refs` overloads (one per `Level`/`WfcRules`/`AutoTileRules`/`StepRules`) are the primitives the project drives them through, and `derive_collision`/`derive_materials`/`derive_semantics` take the `TileSets` they read. `weather`: `WeatherEffect` (a sprite sequence tiled across the view, drifting, at an opacity and a rate) and `WeatherPattern` (the `rain_shed` tiers that say which effects draw in which season and what standing in them does), with `tier_at` the lookup a game reads. `sprite`: `SpriteSheet` (named frame sequences cut out of an atlas) and `AnimationSet` (which sequence a gft object plays for each action it performs), in gft's own shapes. `io`: level/tileset/rules/path files in JSON and binary, and sprite sheets / animation sets / game objects in gft's own JSON. `game_object`: `GameObject`, what stands in the levels, field for field as gft configures it |
 | `//project` | `paths`: the folder tree a project owns (`Folder`, `subfolder`/`resolve`/`relativize`, `ensure_tree`, `plan_copy`/`apply_copy` for copying an asset in). `model`: `Project` (the tilesets its levels draw from, the `RuleSet`s they auto-tile with (`find_rules`/`add_rules`/`intern_rules`/`rules_of`/`remove_rules`), the seasons they follow and the semantic/material catalogs their cells index, the tileset/rule-set files it owns, the `ScatterProfile`s its levels are populated from (`find_scatter`/`add_scatter`/`remove_scatter`/`add_scatter_object`/`remove_scatter_object`/`validate_scatter`), the `WeatherEffect`s and `WeatherPattern`s its regions draw their weather from (`find_weather_effect`/`add_weather_effect`/`remove_weather_effect`, the four for patterns, `add_weather_tier`/`remove_weather_tier` and `weather_of`), the `SpriteSheet`s its objects are drawn from and the `AnimationSet`s that bind their actions to sequences (`find_sprite_sheet`/`add_sprite_sheet`/`intern_sprite_sheet`/`remove_sprite_sheet` and the four for sets, plus `find_sequence`/`duplicate_sequence`/`rename_sequence`), and a `LevelEntry` index of its member levels), `portal_link`. `game_objects`: the project's `GameObject`s and the tree they are carried in. `io`: the `project.json` manifest |
-| `//procgen` | `noise` (heightmaps), `watershed` (erosion, flow routing, rivers/lakes/tunnels; a river's bed widens with the flow it gathers past the threshold and tapers into the terrain over its banks), `wfc` (solver), `autotile` (`paint_terrain`: a terrain and its border; `autotile`: the WFC-scored fallback), `fill` (`fill_masked`: a whole-map fill masked by the other layers), `scatter` (`scatter_groups`: tile groups placed over an area, whole and clear of each other), `steps` (`terrace`: a heightmap cut into whole levels; `tidy_levels`: squaring them into shapes the tiles can draw; `tile_steps`: the cliffs between them), `shape` (`apply_pyramid`: a mound stamped over a rectangle; `smooth_scalar`/`blurred_at`: a heightmap box-blurred) |
+| `//procgen` | `noise` (heightmaps), `watershed` (erosion, flow routing, rivers/lakes/tunnels; a river's bed widens with the flow it gathers past the threshold and tapers into the terrain over its banks), `wfc` (solver), `autotile` (`paint_terrain`: a terrain and its border; `autotile`: the WFC-scored fallback), `fill` (`fill_masked`: a whole-map fill masked by the other layers), `scatter` (`scatter`: tile groups and footprints placed over an area, whole and clear of each other; `scatter_groups`: the same for groups alone), `steps` (`terrace`: a heightmap cut into whole levels; `tidy_levels`: squaring them into shapes the tiles can draw; `tile_steps`: the cliffs between them), `shape` (`apply_pyramid`: a mound stamped over a rectangle; `smooth_scalar`/`blurred_at`: a heightmap box-blurred) |
 | `//render` | `preview` (`colorize`: a layer as one RGBA pixel per cell, used by the editor's overlays, the layer export and the mini-preview; a tile's pixel is its atlas tile's alpha-weighted mean color with its mean *coverage* as the alpha, so a part-transparent tile lets the layers under it through there as it does when drawn from the atlas), `compose` (full map PNG, mini-preview, `export_layer_png`) |
-| `//editor` | `undo`, `jobs` (background jobs, incl. `RescanProjectJob` and `CompactCatalogsJob`), `style` (ImGui style profiles <-> JSON), `editor` (UI: `app.cpp` menus/jobs/dialogs/demo level, `viewport.cpp` canvas and tools, `panels.cpp`, `generate.cpp` the Generate panel's tabs (heightmap, water-shedding, WFC, fill, scatter, height steps), `panels.cpp` (including the Project panel: members, tilesets, rule sets), `adjacency.cpp` the Tile adjacency rules window, `neighbors.cpp` the pop-out drag-and-drop neighbor editor, `platform.cpp` window/GL/ImGui, `file_dialog.cpp` file dialogs, `recent.cpp` the recent levels, `layout.cpp` the UI layout kept between sessions, `deletion.cpp` delete buttons, `split.cpp` the Split tiles window, `sprites.cpp` the Sprite sheets window, `animation.cpp` the Object animations window, `weather.cpp` the Weather window, `game_objects.cpp` the Game objects window, the Object tool and the equipment tree, `version.cpp` the Version control window, `web.cpp` browser file upload/download), `config` (`config_path`/`write_config`: per-user settings files), `lvl` binary, `web` (wasm) |
+| `//editor` | `undo`, `jobs` (background jobs, incl. `RescanProjectJob` and `CompactCatalogsJob`), `style` (ImGui style profiles <-> JSON), `editor` (UI: `app.cpp` menus/jobs/dialogs/demo level, `viewport.cpp` canvas and tools, `panels.cpp`, `generate.cpp` the Generate panel's tabs (heightmap, water-shedding, WFC, fill, scatter, height steps), `panels.cpp` (including the Project panel: members, tilesets, rule sets), `adjacency.cpp` the Tile adjacency rules window, `neighbors.cpp` the pop-out drag-and-drop neighbor editor, `platform.cpp` window/GL/ImGui, `file_dialog.cpp` file dialogs, `recent.cpp` the recent levels, `layout.cpp` the UI layout kept between sessions, `deletion.cpp` delete buttons, `split.cpp` the Split tiles window, `sprites.cpp` the Sprite sheets window, `animation.cpp` the Object animations window, `weather.cpp` the Weather window, `game_objects.cpp` what can be done to a game object and how one is drawn, `game_object_list.cpp` the Game objects window and the menu it shares with the map, `game_object_fields.cpp` an object's fields, `version.cpp` the Version control window, `web.cpp` browser file upload/download), `config` (`config_path`/`write_config`: per-user settings files), `lvl` binary, `web` (wasm) |
 | `//vcs` | `git`: a project folder's history, kept in the user's own git and limited to the folder (`read_snapshot` and its parsers, `init`, `commit`, `add_remote`, `push`, `restore`) |
 | `//tools` | `lvl_convert` |
 | `//platform/web` | HTML shell, browser smoke test |
@@ -1116,8 +1118,8 @@ line) rather than backtracking. Whole regions are still generated with `procgen:
 
 ### Scattered objects
 
-The Generate panel's **Scatter** tab places **tile groups** over an area: the object counterpart of
-a masked fill, and what makes a group more than a stamp you place by hand.
+The Generate panel's **Scatter** tab places **tile groups** and **game objects** over an area: the
+object counterpart of a masked fill, and what makes either more than something you place by hand.
 
 A fill decides every cell independently, which is right for ground cover and wrong for a thing: a
 house is several tiles that only mean something together. So `procgen::scatter_groups`
@@ -1195,7 +1197,7 @@ the profile exists to keep them off -- which is the quiet failure. The panel say
 beside the checkbox, and also when no cell of the layer is at the level asked for, since a level
 nothing is at places nothing and looks exactly like a scatter that is broken.
 
-The level is the one field appended to `ScatterSettings`, which is positional in binary, so it is
+The level was appended to `ScatterSettings`, which is positional in binary, so it is
 guarded by `binary::has_version(s, 1400)` and a 0.13 profile reads with the test off -- which is
 what it had. In JSON it is an optional `"level"` key, omitted while the test is off. The
 profile is written inline in the manifest (it is a handful of names and numbers), with the ground
@@ -1207,7 +1209,28 @@ the map. The picture is `editor::group_image`: the group's cells drawn edge to e
 aspect, each over its split-out ground part as the viewport draws it, holes left empty, and scaled
 to fit the tooltip without blowing a small group up into a blur.
 
-A scatter is one undoable layer edit, not a job, as a fill is.
+A scatter of tiles is one undoable layer edit, not a job, as a fill is.
+
+**An entry may name a game object instead** (`project::ScatterObject::object` and `kind`), and the
+two may be mixed in one profile. What it places is a **copy of that object**: a tree set up once, with
+its animations, collision and material, and stood all over the map as the ordinary statics the game
+already loads. Nothing about a copy points back at the original.
+
+- **Where one may stand is judged by the ground it stands on** (`editor::ground_box`: the collision box
+  of its resting frame, or the whole sprite where that has none), not by its picture. A tree's canopy
+  may hang over water its trunk could not stand in, and over the tree behind it. `procgen` is given that
+  as a `ScatterObject::footprint` in cells and answers with `ScatterPlacement`s, knowing nothing of
+  objects. What stands in the level already goes in as `ScatterMask::occupied`.
+- **"Off the grid"** (`ScatterSettings::jitter`, on by default) stands a copy anywhere in the cells it was
+  given, so a wood does not look planted in rows. It is the field appended in 0.18.
+- **Copies are filed in a folder of their own**, `<profile> (scattered)` (`scatter_group`), which is how
+  they are found again: running a profile again **replaces** what it stood in this level (a checkbox, on
+  by default), and there is a button to take them away. Moving one to another folder keeps it. Renaming
+  the profile takes its folders along. An object some profile names is never taken for a copy.
+- Objects are the project's, so this half is **not undoable**; replacing is the way back. It is refused
+  before anything is removed if the criteria cannot be met, and stops at `level::kMaxGameObjects`.
+- An object is added to a profile from the tab's picker, or by **Scatter it...** in its own menu. Renaming
+  it rewrites the entries naming it; deleting it leaves them dangling, red and skipped.
 
 ### Masked fills
 
@@ -1585,16 +1608,45 @@ facing Down for an object, and for a static the state it starts in, Active unles
 consumer of a sheet, and centred on the position as gft draws it. Atlases are decoded as they are
 first drawn (`App::sprite_textures`). One with nothing to show is drawn as a plain marker.
 
-In the editor (`editor/src/game_objects.cpp`):
+In the editor:
 
 - **The Object tool** (O) places the *prototype* the **Game objects** window (View > Game objects)
   describes, with its sprite under the cursor as it will land. Every placement gets a name of its own.
-- **The window** lists what is in the open level, or in every level, as the tree it is carried in.
-  Dragging a row onto another hands it over, onto the top edge of a carried one orders it, and onto
-  the empty part of the list puts it down.
+- **The window** lists what is in the open level, or in every level, as a tree: a section for each kind,
+  the **folders** objects are filed in, the objects with their pictures, and under each what it carries.
+  "New..." or a section's "+" makes one of a type in the middle of the view. Dragging a row onto another
+  hands it over, onto the top edge of a carried one orders it, onto a folder files it there, and onto
+  the empty part of the list puts it down. Selecting one on the map opens its folder and scrolls to it.
+- **A right click opens one menu, on a row and on the map alike** (`object_menu`): its properties, its
+  animations, **Clone** (with copies of what it carries), place more like it, scatter it, move it to a
+  folder, delete it.
+- **A folder is `GameObject::group`**, a `"group"` key the game ignores. It is not part of what an object is:
+  nothing refers to one, and an object is found by its name whatever it is filed in.
 - **On the map** the Select tool picks and drags them, and Delete removes one. They draw back to front as the game sorts them.
 - **The Object properties window** shows the fields of the selected one: every block gft reads, with
   a checkbox for the ones that may be absent, and the **equipment tree**.
+
+**A static's animations are edited where it is**: its properties list the five activity states with a
+sequence each, since that is all a static's set says, and "All" plays one in every state, as scenery does.
+"New..." gives an object a set of its own, of the kind it plays, and a copy of the one it had shared.
+
+**Thousands of them are the ordinary case**, and `kMaxGameObjects` is 16384. What that rests on:
+
+- An object is a few hundred bytes, its strings `Text`s, and names are found through a hash index
+  (`project::GameObjectIndex`) that also says who carries what. **Change `game_objects` only through
+  `project/game_objects.hpp`**, or the index is wrong; `remove_game_objects` takes many at once.
+- `objects.json` is read and written as a stream, one object at a time, never as one DOM. Statics and
+  lights are a line each and everything is sorted by name, so adding a tree is one line of a diff.
+- `look_of` works out how an object is drawn once a frame for all that look alike, and
+  `game_object_draw_order` leaves out what is off the canvas before it sorts.
+- The listing is laid out as a flat run of rows of one height, of which only those on screen are drawn. So
+  **which rows are open is read from ImGui's storage**, by ids of the window's own, and not from the tree nodes.
+- ImGui is built with 32-bit indices (`imgui.BUILD`): WebGL2 has no base vertex, and a map zoomed out over
+  a forest is more than 65536 vertices.
+- Text being typed for an object is held in `TextEdit` and stored when the typing ends (`commit_text_edit`,
+  which anything about to save or copy objects calls), or every letter would be a string kept for good.
+
+Drawing 10,000 trees all in view, with the window open beside them, adds about 4 ms to a frame of the editor's own work.
 
 Renaming a level reassigns its objects (`rename_object_level`), and renaming an object follows
 through whatever carries it. **Leaving through Save writes the project as well as the level** ("Save
@@ -2294,7 +2346,8 @@ one check to mark required:
 - `//project:game_objects_test`: names unique among a kind, the equipment tree (no cycles, one carrier
   each, slots ordered and limited by type and bonus), renaming and removing followed through, what
   `check_game_object` reports, the resting sprite, gft's own config read and written back with
-  nothing lost, a wrong file leaving the project alone, and a project with none gaining no file.
+  nothing lost, a wrong file leaving the project alone, a project with none gaining no file, many removed
+  at once with the index still right, and a forest of thousands written, read back and looked up.
 - `//project`: the sector size and each level's index surviving the manifest, and neither key written
   for a project not using them; weather effects and patterns added and found by name (a second of one name refused),
   their tiers spanning one packed table across several patterns (adding to the first moving the
@@ -2351,7 +2404,7 @@ one check to mark required:
   overlap and keep their spacing, the band / ground type / collision mask obeyed, a placement
   straddling two kinds of ground refused, every object held to one height level with none across a
   cliff and a level no cell is at placing nothing, weighted shares and a weight of zero, what is drawn spared,
-  a region honoured, and objects it cannot place skipped); masked fills (a height band, a ground type, the two together, the scatter being even
+  a region honoured, objects it cannot place skipped, and footprints placed clear of what is occupied and mixed with groups); masked fills (a height band, a ground type, the two together, the scatter being even
   and staying put under a different mask, scatter weights deciding the shares (a weight of zero,
   negative weights, all-zero and equal weights coming to the same thing), regions and clipping,
   sparing what is drawn, no tiles); height steps (every case of gft's table and that anything else
@@ -2536,7 +2589,12 @@ a layer written to the project's artifacts folder as a PNG; an atlas chosen from
   cursor position every frame); game objects placed with the Object tool's own command, drawn from
   the first frame of their sprite, selected, dragged, handed to one another and put down, deleted
   leaving what they carried, their windows drawn under a job, and read back from the project's file
-  (steps 114-119); then "Save and quit"
+  (steps 114-119); a static made from the window, given an
+  animation set and one sequence for every state, cloned and the clone given a set of its own, text left
+  half typed kept, a folder of them renamed, the listing opening onto the selected one, the map's menu
+  staying open, the static scattered (every copy filed and in the open level, a second run putting the same
+  copies in the place of the first, all of them read back from the file as written) and their folder
+  deleted without touching the rest (steps 120-124); then "Save and quit"
   ends the session, writing an edit that only the project held. It requires no
   errors logged; the final frame and exports are kept as test outputs. The script gives the
   session a config folder of its own (`XDG_CONFIG_HOME`), checks the layout was written there and
