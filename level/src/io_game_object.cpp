@@ -89,7 +89,7 @@ constexpr std::array<std::string_view, 16> kStaticKeys = {
   "",
   ""};
 constexpr std::array<std::string_view, 16> kLightKeys =
-  {"world", "position", "radius", "intensity", "group", "", "", "", "", "", "", "", "", "", "", ""};
+  {"world", "position", "radius", "intensity", "flicker", "group", "", "", "", "", "", "", "", "", "", ""};
 
 const std::array<std::string_view, 16>& keys_of(GameObjectKind kind)
 {
@@ -267,6 +267,7 @@ void load_object_blocks(json::Reader& r, const Json& j, project::Project& projec
     LightData& v = out.light.emplace(LightData{.radius = 0.0F, .intensity = 1.0F});
     r.get_optional(b, "radius", v.radius);
     r.get_optional(b, "intensity", v.intensity);
+    r.get_optional(b, "flicker", v.flicker);
   });
   with_block(r, j, "speed_profile", [&](const Json& b) {
     SpeedData& v = out.speed.emplace();
@@ -359,6 +360,7 @@ bool load_game_object(
     });
     r.get_optional(j, "radius", light.radius);
     r.get_optional(j, "intensity", light.intensity);
+    r.get_optional(j, "flicker", light.flicker);
     return r.ok();
   }
   get_text(r, j, "type", kMaxObjectWord, project, out.type);
@@ -607,6 +609,17 @@ Json amounts(const std::array<std::string_view, N>& names, const std::array<std:
   return out;
 }
 
+/// A light's fields, the same on its own as on an object; a steady one says nothing of flickering
+void save_light(Json& j, const LightData& light)
+{
+  json::write(j, "radius", light.radius);
+  json::write(j, "intensity", light.intensity);
+  if (light.flicker != 0.0F)
+  {
+    json::write(j, "flicker", light.flicker);
+  }
+}
+
 void save_object_blocks(Json& j, const GameObject& object)
 {
   if (object.velocity.has_value())
@@ -648,8 +661,7 @@ void save_object_blocks(Json& j, const GameObject& object)
   if (object.light.has_value())
   {
     Json b = Json::object();
-    json::write(b, "radius", object.light->radius);
-    json::write(b, "intensity", object.light->intensity);
+    save_light(b, *object.light);
     j["light_emitter"] = std::move(b);
   }
   if (object.speed.has_value())
@@ -692,8 +704,7 @@ void save_game_object(Json& j, const project::Project& project, std::size_t inde
     json::write(position, "x", object.x);
     json::write(position, "y", object.y);
     j["position"] = std::move(position);
-    json::write(j, "radius", light.radius);
-    json::write(j, "intensity", light.intensity);
+    save_light(j, light);
     return;
   }
   save_text(j, "type", object.type);

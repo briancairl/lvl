@@ -22,6 +22,7 @@
 
 // Dear ImGui
 #include <imgui.h>
+#include <imgui_internal.h>
 
 // LVL
 #include "internal.hpp"
@@ -579,6 +580,16 @@ memory::Vector<std::size_t> game_object_draw_order(App& app, memory::Arena& aren
   return order;
 }
 
+float light_shown(const App& app, const GameObject& object)
+{
+  if (!app.view.animate or !object.light.has_value())
+  {
+    return 1.0F;
+  }
+  // By name, which is its own among its kind and stays put while it is dragged about
+  return level::light_flicker(object.light->flicker, ImHashStr(object.name.c_str()), ImGui::GetTime());
+}
+
 void draw_game_object(
   App& app,
   const GameObject& object,
@@ -594,9 +605,11 @@ void draw_game_object(
   if (object.light.has_value() and object.light->radius > 0.0F)
   {
     const ImVec2 radius{object.light->radius * scale.x, object.light->radius * scale.y};
-    const float strength = std::clamp(object.light->intensity, 0.0F, 1.0F) * alpha;
+    // The edge flickers with the rest of it: the fill is too faint for that to be seen in it alone
+    const float shown = light_shown(app, object) * alpha;
+    const float strength = std::clamp(object.light->intensity, 0.0F, 1.0F) * shown;
     draw->AddEllipseFilled(center, radius, IM_COL32(255, 220, 130, static_cast<int>(26.0F * strength)));
-    draw->AddEllipse(center, radius, IM_COL32(255, 220, 130, static_cast<int>(150.0F * alpha)));
+    draw->AddEllipse(center, radius, IM_COL32(255, 220, 130, static_cast<int>(150.0F * shown)));
   }
   if (object.kind == GameObjectKind::kLight)
   {

@@ -1,4 +1,5 @@
 // C++ Standard Library
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <initializer_list>
@@ -11,6 +12,7 @@
 
 // LVL
 #include "lvl/level/frame_edit.hpp"
+#include "lvl/level/game_object.hpp"
 #include "lvl/level/level.hpp"
 #include "lvl/level/sprite.hpp"
 
@@ -2197,4 +2199,49 @@ TEST_F(LevelModel, TheActionVocabularyMatchesGfts)
   ASSERT_TRUE(set_binding(set, "Active", "", AnimationEntry{}));
   EXPECT_TRUE(known_binding(set, set.bindings[2]));
   EXPECT_FALSE(known_binding(set, set.bindings[0]));
+}
+
+TEST(LightFlicker, TakesAwayUpToTheAmountAndNoMore)
+{
+  EXPECT_EQ(LightData{}.flicker, 0.0F) << "a new light is steady";
+  for (const float flicker : {0.0F, 0.25F, 1.0F, 7.0F, -1.0F})
+  {
+    const float depth = std::clamp(flicker, 0.0F, 1.0F);
+    float lowest = 1.0F;
+    float highest = 0.0F;
+    float largest_step = 0.0F;
+    // From the start, and as smoothly after a week of running
+    for (const double start : {0.0, 604800.0})
+    {
+      float last = light_flicker(flicker, 7, start);
+      for (int frame = 1; frame < 6000; ++frame)
+      {
+        const float shown = light_flicker(flicker, 7, start + frame / 60.0);
+        lowest = std::min(lowest, shown);
+        highest = std::max(highest, shown);
+        largest_step = std::max(largest_step, std::abs(shown - last));
+        last = shown;
+      }
+    }
+    EXPECT_GE(lowest, 1.0F - depth) << flicker;
+    EXPECT_LE(highest, 1.0F) << flicker;
+    // It uses nearly all it is given, and never jumps across it from one frame to the next
+    EXPECT_LE(lowest, 1.0F - 0.9F * depth) << flicker;
+    EXPECT_GE(highest, 1.0F - 0.1F * depth) << flicker;
+    EXPECT_LE(largest_step, 0.2F * depth) << flicker;
+  }
+}
+
+TEST(LightFlicker, LightsFlickerApart)
+{
+  float apart = 0.0F;
+  for (int frame = 0; frame < 600; ++frame)
+  {
+    const double at = frame / 60.0;
+    EXPECT_EQ(light_flicker(0.5F, 1, at), light_flicker(0.5F, 1, at));
+    apart = std::max(apart, std::abs(light_flicker(0.5F, 1, at) - light_flicker(0.5F, 2000, at)));
+  }
+  EXPECT_GT(apart, 0.2F);
+  // gft's atmosphere_test holds its own to the same number, so that the game looks as the viewport does
+  EXPECT_NEAR(light_flicker(0.5F, 1234, 12.5), 0.925095F, 1e-5F);
 }

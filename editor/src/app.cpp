@@ -2034,8 +2034,9 @@ void main_menu(App& app)
       ImGui::MenuItem("Objects", nullptr, &app.view.objects);
       ImGui::MenuItem("Season tint", nullptr, &app.view.tint);
       ImGui::MenuItem("Animate", nullptr, &app.view.animate);
-      ImGui::SetItemTooltip("Run the tile cycles of layers that animate (Layers > Animate).\n"
-                            "Off, every cell shows frame 0, which is what it holds.");
+      ImGui::SetItemTooltip(
+        "Run the tile cycles of layers that animate (Layers > Animate), and flicker the lights that do.\n"
+        "Off, every cell shows frame 0, which is what it holds, and every light is steady.");
       if (ImGui::BeginMenu("Ground parts"))
       {
         // The ground split out of a tile is drawn under it, so a correct split looks like nothing
@@ -6141,6 +6142,8 @@ void smoke(App& app)
     // Another of the same is named apart, and one of each of the other kinds
     const std::size_t second = place_game_object(app, 6.0F, 3.5F);
     app.game_object.prototype = level::make_game_object(level::GameObjectKind::kLight);
+    app.game_object.prototype.name = "smoke_torch";
+    app.game_object.prototype.light->flicker = 0.5F;
     const std::size_t torch = place_game_object(app, 8.0F, 2.0F);
     app.game_object.prototype = level::make_game_object(level::GameObjectKind::kStatic, "Portal");
     const std::size_t door = place_game_object(app, 10.0F, 2.0F);
@@ -6154,6 +6157,12 @@ void smoke(App& app)
       report(app, Status::error("could not place one of each kind of object, named apart"));
       break;
     }
+    // A light that flickers is steady until the view animates, which it does over the next frames
+    if (light_shown(app, pr.game_objects[torch]) != 1.0F)
+    {
+      report(app, Status::error("a light flickers on a map that is not animated"));
+    }
+    app.view.animate = true;
     // Handed over, it is no longer on the map where it was put down
     if (
       !equip_game_object(app, walker, lamp, level::kMaxEquipment) or
@@ -6187,6 +6196,8 @@ void smoke(App& app)
     break;
   }
   case 116:
+    // For a frame of a light's fields in the properties window
+    select_game_object(app, project::find_game_object(*app.project, level::GameObjectKind::kLight, "smoke_torch"));
     ImGui::SetWindowFocus("Game objects");
     break;
   case 117: {
@@ -6197,6 +6208,20 @@ void smoke(App& app)
       std::any_of(app.sprite_textures.begin(), app.sprite_textures.end(), [&](const SpriteTexture& slot) {
                          return slot.atlas == pr.sprites[sheet].atlas and slot.texture.valid() and !slot.failed;
                        });
+    const std::size_t torch = project::find_game_object(pr, level::GameObjectKind::kLight, "smoke_torch");
+    if (torch == level::kNoGameObject)
+    {
+      report(app, Status::error("the light that was placed is gone"));
+      break;
+    }
+    const float shown = light_shown(app, pr.game_objects[torch]);
+    if (
+      shown >= 1.0F or shown < 0.5F or
+      (walker != level::kNoGameObject and light_shown(app, pr.game_objects[walker]) != 1.0F))
+    {
+      report(app, Status::error("an animated view shows a light that half flickers at %.3f of itself", shown));
+    }
+    app.view.animate = false;
     if (!drawn)
     {
       report(app, Status::error("drawing the placed objects did not read in the atlas they are drawn from"));
@@ -6244,6 +6269,11 @@ void smoke(App& app)
     if (pr.game_objects.size() != before + 1 or project::carrier_of(pr, left) == level::kNoGameObject)
     {
       report(app, Status::error("the objects did not read back from the project's own file as they were written"));
+    }
+    if (const std::size_t torch = project::find_game_object(pr, level::GameObjectKind::kLight, "smoke_torch");
+        torch == level::kNoGameObject or pr.game_objects[torch].light->flicker != 0.5F)
+    {
+      report(app, Status::error("a light did not read back flickering as it was written"));
     }
     app.game_object.all_levels = false;
     app.game_object.open = false;

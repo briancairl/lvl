@@ -429,10 +429,40 @@ TEST(GameObjects, ReadsTheGamesOwnConfigAndWritesItBack)
   EXPECT_FLOAT_EQ(p.game_objects[torch].y, 40.5F);
   EXPECT_FLOAT_EQ(p.game_objects[torch].light->radius, 48.0F);
   EXPECT_FLOAT_EQ(p.game_objects[torch].light->intensity, 1.0F);
+  EXPECT_FLOAT_EQ(p.game_objects[torch].light->flicker, 0.0F) << "a file that says nothing of it has a steady light";
 
   // And writing what was read says the same thing
   ASSERT_TRUE(project::save_project(manifest.c_str(), p, f.ctx).ok);
   EXPECT_EQ(read_text(root + "/objects/objects.json"), written);
+}
+
+TEST(GameObjects, ALightSaysHowMuchItFlickersOnlyWhenItDoes)
+{
+  const std::string root = temp_dir("lvl-game-objects-flicker");
+  const std::string manifest = root + "/project.json";
+  const std::string file = root + "/objects/objects.json";
+  Fixture f;
+  project::Project p{f.project_arena};
+  project::create_default(p, "world", root);
+  const std::size_t torch = add(p, GameObjectKind::kLight, "torch", "");
+  const std::size_t lamp = add(p, GameObjectKind::kObject, "lamp", "Item");
+  p.game_objects[lamp].light = level::LightData{};
+  ASSERT_TRUE(project::save_project(manifest.c_str(), p, f.ctx).ok);
+  EXPECT_EQ(read_text(file).find("flicker"), std::string::npos) << "a steady light is written as it always was";
+
+  p.game_objects[torch].light->flicker = 0.25F;
+  p.game_objects[lamp].light->flicker = 0.75F;
+  ASSERT_TRUE(project::save_project(manifest.c_str(), p, f.ctx).ok);
+  Fixture g;
+  project::Project q{g.project_arena};
+  ASSERT_TRUE(project::load_project(manifest.c_str(), q, g.ctx).ok);
+  const std::size_t torch_read = project::find_game_object(q, GameObjectKind::kLight, "torch");
+  ASSERT_NE(torch_read, kNoGameObject);
+  EXPECT_FLOAT_EQ(q.game_objects[torch_read].light->flicker, 0.25F);
+  EXPECT_TRUE(q.game_objects[torch_read].extra.empty()) << "a key lvl reads is not kept as one it does not";
+  ASSERT_NE(find(q, "lamp"), kNoGameObject);
+  ASSERT_TRUE(q.game_objects[find(q, "lamp")].light.has_value());
+  EXPECT_FLOAT_EQ(q.game_objects[find(q, "lamp")].light->flicker, 0.75F);
 }
 
 TEST(GameObjects, AFileThatIsWrongLeavesTheProjectAlone)

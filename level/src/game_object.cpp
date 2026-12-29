@@ -6,6 +6,7 @@
 
 // C++ Standard Library
 #include <algorithm>
+#include <cmath>
 
 // LVL
 #include "lvl/core/logging.hpp"
@@ -76,6 +77,22 @@ GameObject make_game_object(GameObjectKind kind, std::string_view type)
     break;
   }
   return out;
+}
+
+float light_flicker(float flicker, std::uint32_t seed, double seconds)
+{
+  const float depth = std::clamp(flicker, 0.0F, 1.0F);
+  if (depth <= 0.0F)
+  {
+    return 1.0F;
+  }
+  // Three waves whose rates share no short period, so it never looks like it repeats. In double, as the
+  // seconds of a long session are too many for a float to turn into a smooth wave
+  constexpr double kTurn = 6.283185307179586;
+  const double phase = kTurn * static_cast<double>(seed % 4096U) / 4096.0;
+  const double wave = 0.5 * std::sin(8.3 * seconds + phase) + 0.3 * std::sin(19.1 * seconds + 2.0 * phase) +
+    0.2 * std::sin(33.7 * seconds + 5.0 * phase);
+  return 1.0F - depth * static_cast<float>(0.5 + 0.5 * wave);
 }
 
 bool insert_equipment(GameObject& object, Text child, std::size_t slot)

@@ -344,6 +344,9 @@ bool light_fields(LightData& light)
 {
   bool changed = ImGui::DragFloat("Radius (px)", &light.radius, 0.5F, 0.0F, 4096.0F, "%.0f");
   changed |= ImGui::SliderFloat("Intensity", &light.intensity, 0.0F, 1.0F, "%.2f");
+  changed |= ImGui::SliderFloat("Flicker", &light.flicker, 0.0F, 1.0F, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+  ImGui::SetItemTooltip("How much of its intensity it loses at its dimmest, as a flame does: 0 is a steady light.\n"
+                        "View > Animate shows it on the map.");
   return changed;
 }
 

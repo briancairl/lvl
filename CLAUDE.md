@@ -1703,6 +1703,14 @@ through whatever carries it. **Leaving through Save writes the project as well a
 and quit", "Save and switch"): an object is only in the project, and writing the level alone lost one
 that had just been placed. If the project cannot be written the editor stays open.
 
+**A light may flicker** (`LightData::flicker`, 0 for a steady one, the default): how much of its intensity
+it loses at its dimmest. It is a `"flicker"` key beside `"intensity"`, on a light of its own and in an
+object's `"light_emitter"` alike, left out at 0, so a file from before it reads and writes unchanged. A gft
+that does not know the key ignores it and draws the light steady. `level::light_flicker` is the wave, a
+function of the time and a seed (the light's name, so no two flicker as one), and a game has to work it
+out the same way to look as the viewport does. The map shows it under View > Animate, and only there
+(`editor::light_shown`).
+
 An animation's `frame_tint` is eight hex digits, **0xRRGGBBAA**, as gft reads it.
 
 ### Full-screen weather
@@ -2305,7 +2313,8 @@ one check to mark required:
 - `//core`: logging (incl. no interleaving across threads, death tests on `cond:`), memory, JSON/binary
   serialization and file errors (including a file written before a field existed still reading, via
   the header version in the serializer's context), JSON zero-heap check, jobs/random, images.
-- `//level`: one box and baseline written over several sequences (from the centre whatever the
+- `//level`: a light's flicker staying between the amount it is given and none, smooth from frame to frame
+  even after a week, and two lights flickering apart; one box and baseline written over several sequences (from the centre whatever the
   frame's size, only the fields set, part of a grid cut out of it and joined again once it agrees,
   every way of picking frames out of an awkward grid leaving its frames and speeds as they were, and
   frames picked by number and stretched over other lengths); a repeated frame being a frame for each of its
@@ -2403,7 +2412,8 @@ one check to mark required:
   each, slots ordered and limited by type and bonus), renaming and removing followed through, what
   `check_game_object` reports, the resting sprite, gft's own config read and written back with
   nothing lost, a wrong file leaving the project alone, a project with none gaining no file, many removed
-  at once with the index still right, and a forest of thousands written, read back and looked up.
+  at once with the index still right, a light's flicker written only where there is one, and a forest of
+  thousands written, read back and looked up.
 - `//project`: the sector size and each level's index surviving the manifest, and neither key written
   for a project not using them; weather effects and patterns added and found by name (a second of one name refused),
   their tiers spanning one packed table across several patterns (adding to the first moving the
@@ -2644,8 +2654,8 @@ a layer written to the project's artifacts folder as a PNG; an atlas chosen from
   (steps 108-110; the drags themselves are not scripted, since the GLFW backend feeds the real
   cursor position every frame); game objects placed with the Object tool's own command, drawn from
   the first frame of their sprite, selected, dragged, handed to one another and put down, deleted
-  leaving what they carried, their windows drawn under a job, and read back from the project's file
-  (steps 114-119); a static made from the window, given an
+  leaving what they carried, their windows drawn under a job, a light that flickers steady until the view
+  is animated, and all of it read back from the project's file (steps 114-119); a static made from the window, given an
   animation set and one sequence for every state, cloned and the clone given a set of its own, text left
   half typed kept, a folder of them renamed, the listing opening onto the selected one, the map's menu
   staying open, the static scattered (every copy filed and in the open level, a second run putting the same

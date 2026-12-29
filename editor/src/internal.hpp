@@ -516,6 +516,9 @@ const ObjectLook& look_of(App& app, const level::GameObject& object);
 /// What stands in the open level and reaches the box of it between two cells, in <code>drawn_before</code> order
 memory::Vector<std::size_t> game_object_draw_order(App& app, memory::Arena& arena, ImVec2 lo, ImVec2 hi);
 
+/// What share of its light an object is giving off this frame: 1 unless it flickers and View > Animate is on
+[[nodiscard]] float light_shown(const App& app, const level::GameObject& object);
+
 /**
  * @brief Draws an object as the game first would, with the reach of its light
  *
