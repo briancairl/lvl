@@ -1,7 +1,10 @@
 // C++ Standard Library
 #include <array>
+#include <cmath>
 #include <initializer_list>
 #include <string>
+#include <utility>
+#include <vector>
 
 // GTest
 #include <gtest/gtest.h>
@@ -1855,6 +1858,204 @@ TEST_F(LevelModel, EditingPartOfAGridMovesNoFrameAndJoinsBackUp)
     ASSERT_EQ(sheet.sequences.size(), 3U);
   }
   memory::destroy(scratch);
+}
+
+TEST_F(LevelModel, ARepeatedFrameIsAFrameForEachOfItsOffsets)
+{
+  SpriteSheet sheet{arena};
+  const FrameGroup grid{
+    .layout = FrameLayout::kGrid, .rect = {0, 0, 8, 8}, .rows = 1, .cols = 2, .speeds_first = 0, .speeds_count = 2};
+  const float speeds[] = {3, 4};
+  const FrameGroup bob{
+    .layout = FrameLayout::kRepeat,
+    .rect = {40, 8, 16, 24},
+    .aabb = {4, 16, 8, 8},
+    .flip_x = true,
+    .sorting = {0, 0, 0, 12},
+    .has_sorting = true,
+    .speed = 2,
+    .has_speed = true,
+    .offsets_first = 0,
+    .offsets_count = 3};
+  const FrameOffset offsets[] = {{0, 0}, {1.5F, -4}, {0, 2}};
+  const FrameGroup both[] = {grid, bob};
+  ASSERT_NE(set_sequence(sheet, "both", both, 2, speeds, 2, offsets, 3), kNoSequence);
+  ASSERT_NE(set_sequence(sheet, "bob", &bob, 1, nullptr, 0, offsets, 3), kNoSequence);
+  EXPECT_EQ(validate_sequences(sheet), 0U);
+
+  ASSERT_EQ(frame_count(sheet, sheet.sequences[0]), 5U);
+  EXPECT_EQ(facts(sheet, "both", 1).frame.offset, FrameOffset{});
+  for (std::size_t i = 0; i < 3; ++i)
+  {
+    // The same picture, box and speed every time, and only where it is drawn to tell them apart
+    const FrameFacts frame = facts(sheet, "both", 2 + i);
+    EXPECT_EQ(frame.frame.offset, offsets[i]) << i;
+    EXPECT_EQ(frame.frame.rect, bob.rect);
+    EXPECT_EQ(frame.frame.aabb, bob.aabb);
+    EXPECT_TRUE(frame.frame.flip_x);
+    EXPECT_FLOAT_EQ(frame.frame.speed, 2.0F);
+    EXPECT_FLOAT_EQ(frame.baseline, 12.0F);
+    EXPECT_EQ(facts(sheet, "bob", i).frame.offset, offsets[i]) << i;
+  }
+
+  FrameOffset low;
+  FrameOffset high;
+  offset_bounds(sheet, sheet.sequences[1], low, high);
+  EXPECT_EQ(low, (FrameOffset{0, -4}));
+  EXPECT_EQ(high, (FrameOffset{1.5F, 2}));
+  // Where the object stands is always part of it, even if no frame is drawn there
+  const FrameOffset away[] = {{3, 5}, {4, 5}};
+  ASSERT_TRUE(set_frame_offsets(sheet, 2, away, 2));
+  offset_bounds(sheet, sheet.sequences[1], low, high);
+  EXPECT_EQ(low, FrameOffset{});
+  EXPECT_EQ(high, (FrameOffset{4, 5}));
+
+  // Gone with the sequence, leaving the other's
+  remove_sequence(sheet, 0);
+  EXPECT_EQ(validate_sequences(sheet), 0U);
+  ASSERT_EQ(sheet.offsets.size(), 2U);
+  EXPECT_EQ(facts(sheet, "bob", 1).frame.offset, away[1]);
+}
+
+TEST_F(LevelModel, GivingAGroupOffsetsMovesTheLaterOnesAlong)
+{
+  SpriteSheet sheet{arena};
+  const FrameGroup grid{
+    .layout = FrameLayout::kGrid, .rect = {0, 0, 8, 8}, .rows = 1, .cols = 2, .speeds_first = 0, .speeds_count = 2};
+  const FrameGroup bob{.layout = FrameLayout::kRepeat, .rect = {8, 8, 8, 8}, .offsets_first = 0, .offsets_count = 2};
+  const FrameOffset offsets[] = {{0, 0}, {0, 7}};
+  const float first[] = {1, 2};
+  const float last[] = {3, 4};
+  ASSERT_NE(set_sequence(sheet, "a", &bob, 1, nullptr, 0, offsets, 2), kNoSequence);
+  ASSERT_NE(set_sequence(sheet, "b", &grid, 1, first, 2), kNoSequence);
+  ASSERT_NE(set_sequence(sheet, "c", &grid, 1, last, 2), kNoSequence);
+  ASSERT_NE(set_sequence(sheet, "d", &bob, 1, nullptr, 0, offsets, 2), kNoSequence);
+
+  // A grid made a repeated frame loses its speeds, which were of frames it no longer has
+  const FrameOffset hop[] = {{0, -1}, {0, -2}, {0, -1}};
+  ASSERT_TRUE(set_frame_offsets(sheet, 1, hop, 3));
+  EXPECT_EQ(sheet.groups[1].layout, FrameLayout::kRepeat);
+  EXPECT_EQ(sheet.groups[1].speeds_count, 0U);
+  EXPECT_EQ(validate_sequences(sheet), 0U);
+  EXPECT_EQ(facts(sheet, "a", 1).frame.offset, offsets[1]);
+  EXPECT_EQ(facts(sheet, "b", 1).frame.offset, hop[1]);
+  EXPECT_FLOAT_EQ(facts(sheet, "c", 1).frame.speed, 4.0F);
+  EXPECT_EQ(facts(sheet, "d", 1).frame.offset, offsets[1]);
+
+  // And with none it is the one frame again
+  ASSERT_TRUE(set_frame_offsets(sheet, 1, nullptr, 0));
+  EXPECT_EQ(sheet.groups[1].layout, FrameLayout::kSingle);
+  EXPECT_EQ(frame_count(sheet, sheet.sequences[1]), 1U);
+  EXPECT_EQ(validate_sequences(sheet), 0U);
+  EXPECT_EQ(facts(sheet, "d", 1).frame.offset, offsets[1]);
+
+  // More than a sheet holds, or a group there is not, and nothing is touched
+  memory::Arena scratch;
+  memory::create(scratch, 1 << 20, "scratch");
+  const auto many = memory::make_vector<FrameOffset>(scratch, kMaxFrameOffsets - 1);
+  EXPECT_FALSE(set_frame_offsets(sheet, 0, many.data(), many.size()));
+  EXPECT_FALSE(set_frame_offsets(sheet, 4, hop, 3));
+  EXPECT_EQ(sheet.offsets.size(), 4U);
+  EXPECT_EQ(facts(sheet, "a", 1).frame.offset, offsets[1]);
+  EXPECT_TRUE(set_frame_offsets(sheet, 0, many.data(), many.size() - 1));
+  memory::destroy(scratch);
+
+  // A repeated frame with nothing saying how often is not one a file can have meant
+  sheet.groups[2].layout = FrameLayout::kRepeat;
+  EXPECT_EQ(validate_sequences(sheet), 4U);
+  EXPECT_TRUE(sheet.offsets.empty());
+}
+
+TEST_F(LevelModel, EditingPartOfARepeatedFrameKeepsEveryOffsetAndJoinsBackUp)
+{
+  memory::Arena scratch;
+  memory::create(scratch, 1 << 20, "scratch");
+  constexpr std::size_t kFrames = 6;
+  const FrameOffset offsets[] = {{0, 0}, {0, -1}, {1, -2}, {1, -2}, {0, -1}, {-1, 0}};
+  const FrameGroup bob{
+    .layout = FrameLayout::kRepeat, .rect = {8, 8, 16, 16}, .aabb = {4, 4, 8, 8}, .offsets_count = kFrames};
+  const FrameGroup other{.layout = FrameLayout::kRepeat, .rect = {99, 0, 8, 8}, .offsets_count = 2};
+  const FrameOffset other_offsets[] = {{50, 0}, {60, 0}};
+  for (unsigned mask = 1; mask < (1U << kFrames); ++mask)
+  {
+    SpriteSheet sheet{arena};
+    ASSERT_NE(set_sequence(sheet, "before", &other, 1, nullptr, 0, other_offsets, 2), kNoSequence);
+    ASSERT_NE(set_sequence(sheet, "it", &bob, 1, nullptr, 0, offsets, kFrames), kNoSequence);
+    ASSERT_NE(set_sequence(sheet, "after", &other, 1, nullptr, 0, other_offsets, 2), kNoSequence);
+    FramePick pick{.every = false, .length = kFrames};
+    pick.frames = std::bitset<kMaxPickedFrames>{mask};
+    std::size_t changed = 0;
+    ASSERT_TRUE(edit_frames(sheet, 1, pick, FrameEdit{}.set(FrameField::kBaseline, 5), scratch, &changed).ok);
+    EXPECT_EQ(changed, pick.frames.count());
+    ASSERT_EQ(frame_count(sheet, sheet.sequences[1]), kFrames);
+    for (std::size_t i = 0; i < kFrames; ++i)
+    {
+      const FrameFacts now = facts(sheet, "it", i);
+      EXPECT_EQ(now.frame.offset, offsets[i]) << "mask " << mask << " frame " << i;
+      EXPECT_EQ(now.frame.rect, bob.rect);
+      EXPECT_EQ(now.baseline, pick.has(i, kFrames) ? 5.0F : 0.0F) << "mask " << mask << " frame " << i;
+    }
+    EXPECT_EQ(facts(sheet, "before", 1).frame.offset, other_offsets[1]);
+    EXPECT_EQ(facts(sheet, "after", 1).frame.offset, other_offsets[1]);
+    ASSERT_EQ(validate_sequences(sheet), 0U) << "mask " << mask;
+
+    ASSERT_TRUE(edit_frames(sheet, 1, FramePick{}, FrameEdit{}.set(FrameField::kBaseline, 6), scratch).ok);
+    EXPECT_EQ(sheet.sequences[1].count, 1U) << "mask " << mask;
+    EXPECT_EQ(sheet.offsets.size(), kFrames + 4);
+    for (std::size_t i = 0; i < kFrames; ++i)
+    {
+      EXPECT_EQ(facts(sheet, "it", i).frame.offset, offsets[i]) << "mask " << mask << " frame " << i;
+    }
+    ASSERT_EQ(validate_sequences(sheet), 0U) << "mask " << mask;
+  }
+  memory::destroy(scratch);
+}
+
+TEST_F(LevelModel, AMotionComesBackToWhereItStarted)
+{
+  const auto path = [](const FrameMotion& motion) {
+    std::vector<std::pair<float, float>> out;
+    for (int i = 0; i < motion.frames; ++i)
+    {
+      const FrameOffset at = motion_offset(motion, static_cast<std::size_t>(i));
+      out.emplace_back(at.x, at.y);
+    }
+    return out;
+  };
+  using Path = std::vector<std::pair<float, float>>;
+  // As far to the other side as to the one it is given
+  EXPECT_EQ(path({.path = MotionPath::kSway, .frames = 4, .x = 0, .y = -3}), (Path{{0, 0}, {0, -3}, {0, 0}, {0, 3}}));
+  // Never past where it started
+  EXPECT_EQ(
+    path({.path = MotionPath::kHop, .frames = 4, .x = 0, .y = -10}), (Path{{0, 0}, {0, -7}, {0, -10}, {0, -7}}));
+  EXPECT_EQ(
+    path({.path = MotionPath::kCircle, .frames = 4, .x = 5, .y = -2}), (Path{{0, -2}, {5, 0}, {0, 2}, {-5, 0}}));
+  for (const MotionPath kind : {MotionPath::kSway, MotionPath::kHop, MotionPath::kCircle})
+  {
+    for (const bool whole : {true, false})
+    {
+      const FrameMotion motion{.path = kind, .frames = 7, .x = 3.3F, .y = -4.7F, .whole = whole};
+      for (std::size_t i = 0; i < 7; ++i)
+      {
+        const FrameOffset at = motion_offset(motion, i);
+        EXPECT_LE(std::abs(at.x), whole ? 4.0F : 3.3F);
+        EXPECT_LE(std::abs(at.y), whole ? 5.0F : 4.7F);
+        if (whole)
+        {
+          EXPECT_EQ(at, (FrameOffset{std::round(at.x), std::round(at.y)}));
+        }
+        // Written to a file, a negative zero is "-0.0"
+        EXPECT_FALSE(at.x == 0.0F and std::signbit(at.x));
+        EXPECT_FALSE(at.y == 0.0F and std::signbit(at.y));
+        // Played over and over, it goes on from the last frame to the first as from any to the next
+        if (kind != MotionPath::kHop)
+        {
+          EXPECT_EQ(motion_offset(motion, i + 7), at);
+        }
+      }
+    }
+  }
+  EXPECT_EQ(motion_offset({.frames = 0}, 0), FrameOffset{});
 }
 
 TEST_F(LevelModel, APickIsFoundInAnimationsOfOtherLengths)

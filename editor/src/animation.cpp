@@ -132,7 +132,7 @@ void entry_preview(App& app, const AnimationWindow& w, const AnimationEntry& ent
     ImGui::TextColored(kDim, "nothing to preview");
     return;
   }
-  sprite_frame_image(*atlas, frame, height, entry.frame_tint);
+  sprite_frame_image(*atlas, sheet, sequence, frame, height, entry.frame_tint);
   ImGui::SameLine();
   ImGui::TextDisabled("%zu frame(s)", total);
 }

@@ -20,7 +20,9 @@
  *     "red_walk_down": [
  *       {"type": "grid", "layout": {"rows": 1, "cols": 6},
  *        "data": {"rect": {...}, "aabb": {...}, "flags": {...}}, "speeds": [...]},
- *       {"rect": {...}, "aabb": {...}, "flags": {...}}
+ *       {"rect": {...}, "aabb": {...}, "flags": {...}},
+ *       {"type": "repeat", "data": {"rect": {...}, "aabb": {...}, "flags": {...}},
+ *        "offsets": [{"x": 0, "y": 0}, {"x": 0, "y": -2}, ...]}
  *     ]
  *   }
  * }
@@ -172,15 +174,59 @@ void save_frame_fields(Json& j, const FrameGroup& group)
 // Frame groups
 // -------------------------------------------------------------------------------------------------
 
+/// Reads a "repeat" group: the frame under "data", and an offset for each time it is shown
+bool load_repeat(json::Reader& r, const Json& j, FrameGroup& group, memory::Vector<FrameOffset>& offsets)
+{
+  group.layout = FrameLayout::kRepeat;
+  const auto data = j.find("data");
+  if (data == j.end() or !r.object(*data, "data"))
+  {
+    return r.ok() ? r.fail("a repeated frame needs a 'data'") : false;
+  }
+  if (!load_frame_fields(r, *data, group))
+  {
+    return false;
+  }
+  const auto list = j.find("offsets");
+  if (list == j.end() or !r.array(*list, "offsets"))
+  {
+    return r.ok() ? r.fail("a repeated frame needs its 'offsets'") : false;
+  }
+  if (list->empty())
+  {
+    return r.fail("a repeated frame needs an offset for each time it is shown, and has none");
+  }
+  if (offsets.size() + list->size() > kMaxFrameOffsets)
+  {
+    return r.fail("a sprite sheet names more than %zu frame offsets", kMaxFrameOffsets);
+  }
+  group.offsets_first = static_cast<std::uint32_t>(offsets.size());
+  group.offsets_count = static_cast<std::uint32_t>(list->size());
+  for (const auto& element : *list)
+  {
+    FrameOffset offset;
+    if (!r.object(element, "offsets"))
+    {
+      return false;
+    }
+    r.get_optional(element, "x", offset.x);
+    r.get_optional(element, "y", offset.y);
+    offsets.push_back(offset);
+  }
+  return r.ok();
+}
+
 /**
- * @brief Reads one frame group, appending any per-frame speeds to <code>speeds</code>
+ * @brief Reads one frame group, appending any per-frame speeds and offsets to the sheet's tables
  *
  * A group with no "type", or "single", is one frame described by the group itself; "grid" is a
- * lattice described by "layout" with its frames' fields under "data". Anything else is refused,
- * since a type lvl does not know is frames it would silently drop.
+ * lattice described by "layout" with its frames' fields under "data"; "repeat" is the frame under
+ * "data" once for each of "offsets". Anything else is refused, since a type lvl does not know is
+ * frames it would silently drop.
  */
-bool load_group(json::Reader& r, const Json& j, FrameGroup& group, memory::Vector<float>& speeds)
+bool load_group(json::Reader& r, const Json& j, FrameGroup& group, SpriteSheet& sheet)
 {
+  memory::Vector<float>& speeds = sheet.speeds;
   if (!r.object(j, "frame group"))
   {
     return false;
@@ -191,6 +237,10 @@ bool load_group(json::Reader& r, const Json& j, FrameGroup& group, memory::Vecto
   {
     group.layout = FrameLayout::kSingle;
     return load_frame_fields(r, j, group);
+  }
+  if (type.view() == "repeat")
+  {
+    return load_repeat(r, j, group, sheet.offsets);
   }
   if (type.view() != "grid")
   {
@@ -241,13 +291,32 @@ bool load_group(json::Reader& r, const Json& j, FrameGroup& group, memory::Vecto
   return r.ok();
 }
 
-void save_group(Json& j, const FrameGroup& group, const memory::Vector<float>& speeds)
+void save_group(Json& j, const FrameGroup& group, const SpriteSheet& sheet)
 {
+  const memory::Vector<float>& speeds = sheet.speeds;
   j = Json::object();
   if (group.layout == FrameLayout::kSingle)
   {
     // No "type" key, which is what every single-frame group in gft's own assets looks like
     save_frame_fields(j, group);
+    return;
+  }
+  if (group.layout == FrameLayout::kRepeat)
+  {
+    json::write(j, "type", Name{"repeat"});
+    Json data = Json::object();
+    save_frame_fields(data, group);
+    j["data"] = std::move(data);
+    Json list = Json::array();
+    const std::size_t last = std::min<std::size_t>(group.offsets_first + group.offsets_count, sheet.offsets.size());
+    for (std::size_t i = group.offsets_first; i < last; ++i)
+    {
+      Json element = Json::object();
+      json::write(element, "x", sheet.offsets[i].x);
+      json::write(element, "y", sheet.offsets[i].y);
+      list.push_back(std::move(element));
+    }
+    j["offsets"] = std::move(list);
     return;
   }
   json::write(j, "type", Name{"grid"});
@@ -425,7 +494,7 @@ Status save_sprite_sheet_json(const char* path, const project::Project& project,
       for (std::size_t g = std::min<std::size_t>(sequence.first, sheet.groups.size()); g < last; ++g)
       {
         Json group;
-        save_group(group, sheet.groups[g], sheet.speeds);
+        save_group(group, sheet.groups[g], sheet);
         groups.push_back(std::move(group));
       }
       sequences[JsonString{sequence.name.view()}] = std::move(groups);
@@ -497,7 +566,7 @@ Status load_sprite_sheet_json(const char* path, project::Project& project, IoCon
           return;
         }
         FrameGroup group;
-        if (!load_group(r, element, group, sheet.speeds))
+        if (!load_group(r, element, group, sheet))
         {
           return;
         }

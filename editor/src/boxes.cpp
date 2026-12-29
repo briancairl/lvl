@@ -367,6 +367,8 @@ void frame_row(App& app, const project::SequenceRef& ref, Pointed& pointed)
       const ImVec2 center{(p0.x + p1.x) * 0.5F, (p0.y + p1.y) * 0.5F};
       const ImVec2 half{
         static_cast<float>(frame.rect.w) * scale * 0.5F, static_cast<float>(frame.rect.h) * scale * 0.5F};
+      // Only the picture is offset: the box and the baseline are from where the object stands
+      const ImVec2 middle{center.x + frame.offset.x * scale, center.y + frame.offset.y * scale};
       const float alpha = picked ? 1.0F : 0.35F;
       draw->AddRectFilled(p0, p1, IM_COL32(48, 48, 54, 255));
       draw->PushClipRect(p0, p1, true);
@@ -375,8 +377,8 @@ void frame_row(App& app, const project::SequenceRef& ref, Pointed& pointed)
         draw,
         ref.sheet,
         frame,
-        ImVec2{center.x - half.x, center.y - half.y},
-        ImVec2{center.x + half.x, center.y + half.y},
+        ImVec2{middle.x - half.x, middle.y - half.y},
+        ImVec2{middle.x + half.x, middle.y + half.y},
         alpha);
       draw->PopClipRect();
       const FrameLines lines = frame_lines([&](FrameField field) { return frame_field(group, field); }, center, scale);
@@ -580,8 +582,8 @@ void canvas(
   const auto draw_centred = [&](std::size_t sheet, const SpriteFrame& frame, float alpha) {
     // Halves are whole pixels, as they are in the numbers of the box
     const ImVec2 corner{
-      center.x - static_cast<float>(frame.rect.w / 2) * w.zoom,
-      center.y - static_cast<float>(frame.rect.h / 2) * w.zoom};
+      center.x + (frame.offset.x - static_cast<float>(frame.rect.w / 2)) * w.zoom,
+      center.y + (frame.offset.y - static_cast<float>(frame.rect.h / 2)) * w.zoom};
     draw_sprite(
       app,
       draw,

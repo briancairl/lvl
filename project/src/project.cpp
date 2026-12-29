@@ -409,6 +409,7 @@ std::size_t intern_sprite_sheet(Project& project, std::string_view name)
     sheet.sequences.clear();
     sheet.groups.clear();
     sheet.speeds.clear();
+    sheet.offsets.clear();
     return found;
   }
   return add_sprite_sheet(project, named);

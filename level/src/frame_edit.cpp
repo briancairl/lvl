@@ -37,24 +37,28 @@ bool same_sorting(const FrameSorting& a, const FrameSorting& b)
 /// What a group's sorting comes to: one that says nothing is read by gft as all zeros
 FrameSorting effective_sorting(const FrameGroup& group) { return group.has_sorting ? group.sorting : FrameSorting{}; }
 
-/// The new groups of a sequence as they are worked out, with speeds that index this buffer's own
+/// The new groups of a sequence as they are worked out, with speeds and offsets that index this buffer's own
 struct Pieces
 {
   explicit Pieces(memory::Arena& arena) :
-      groups{memory::ArenaAllocator<FrameGroup>{arena}}, speeds{memory::ArenaAllocator<float>{arena}}
+      groups{memory::ArenaAllocator<FrameGroup>{arena}},
+      speeds{memory::ArenaAllocator<float>{arena}},
+      offsets{memory::ArenaAllocator<FrameOffset>{arena}}
   {}
 
   memory::Vector<FrameGroup> groups;
   memory::Vector<float> speeds;
+  memory::Vector<FrameOffset> offsets;
 };
 
-/// Joins <code>b</code> onto <code>a</code> when the two are one lattice cut in half; <code>b</code>'s speeds
-/// must follow <code>a</code>'s
+/// Joins <code>b</code> onto <code>a</code> when the two are one lattice cut in half, or one frame repeated;
+/// <code>b</code>'s speeds and offsets must follow <code>a</code>'s
 bool join(FrameGroup& a, const FrameGroup& b)
 {
+  const bool repeated = a.layout == FrameLayout::kRepeat;
   if (
-    a.layout != FrameLayout::kGrid or b.layout != FrameLayout::kGrid or a.start != 0 or a.stop != 0 or b.start != 0 or
-    b.stop != 0)
+    a.layout != b.layout or a.layout == FrameLayout::kSingle or
+    (!repeated and (a.start != 0 or a.stop != 0 or b.start != 0 or b.stop != 0)))
   {
     return false;
   }
@@ -64,6 +68,11 @@ bool join(FrameGroup& a, const FrameGroup& b)
     !same_sorting(effective_sorting(a), effective_sorting(b)))
   {
     return false;
+  }
+  if (repeated)
+  {
+    a.offsets_count += (a.rect == b.rect) ? b.offsets_count : 0;
+    return a.rect == b.rect;
   }
   // Speeds are listed from the first frame on, so a gap in the middle of them cannot be said
   if (b.speeds_count > 0 and a.speeds_count != frame_count(a))
@@ -89,14 +98,19 @@ bool join(FrameGroup& a, const FrameGroup& b)
   return true;
 }
 
-/// Adds a group whose speeds are <code>speeds[0..group.speeds_count)</code>, joining what it completes
-void push(Pieces& out, FrameGroup group, const float* speeds)
+/// Adds a group with the speeds and offsets it spans in <code>sheet</code>, joining what it completes
+void push(Pieces& out, FrameGroup group, const SpriteSheet& sheet)
 {
-  group.speeds_first = static_cast<std::uint32_t>(out.speeds.size());
-  for (std::size_t i = 0; i < group.speeds_count; ++i)
-  {
-    out.speeds.push_back(speeds[i]);
-  }
+  const auto take = [](auto& to, const auto& from, std::uint32_t& first, std::size_t count) {
+    const auto at = static_cast<std::uint32_t>(to.size());
+    for (std::size_t i = 0; i < count; ++i)
+    {
+      to.push_back(from[first + i]);
+    }
+    first = at;
+  };
+  take(out.speeds, sheet.speeds, group.speeds_first, group.speeds_count);
+  take(out.offsets, sheet.offsets, group.offsets_first, group.offsets_count);
   out.groups.push_back(group);
   // A row finished by this piece may in turn be the next row of the lattice above it
   while (out.groups.size() > 1 and join(out.groups[out.groups.size() - 2], out.groups.back()))
@@ -105,9 +119,18 @@ void push(Pieces& out, FrameGroup group, const float* speeds)
   }
 }
 
-/// Adds frames <code>first</code> to <code>first + count</code> of a grid as the fewest whole grids they make
+/// Adds frames <code>first</code> to <code>first + count</code> of a repeated frame as one, or of a grid as the
+/// fewest whole grids they make
 void push_run(Pieces& out, const SpriteSheet& sheet, const FrameGroup& grid, std::size_t first, std::size_t count)
 {
+  if (grid.layout == FrameLayout::kRepeat)
+  {
+    FrameGroup piece = grid;
+    piece.offsets_first += static_cast<std::uint32_t>(first);
+    piece.offsets_count = static_cast<std::uint32_t>(count);
+    push(out, piece, sheet);
+    return;
+  }
   const std::size_t cols = std::max<std::size_t>(grid.cols, 1);
   while (count > 0)
   {
@@ -124,8 +147,9 @@ void push_run(Pieces& out, const SpriteSheet& sheet, const FrameGroup& grid, std
     const std::size_t taken = static_cast<std::size_t>(piece.rows) * piece.cols;
     // A list of speeds may be shorter than the frames it is for
     const std::size_t from = std::min<std::size_t>(first, grid.speeds_count);
+    piece.speeds_first += static_cast<std::uint32_t>(from);
     piece.speeds_count = static_cast<std::uint32_t>(std::min<std::size_t>(taken, grid.speeds_count - from));
-    push(out, piece, (piece.speeds_count > 0) ? sheet.speeds.data() + grid.speeds_first + from : nullptr);
+    push(out, piece, sheet);
     first += taken;
     count -= taken;
   }
@@ -349,22 +373,22 @@ Status edit_frames(
   std::size_t count = 0;
   std::size_t at = 0;
   std::size_t old_speeds = 0;
+  std::size_t old_offsets = 0;
   for (std::size_t g = first; g < last; ++g)
   {
     const FrameGroup& group = sheet.groups[g];
     const std::size_t n = frame_count(group);
     const std::size_t picked = picked_count(pick, at, n, total);
-    const float* speeds = (group.speeds_count > 0) ? sheet.speeds.data() + group.speeds_first : nullptr;
     FrameGroup edited = group;
     const bool differs = picked > 0 and apply_frame_edit(edited, edit);
     count += differs ? picked : 0;
     if (!differs or picked == n)
     {
-      push(pieces, edited, speeds);
+      push(pieces, edited, sheet);
     }
     else
     {
-      // Only a grid holds more than one frame, so only a grid is ever picked in part
+      // A single frame is never picked in part, so this is a grid or a repeated frame
       for (std::size_t from = 0; from < n;)
       {
         const bool in = pick.has(at + from, total);
@@ -378,6 +402,7 @@ Status edit_frames(
       }
     }
     old_speeds += group.speeds_count;
+    old_offsets += group.offsets_count;
     at += n;
   }
   if (count == 0)
@@ -393,9 +418,11 @@ Status edit_frames(
   // The tables stay packed in listing order: the sequence's part of each is swapped for the pieces,
   // and what comes after moves along
   std::size_t speeds_at = 0;
+  std::size_t offsets_at = 0;
   for (std::size_t g = 0; g < first; ++g)
   {
     speeds_at += sheet.groups[g].speeds_count;
+    offsets_at += sheet.groups[g].offsets_count;
   }
   const auto replace = [](auto& table, std::size_t from, std::size_t old_count, const auto& with) {
     const std::size_t shared = std::min(old_count, with.size());
@@ -412,11 +439,15 @@ Status edit_frames(
   };
   replace(sheet.groups, first, last - first, pieces.groups);
   replace(sheet.speeds, speeds_at, old_speeds, pieces.speeds);
+  replace(sheet.offsets, offsets_at, old_offsets, pieces.offsets);
   std::uint32_t next = 0;
+  std::uint32_t next_offset = 0;
   for (FrameGroup& group : sheet.groups)
   {
     group.speeds_first = (group.speeds_count > 0) ? next : 0;
     next += group.speeds_count;
+    group.offsets_first = (group.offsets_count > 0) ? next_offset : 0;
+    next_offset += group.offsets_count;
   }
   next = 0;
   for (std::size_t s = 0; s < sheet.sequences.size(); ++s)

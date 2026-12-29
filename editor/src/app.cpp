@@ -6549,6 +6549,114 @@ void smoke(App& app)
     app.box.open = false;
     break;
   }
+  case 128: {
+    // One frame of a grid made to bob, by what the Sprite sheets window's own controls do
+    project::Project& pr = *app.project;
+    const std::size_t at = project::find_sprite_sheet(pr, "smoke_boxes");
+    const std::size_t tree = project::find_game_object(pr, level::GameObjectKind::kStatic, "smoke_tree_1");
+    if (at == project::kNoSpriteSheet or tree == level::kNoGameObject)
+    {
+      report(app, Status::error("nothing to make bob"));
+      break;
+    }
+    level::SpriteSheet& sheet = pr.sprites[at];
+    const level::FrameGroup row{
+      .layout = level::FrameLayout::kGrid,
+      .rect = {0, 0, 16, 16},
+      .aabb = {4, 8, 8, 8},
+      .rows = 2,
+      .cols = 3,
+      .start = 4};
+    const std::size_t sequence = level::set_sequence(sheet, "smoke_bob", &row, 1);
+    const std::size_t group = sheet.sequences[sequence].first;
+    app.sprite.open = true;
+    app.sprite.sheet = at;
+    app.sprite.sequence = sequence;
+    app.sprite.motion = level::FrameMotion{.path = level::MotionPath::kSway, .frames = 4, .x = 0.0F, .y = -3.0F};
+    app.project_modified = false;
+    const auto offsets_are = [&](std::initializer_list<level::FrameOffset> want) {
+      const level::FrameGroup& g = sheet.groups[group];
+      return std::equal(
+        want.begin(),
+        want.end(),
+        sheet.offsets.begin() + g.offsets_first,
+        sheet.offsets.begin() + g.offsets_first + g.offsets_count);
+    };
+    // The frame it repeats is the first the grid showed, which its rectangle was not
+    if (
+      !set_frame_layout(app, group, level::FrameLayout::kRepeat) or !app.project_modified or
+      sheet.groups[group].rect != (level::PixelRect{16, 16, 16, 16}) or !offsets_are({{0, 0}, {0, -3}, {0, 0}, {0, 3}}))
+    {
+      report(app, Status::error("a grid was not made a repeat of its first frame, along the motion asked for"));
+    }
+    if (
+      !edit_frame_offset(app, group, 1, OffsetEdit::kDuplicate) or
+      !edit_frame_offset(app, group, 0, OffsetEdit::kLater) or !edit_frame_offset(app, group, 4, OffsetEdit::kRemove) or
+      edit_frame_offset(app, group, 0, OffsetEdit::kEarlier) or !offsets_are({{0, -3}, {0, 0}, {0, -3}, {0, 0}}))
+    {
+      report(app, Status::error("the offsets of a repeated frame were not the ones edited"));
+    }
+    if (
+      !set_frame_motion(app, group, level::FrameMotion{.frames = 1}) or !offsets_are({{0, 0}}) or
+      edit_frame_offset(app, group, 0, OffsetEdit::kRemove))
+    {
+      report(app, Status::error("the last frame of a sequence was removed from it"));
+    }
+    set_frame_motion(app, group, level::FrameMotion{.path = level::MotionPath::kCircle, .frames = 8, .x = 6, .y = -40});
+    // A static that plays it is drawn, and so is taken hold of, where its frame is
+    const std::size_t set = project::find_animation_set(pr, pr.game_objects[tree].animations.view());
+    fill_static_animations(app, pr.animations[set], "smoke_bob");
+    select_game_object(app, tree);
+    center_view_on_object(app, tree);
+    app.sprite.playing = true;
+    ImGui::SetWindowFocus("Sprite sheets");
+    break;
+  }
+  case 129: {
+    project::Project& pr = *app.project;
+    const ImGuiWindow* window = ImGui::FindWindowByName("Sprite sheets");
+    if (window == nullptr or !window->Active)
+    {
+      report(app, Status::error("the Sprite sheets window is not on screen"));
+    }
+    const std::size_t tree = project::find_game_object(pr, level::GameObjectKind::kStatic, "smoke_tree_1");
+    const float cell_x = pr.game_objects[tree].x / static_cast<float>(app.level->settings.cell_width);
+    const float cell_y = pr.game_objects[tree].y / static_cast<float>(app.level->settings.cell_height);
+    const float up = 40.0F / static_cast<float>(app.level->settings.cell_height);
+    if (game_object_at(app, cell_x, cell_y - up) != tree or game_object_at(app, cell_x, cell_y) == tree)
+    {
+      report(app, Status::error("an object whose frame is offset was not found where it is drawn"));
+    }
+    if (const GroundBox ground = ground_box(app, pr.game_objects[tree]); ground.top != 0.0F or ground.height != 8.0F)
+    {
+      report(app, Status::error("offsetting a frame moved the ground its object stands on"));
+    }
+    file_action(app, FileAction::kSaveProjectAs, app.project_path.c_str());
+    file_action(app, FileAction::kLoadSpriteSheet, "smoke_project/sprites/smoke_boxes.sprite.json");
+    const project::SequenceRef bob = project::find_sequence(pr, "smoke_bob");
+    level::SpriteFrame frame;
+    if (
+      !bob.found() or level::frame_count(pr.sprites[bob.sheet], pr.sprites[bob.sheet].sequences[bob.sequence]) != 8 or
+      !level::sequence_frame(pr.sprites[bob.sheet], pr.sprites[bob.sheet].sequences[bob.sequence], 2, frame) or
+      !(frame.offset == level::FrameOffset{6, 0}) or frame.rect != (level::PixelRect{16, 16, 16, 16}))
+    {
+      report(app, Status::error("a repeated frame did not come back from the sheet's file"));
+      break;
+    }
+    // Back to the one frame, and to a repeat again for the window to draw once more
+    if (
+      !set_frame_layout(app, frame.group, level::FrameLayout::kSingle) or !pr.sprites[bob.sheet].offsets.empty() or
+      !set_frame_layout(app, frame.group, level::FrameLayout::kRepeat))
+    {
+      report(app, Status::error("a repeated frame was not made a single one"));
+    }
+    app.sprite.playing = false;
+    ImGui::SetWindowFocus("Sprite sheets");
+    break;
+  }
+  case 130:
+    app.sprite.open = false;
+    break;
   default:
     // Finish through "Save and quit": the editor exits once the save succeeds
     LVL_LOG_INFO() << "Smoke test complete";

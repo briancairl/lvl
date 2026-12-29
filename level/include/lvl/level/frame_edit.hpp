@@ -12,9 +12,9 @@
  *
  * Two things make that work over sheets that were cut differently:
  *
- * - <b>The layout of a sequence never gets in the way.</b> The frames of a grid share one set of
- *   fields, so editing some of them cuts the grid into the smaller grids that say so, and pieces
- *   that come to agree again are joined back. A caller only ever counts frames.
+ * - <b>The layout of a sequence never gets in the way.</b> The frames of a grid, or of a repeated
+ *   frame, share one set of fields, so editing some of them cuts it into smaller ones that say so,
+ *   and pieces that come to agree again are joined back. A caller only ever counts frames.
  * - <b>Everything is measured from the frame's centre</b>, which is where gft puts the object. The
  *   files measure a box from the frame's top-left corner instead, so the same numbers mean a
  *   different place on a 16x26 frame than on a 64x64 one, and copying them across would not line up.
@@ -139,8 +139,8 @@ void summarize_frames(
  *
  * A grid picked only in part is cut into smaller grids around the picked frames, each with its own
  * rectangle and speeds, and neighbouring grids that agree and carry one lattice on are joined. The
- * frames themselves -- how many, in what order, from where on the atlas, at what speed -- never
- * change, and neither does a sequence whose picked frames already say what the edit does.
+ * frames themselves -- how many, in what order, from where on the atlas, at what speed, drawn how far
+ * off -- never change, and neither does a sequence whose picked frames already say what the edit does.
  *
  * @param scratch  working memory, rewound on return; not the arena the sheet lives in
  * @param changed  set to how many frames are now different
