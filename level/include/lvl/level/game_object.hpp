@@ -122,6 +122,8 @@ struct LightData
 {
   float radius = 64.0F;
   float intensity = 1.0F;
+  /// How much of its intensity flickering takes away at most, 0 (a steady light) to 1 (it gutters right out)
+  float flicker = 0.0F;
 };
 
 /// The statuses gft tracks, in its order; a resistance has one more ("damage")
@@ -229,6 +231,15 @@ using GameObjects = memory::Vector<GameObject>;
 ///
 /// <code>type</code> is one gft knows for that kind, or empty.
 [[nodiscard]] GameObject make_game_object(GameObjectKind kind, std::string_view type = {});
+
+/**
+ * @brief What share of its intensity a light burns at <code>seconds</code> in: 1 - flicker to 1
+ *
+ * Always 1 with no flicker. A function of the time alone, so nothing has to be kept for each light;
+ * <code>seed</code> is what sets lights apart, or a row of torches would flicker as one. This is what the
+ * viewport shows, so a game drawing the same light has to work it out the same way to look the same.
+ */
+[[nodiscard]] float light_flicker(float flicker, std::uint32_t seed, double seconds);
 
 /// Puts <code>child</code> in slot <code>slot</code> of <code>object</code>, moving later ones along (past the end
 /// appends); false if there is no room

@@ -282,7 +282,7 @@ struct View
   /// How the viewport treats the ground split out of tiles -- see SplitParts
   SplitParts split_parts = SplitParts::kDrawn;
   /**
-   * @brief Run the animated layers' tile cycles in the viewport
+   * @brief Run the animated layers' tile cycles in the viewport, and flicker the lights that do
    *
    * Off by default, and off is the truth: a level's cells hold frame 0, and that is what every
    * still of the map is. This plays Layer::animation_fps so the design can be SEEN -- a rate and
