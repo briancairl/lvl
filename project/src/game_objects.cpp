@@ -30,6 +30,99 @@ std::size_t slot_of(const GameObject& carrier, std::string_view child)
   return static_cast<std::size_t>(std::find(begin, begin + carrier.equipment_count, child) - begin);
 }
 
+constexpr std::uint32_t kNobody = ~std::uint32_t{0};
+
+/// FNV-1a
+std::uint32_t hash_of(std::string_view text, std::uint32_t seed = 0)
+{
+  std::uint32_t h = 2166136261U ^ (seed * 16777619U);
+  for (const char c : text)
+  {
+    h = (h ^ static_cast<std::uint8_t>(c)) * 16777619U;
+  }
+  return h;
+}
+
+/// Where in the name table <code>kind</code>'s <code>name</code> is, or the free slot it would go in
+std::size_t name_slot(const Project& project, GameObjectKind kind, std::string_view name)
+{
+  const auto& slots = project.game_object_index.slots;
+  const std::size_t mask = slots.size() - 1;
+  std::size_t at = hash_of(name, static_cast<std::uint32_t>(kind)) & mask;
+  while (slots[at] != 0)
+  {
+    const GameObject& object = project.game_objects[slots[at] - 1];
+    if (object.kind == kind and object.name == name)
+    {
+      break;
+    }
+    at = (at + 1) & mask;
+  }
+  return at;
+}
+
+/// Rebuilds the name table with room for <code>count</code> objects
+void index_names(Project& project, std::size_t count)
+{
+  auto& slots = project.game_object_index.slots;
+  std::size_t size = std::max<std::size_t>(slots.size(), 256);
+  // At most half full, so that what is not there is found out in a step or two
+  while (size < count * 2)
+  {
+    size *= 2;
+  }
+  slots.assign(size, 0);
+  for (std::size_t i = 0; i < project.game_objects.size(); ++i)
+  {
+    const GameObject& object = project.game_objects[i];
+    slots[name_slot(project, object.kind, object.name.view())] = static_cast<std::uint32_t>(i + 1);
+  }
+}
+
+/// Works out who carries what
+void index_carrying(Project& project)
+{
+  GameObjectIndex& index = project.game_object_index;
+  index.carrier.assign(project.game_objects.size(), kNobody);
+  index.carriers.assign(project.game_objects.size(), 0);
+  index.dangling = 0;
+  for (std::size_t i = 0; i < project.game_objects.size(); ++i)
+  {
+    const GameObject& object = project.game_objects[i];
+    for (std::size_t s = 0; object.kind == GameObjectKind::kObject and s < object.equipment_count; ++s)
+    {
+      const std::size_t child = find_game_object(project, GameObjectKind::kObject, object.equipment[s].view());
+      if (child == kNoGameObject)
+      {
+        ++index.dangling;
+        continue;
+      }
+      // One that names it twice is still one carrier
+      if (slot_of(object, object.equipment[s].view()) == s)
+      {
+        index.carrier[child] = std::min(index.carrier[child], static_cast<std::uint32_t>(i));
+        index.carriers[child] = static_cast<std::uint8_t>(std::min(index.carriers[child] + 1, 255));
+      }
+    }
+  }
+}
+
+/// Gives the objects a block of <code>room</code> to be in; false if there is no memory for one
+bool make_room(Project& project, std::size_t room)
+{
+  auto& objects = project.game_objects;
+  // Beside the objects: the two carrying tables and the names, four slots an object at the very most
+  constexpr std::size_t kBytesEach = sizeof(GameObject) + 5 + 4 * sizeof(std::uint32_t);
+  if (memory::available(*project.arena) / kBytesEach < room)
+  {
+    return false;
+  }
+  objects.reserve(room);
+  project.game_object_index.carrier.reserve(room);
+  project.game_object_index.carriers.reserve(room);
+  return true;
+}
+
 /// Bonus slots the attributes of <code>index</code> and of everything it carries unlock between them
 ///
 /// <code>budget</code> bounds the walk, since a hand-written file may have two objects carrying each other.
@@ -69,7 +162,8 @@ bool duplicate_tree(Project& project, std::size_t index, std::size_t& out, std::
 {
   GameObject copy = project.game_objects[index];
   copy.name = unique_game_object_name(project, copy.kind, copy.name.view());
-  out = add_game_object(project, copy);
+  copy.spawn.clear();
+  out = add_game_object(project, copy, false);
   if (out == kNoGameObject)
   {
     return false;
@@ -91,9 +185,62 @@ bool duplicate_tree(Project& project, std::size_t index, std::size_t& out, std::
     {
       return false;
     }
-    project.game_objects[out].equipment[i] = project.game_objects[child_copy].name;
+    project.game_objects[out].equipment[i] = intern_text(project, project.game_objects[child_copy].name.view());
   }
   return true;
+}
+
+/// Removes every object <code>doomed(index)</code> is true of, as <code>remove_game_object</code> says
+template <typename Fn> std::size_t remove_where(Project& project, Fn&& doomed)
+{
+  auto& objects = project.game_objects;
+  // Both of these ask where things are, so they come before anything has moved
+  for (std::size_t i = 0; i < objects.size(); ++i)
+  {
+    if (objects[i].kind != GameObjectKind::kObject or !doomed(i) or objects[i].equipment_count == 0)
+    {
+      continue;
+    }
+    const GameObject at = objects[root_of(project, i)];
+    for (std::size_t s = 0; s < objects[i].equipment_count; ++s)
+    {
+      const std::size_t child = find_game_object(project, GameObjectKind::kObject, objects[i].equipment[s].view());
+      if (child != kNoGameObject)
+      {
+        place_at(objects[child], at);
+      }
+    }
+  }
+  for (std::size_t i = 0; i < objects.size(); ++i)
+  {
+    for (std::size_t s = objects[i].equipment_count; s > 0 and !doomed(i); --s)
+    {
+      const std::size_t child = find_game_object(project, GameObjectKind::kObject, objects[i].equipment[s - 1].view());
+      if (child != kNoGameObject and doomed(child))
+      {
+        level::erase_equipment(objects[i], s - 1);
+      }
+    }
+  }
+  std::size_t kept = 0;
+  for (std::size_t i = 0; i < objects.size(); ++i)
+  {
+    if (!doomed(i))
+    {
+      if (kept != i)
+      {
+        objects[kept] = objects[i];
+      }
+      ++kept;
+    }
+  }
+  const std::size_t removed = objects.size() - kept;
+  objects.resize(kept);
+  if (removed > 0)
+  {
+    index_game_objects(project);
+  }
+  return removed;
 }
 
 /// The sequence <code>entry</code> plays, if the project has it
@@ -106,19 +253,71 @@ bool resolve_entry(const Project& project, const level::AnimationEntry& entry, R
 
 }  // namespace
 
-std::size_t find_game_object(const Project& project, GameObjectKind kind, std::string_view name)
+Text intern_text(Project& project, std::string_view text)
 {
-  for (std::size_t i = 0; i < project.game_objects.size(); ++i)
+  if (text.empty())
   {
-    if (project.game_objects[i].kind == kind and project.game_objects[i].name == name)
+    return {};
+  }
+  TextTable& table = project.texts;
+  const auto slot = [&table](std::string_view s) {
+    const std::size_t mask = table.slots.size() - 1;
+    std::size_t at = hash_of(s) & mask;
+    while (table.slots[at] != nullptr and s != table.slots[at])
     {
-      return i;
+      at = (at + 1) & mask;
+    }
+    return at;
+  };
+  if (table.slots.size() < (table.count + 1) * 2)
+  {
+    const auto was = table.slots;
+    table.slots.assign(std::max<std::size_t>(was.size() * 2, 256), nullptr);
+    for (const char* const s : was)
+    {
+      if (s != nullptr)
+      {
+        table.slots[slot(s)] = s;
+      }
     }
   }
-  return kNoGameObject;
+  const std::size_t at = slot(text);
+  if (table.slots[at] == nullptr)
+  {
+    char* const copy = memory::allocate<char>(*project.arena, text.size() + 1);
+    std::copy(text.begin(), text.end(), copy);
+    copy[text.size()] = '\0';
+    table.slots[at] = copy;
+    ++table.count;
+  }
+  return Text::stored(table.slots[at]);
 }
 
-Name unique_game_object_name(const Project& project, GameObjectKind kind, std::string_view base)
+bool can_intern_text(const Project& project, std::size_t size)
+{
+  // The text and, should the table be due to grow, the one it grows into
+  const std::size_t table = std::max<std::size_t>(project.texts.slots.size() * 2, 256) * sizeof(const char*);
+  return memory::available(*project.arena) >= size + 1 + table + alignof(std::max_align_t);
+}
+
+void index_game_objects(Project& project)
+{
+  index_names(project, project.game_objects.size());
+  index_carrying(project);
+}
+
+std::size_t find_game_object(const Project& project, GameObjectKind kind, std::string_view name)
+{
+  const auto& slots = project.game_object_index.slots;
+  if (slots.empty())
+  {
+    return kNoGameObject;
+  }
+  const std::uint32_t found = slots[name_slot(project, kind, name)];
+  return (found == 0) ? kNoGameObject : found - 1;
+}
+
+Name unique_game_object_name(const Project& project, GameObjectKind kind, std::string_view base, std::size_t* hint)
 {
   Name name;
   name.assign(base.empty() ? enum_name(kind) : base);
@@ -135,20 +334,26 @@ Name unique_game_object_name(const Project& project, GameObjectKind kind, std::s
   const bool numbered = stem.size() < name.size() and !stem.empty() and stem.back() == '_';
   Name prefix;
   prefix.assign(numbered ? stem.substr(0, stem.size() - 1) : name.view());
-  // Room for "_1024", so that a long name is shortened rather than made the same as another
-  prefix.assign(std::string_view{prefix.view()}.substr(0, Name::kMaxLength - 5));
-  for (std::size_t n = 1; n <= level::kMaxGameObjects + 1; ++n)
+  // Room for "_16384", so that a long name is shortened rather than made the same as another
+  prefix.assign(std::string_view{prefix.view()}.substr(0, Name::kMaxLength - 6));
+  // More tries than there can be objects, from wherever the counting starts
+  const std::size_t first = (hint == nullptr) ? 1 : std::max<std::size_t>(*hint, 1);
+  for (std::size_t n = first; n <= first + level::kMaxGameObjects; ++n)
   {
     name.assign(format<Name::capacity() + 8>("%s_%zu", prefix.c_str(), n));
     if (find_game_object(project, kind, name.view()) == kNoGameObject)
     {
+      if (hint != nullptr)
+      {
+        *hint = n + 1;
+      }
       break;
     }
   }
   return name;
 }
 
-std::size_t add_game_object(Project& project, const GameObject& object)
+std::size_t add_game_object(Project& project, const GameObject& object, bool index_carrying)
 {
   if (
     object.name.empty() or project.game_objects.size() >= level::kMaxGameObjects or
@@ -156,39 +361,63 @@ std::size_t add_game_object(Project& project, const GameObject& object)
   {
     return kNoGameObject;
   }
-  project.game_objects.push_back(object);
-  return project.game_objects.size() - 1;
+  // By value, since it may be one of those about to move
+  const GameObject added = object;
+  // What a vector grows out of is not given back to the arena, so it doubles
+  if (const std::size_t room = project.game_objects.capacity(); project.game_objects.size() == room and
+      !make_room(project, std::min<std::size_t>(std::max<std::size_t>(room * 2, 256), level::kMaxGameObjects)))
+  {
+    return kNoGameObject;
+  }
+  project.game_objects.push_back(added);
+  const std::size_t at = project.game_objects.size() - 1;
+  GameObjectIndex& index = project.game_object_index;
+  if (index.slots.size() < project.game_objects.size() * 2)
+  {
+    index_names(project, project.game_objects.size());
+  }
+  else
+  {
+    index.slots[name_slot(project, added.kind, added.name.view())] = static_cast<std::uint32_t>(at + 1);
+  }
+  index.carrier.push_back(kNobody);
+  index.carriers.push_back(0);
+  // Nothing to work out for one that carries nothing, unless it is what some slot has been naming
+  if (index_carrying and added.kind == GameObjectKind::kObject and (added.equipment_count > 0 or index.dangling > 0))
+  {
+    project::index_carrying(project);
+  }
+  return at;
+}
+
+bool reserve_game_objects(Project& project, std::size_t count)
+{
+  const std::size_t wanted = project.game_objects.size() + count;
+  if (wanted > level::kMaxGameObjects)
+  {
+    return false;
+  }
+  if (wanted <= project.game_objects.capacity())
+  {
+    return true;
+  }
+  // A quarter over, so that placing the next one does not move them all again
+  return make_room(project, std::min(std::max<std::size_t>(wanted + wanted / 4, 256), level::kMaxGameObjects)) or
+    make_room(project, wanted);
 }
 
 void remove_game_object(Project& project, std::size_t index)
 {
-  if (index >= project.game_objects.size())
+  if (index < project.game_objects.size())
   {
-    return;
+    remove_where(project, [index](std::size_t i) { return i == index; });
   }
-  // By value, since the entry is about to go
-  const GameObject gone = project.game_objects[index];
-  if (gone.kind == GameObjectKind::kObject)
-  {
-    const GameObject at = project.game_objects[root_of(project, index)];
-    for (std::size_t i = 0; i < gone.equipment_count; ++i)
-    {
-      if (const std::size_t child = find_game_object(project, GameObjectKind::kObject, gone.equipment[i].view());
-          child != kNoGameObject)
-      {
-        place_at(project.game_objects[child], at);
-      }
-    }
-    for (GameObject& object : project.game_objects)
-    {
-      if (const std::size_t slot = slot_of(object, gone.name.view());
-          object.kind == GameObjectKind::kObject and slot < object.equipment_count)
-      {
-        level::erase_equipment(object, slot);
-      }
-    }
-  }
-  project.game_objects.erase(project.game_objects.begin() + static_cast<std::ptrdiff_t>(index));
+}
+
+std::size_t remove_game_objects(Project& project, const memory::Vector<std::uint8_t>& doomed)
+{
+  LVL_ASSERT_EQ(doomed.size(), project.game_objects.size());
+  return remove_where(project, [&doomed](std::size_t i) { return doomed[i] != 0; });
 }
 
 std::size_t duplicate_game_object(Project& project, std::size_t index)
@@ -200,12 +429,19 @@ std::size_t duplicate_game_object(Project& project, std::size_t index)
   const std::size_t before = project.game_objects.size();
   const GameObject at = project.game_objects[root_of(project, index)];
   std::size_t out = kNoGameObject;
-  if (!duplicate_tree(project, index, out, 0))
+  const bool copied = duplicate_tree(project, index, out, 0);
+  if (!copied)
   {
     // Half a copy is no use to anyone; the originals are all below these
     project.game_objects.erase(
       project.game_objects.begin() + static_cast<std::ptrdiff_t>(before), project.game_objects.end());
+    index_game_objects(project);
     return kNoGameObject;
+  }
+  if (at.kind == GameObjectKind::kObject)
+  {
+    // The copies were joined up after they were added
+    index_carrying(project);
   }
   place_at(project.game_objects[out], at);
   return out;
@@ -243,14 +479,23 @@ Status rename_game_object(Project& project, std::size_t index, std::string_view 
     {
       for (std::size_t i = 0; i < object.equipment_count; ++i)
       {
-        if (object.equipment[i] == old)
+        if (object.equipment[i] == old.view())
         {
-          object.equipment[i].assign(name);
+          object.equipment[i] = intern_text(project, name);
         }
       }
     }
   }
   project.game_objects[index].name.assign(name);
+  index_game_objects(project);
+  // A scatter profile names what it makes copies of, so a rename it did not follow would be a delete
+  for (ScatterObject& entry : project.scatter_objects)
+  {
+    if (entry.object == old and entry.kind == kind)
+    {
+      entry.object.assign(name);
+    }
+  }
   return Status::okay();
 }
 
@@ -274,16 +519,8 @@ std::size_t carrier_of(const Project& project, std::size_t index)
   {
     return kNoGameObject;
   }
-  const Name& name = project.game_objects[index].name;
-  for (std::size_t i = 0; i < project.game_objects.size(); ++i)
-  {
-    const GameObject& object = project.game_objects[i];
-    if (object.kind == GameObjectKind::kObject and slot_of(object, name.view()) < object.equipment_count)
-    {
-      return i;
-    }
-  }
-  return kNoGameObject;
+  const std::uint32_t carrier = project.game_object_index.carrier[index];
+  return (carrier == kNobody) ? kNoGameObject : carrier;
 }
 
 std::size_t root_of(const Project& project, std::size_t index)
@@ -360,7 +597,7 @@ Status can_equip(const Project& project, std::size_t carrier, std::size_t child)
 Status equip(Project& project, std::size_t carrier, std::size_t child, std::size_t slot)
 {
   LVL_RETURN_IF_ERROR(can_equip(project, carrier, child));
-  const Name name = project.game_objects[child].name;
+  const Text name = intern_text(project, project.game_objects[child].name.view());
   if (const std::size_t from = carrier_of(project, child); from != kNoGameObject)
   {
     GameObject& holder = project.game_objects[from];
@@ -372,8 +609,9 @@ Status equip(Project& project, std::size_t carrier, std::size_t child, std::size
       --slot;
     }
   }
-  const bool put = level::insert_equipment(project.game_objects[carrier], name.view(), slot);
+  const bool put = level::insert_equipment(project.game_objects[carrier], name, slot);
   LVL_ASSERT_TRUE(put) << "can_equip said there was room";
+  index_carrying(project);
   return Status::okay();
 }
 
@@ -387,6 +625,16 @@ void unequip(Project& project, std::size_t child)
   place_at(project.game_objects[child], project.game_objects[root_of(project, from)]);
   GameObject& holder = project.game_objects[from];
   level::erase_equipment(holder, slot_of(holder, project.game_objects[child].name.view()));
+  index_carrying(project);
+}
+
+void clear_equipment_slot(Project& project, std::size_t carrier, std::size_t slot)
+{
+  if (carrier < project.game_objects.size())
+  {
+    level::erase_equipment(project.game_objects[carrier], slot);
+    index_carrying(project);
+  }
 }
 
 RestSprite rest_sprite(const Project& project, const GameObject& object)
@@ -443,7 +691,7 @@ std::size_t adopt_animations(Project& project)
     }
     if (const std::size_t set = find_animation_set(project, name); set != kNoAnimationSet)
     {
-      object.animations.assign(project.animations[set].name.view());
+      object.animations = intern_text(project, project.animations[set].name.view());
       ++adopted;
     }
   }
@@ -478,16 +726,9 @@ FixedString<192> check_game_object(const Project& project, std::size_t index, st
     out.assign(format<192>("This project has no animation set named '%s'.", object.animations.c_str()));
     return out;
   }
-  std::size_t carriers = 0;
-  for (const GameObject& other : project.game_objects)
+  if (const unsigned carriers = project.game_object_index.carriers[index]; carriers > 1)
   {
-    carriers += static_cast<std::size_t>(
-      object.kind == GameObjectKind::kObject and other.kind == GameObjectKind::kObject and
-      slot_of(other, object.name.view()) < other.equipment_count);
-  }
-  if (carriers > 1)
-  {
-    out.assign(format<192>("%zu objects carry it, and only one can.", carriers));
+    out.assign(format<192>("%u objects carry it, and only one can.", carriers));
     return out;
   }
   for (std::size_t i = 0; i < object.equipment_count; ++i)

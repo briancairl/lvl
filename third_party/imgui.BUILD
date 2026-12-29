@@ -21,6 +21,9 @@ cc_library(
         "imstb_truetype.h",
     ],
     copts = ["-w"],
+    # 32-bit indices: a map zoomed out over thousands of objects is more than 64k vertices, and WebGL2
+    # has no base vertex to split them by, which is how the 16-bit default gets past that natively.
+    defines = ["ImDrawIdx=unsigned"],
     includes = ["."],
 )
 

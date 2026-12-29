@@ -19,16 +19,32 @@
 
 // C++ Standard Library
 #include <cstddef>
+#include <cstdint>
 #include <string_view>
 
 // LVL
 #include "lvl/core/fixed_string.hpp"
+#include "lvl/core/memory.hpp"
 #include "lvl/core/status.hpp"
 #include "lvl/level/game_object.hpp"
 #include "lvl/project/project.hpp"
 
 namespace lvl::project
 {
+
+/**
+ * @brief <code>text</code> as the project keeps it, which is one copy however often it is asked for
+ *
+ * Never taken out again, short of the project being reset: the strings of an object that has gone are
+ * nearly always another's as well.
+ */
+[[nodiscard]] Text intern_text(Project& project, std::string_view text);
+
+/// Whether there is memory left to keep another <code>size</code> characters, for text a file brings
+[[nodiscard]] bool can_intern_text(const Project& project, std::size_t size);
+
+/// Rebuilds <code>Project::game_object_index</code>, for whoever changed a name or a slot directly
+void index_game_objects(Project& project);
 
 /// Index of the game object of <code>kind</code> named <code>name</code>, or <code>level::kNoGameObject</code>
 ///
@@ -41,11 +57,21 @@ namespace lvl::project
  * A number already on the end of <code>base</code> is counted on from rather than added to, so
  * another "arrow_bundle_0" is "arrow_bundle_1".
  */
-[[nodiscard]] Name unique_game_object_name(const Project& project, level::GameObjectKind kind, std::string_view base);
+///
+/// <code>hint</code>, when given, is where the counting starts and is left at the number after the one
+/// used, so that naming thousands from one base does not count past all the earlier ones each time.
+[[nodiscard]] Name unique_game_object_name(
+  const Project& project,
+  level::GameObjectKind kind,
+  std::string_view base,
+  std::size_t* hint = nullptr);
 
 /// Adds <code>object</code>; its index, or <code>level::kNoGameObject</code> if it has no name, the
 /// name is taken, or the project is full
-std::size_t add_game_object(Project& project, const level::GameObject& object);
+///
+/// With <code>index_carrying</code> off, who carries what is not worked out: for a run of them, after which
+/// the caller does it once with <code>index_game_objects</code>.
+std::size_t add_game_object(Project& project, const level::GameObject& object, bool index_carrying = true);
 
 /**
  * @brief Removes game object <code>index</code>
@@ -55,17 +81,23 @@ std::size_t add_game_object(Project& project, const level::GameObject& object);
  */
 void remove_game_object(Project& project, std::size_t index);
 
+/// The same for every object whose entry in <code>doomed</code> is not 0, at once; returns how many went
+///
+/// <code>doomed</code> is parallel to the project's objects.
+std::size_t remove_game_objects(Project& project, const memory::Vector<std::uint8_t>& doomed);
+
 /**
  * @brief A copy of game object <code>index</code> and of everything it carries, under names of their own
  *
  * The things carried are copied because a thing is carried by one object at a time: a copy naming
- * the originals would be two objects holding one sword. The copy itself is carried by nobody. Returns
+ * the originals would be two objects holding one sword. The copy itself is carried by nobody, and
+ * starts where it is put: a marker it was to be moved to is the original's. Returns
  * its index, or <code>level::kNoGameObject</code> if the project has no room for all of them.
  */
 std::size_t duplicate_game_object(Project& project, std::size_t index);
 
 /**
- * @brief Renames game object <code>index</code>, and the equipment slot naming it
+ * @brief Renames game object <code>index</code>, and the equipment slot and scatter profiles naming it
  *
  * Refused for an empty name, one too long, and one another object of its kind has.
  */
@@ -102,6 +134,9 @@ Status equip(Project& project, std::size_t carrier, std::size_t child, std::size
 /// Takes object <code>child</code> from its carrier and leaves it where the carrier stands
 void unequip(Project& project, std::size_t child);
 
+/// Empties slot <code>slot</code> of object <code>carrier</code>, leaving what was in it where it is
+void clear_equipment_slot(Project& project, std::size_t carrier, std::size_t slot);
+
 /// What an object looks like standing still: a sequence, and how its animation set plays it
 struct RestSprite
 {
@@ -136,6 +171,10 @@ std::size_t adopt_animations(Project& project);
 /// <code>unsaved_level</code> is a level that is there without being a member yet, if there is one.
 [[nodiscard]] FixedString<192>
 check_game_object(const Project& project, std::size_t index, std::string_view unsaved_level = {});
+
+/// Makes room for <code>count</code> more objects at once, which costs less memory than growing into it;
+/// false if the project may not hold that many or there is no memory for them
+bool reserve_game_objects(Project& project, std::size_t count);
 
 /// Which of a file's objects <code>level::load_game_objects</code> brought in
 struct GameObjectImport

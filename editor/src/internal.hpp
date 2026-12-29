@@ -353,7 +353,8 @@ void sprite_window(App& app);
 void animation_window(App& app);
 
 /**
- * @name Game objects (View > Game objects) -- see game_objects.cpp
+ * @name Game objects (View > Game objects) -- see game_objects.cpp, game_object_list.cpp and
+ *       game_object_fields.cpp
  *
  * The commands the window, the viewport and the scripted session share, so that a click and a check
  * of it are one path. Each marks the project modified, since the objects are the project's.
@@ -364,6 +365,19 @@ void game_objects_window(App& app);
 /// The fields of game object <code>index</code>, in the Object properties window
 void game_object_fields(App& app, std::size_t index);
 
+/// The part of those that is what it carries, as a tree to rearrange
+void equipment_section(App& app, std::size_t index);
+
+/// The menu a right click on the selected object opens on the map, once <code>kMapMenu</code> is open
+inline constexpr const char* kMapMenu = "game_object_menu";
+void game_object_map_menu(App& app);
+
+/// Combos of the types gft has for a kind, and of the project's animation sets a kind can play; each
+/// keeps what it is given that is neither, in red
+bool game_object_type_combo(const char* label, level::GameObjectKind kind, Text& type);
+bool game_object_animations_combo(App& app, const char* label, level::GameObjectKind kind, Text& animations);
+bool light_fields(level::LightData& light);
+
 /// The name objects of the open level are assigned to: the member's, or the level's own until it is one
 [[nodiscard]] Name open_level_name(const App& app);
 
@@ -373,6 +387,14 @@ void select_game_object(App& app, std::size_t index);
 
 /// What is wrong with game object <code>index</code>, or an empty string
 [[nodiscard]] FixedString<192> game_object_problem(const App& app, std::size_t index);
+/// The same with <code>open_level_name</code> already looked up, for whoever asks about many
+[[nodiscard]] FixedString<192> game_object_problem(const App& app, std::size_t index, const Name& here);
+
+/// "RangedWeapon1" as "ranged_weapon1": what an object of a type is called until it is given a name
+[[nodiscard]] Name object_type_name(std::string_view type);
+
+/// Says that the project has no room for another object
+void report_full(App& app);
 
 /// Selects game object <code>index</code> and asks the viewport to center on it
 void center_view_on_object(App& app, std::size_t index);
@@ -380,6 +402,9 @@ void center_view_on_object(App& app, std::size_t index);
 /// Places another of <code>GameObjectWindow::prototype</code> in the open level, at a point in cells, and
 /// selects it; its index, or level::kNoGameObject if the project is full
 std::size_t place_game_object(App& app, float cell_x, float cell_y);
+
+/// Makes a new one in the middle of the view, selected and with its properties open
+std::size_t create_game_object(App& app, level::GameObjectKind kind, std::string_view type);
 
 /// Has the Object tool place more of what game object <code>index</code> is, without what it carries
 void place_more_like(App& app, std::size_t index);
@@ -393,11 +418,64 @@ bool rename_game_object(App& app, std::size_t index, std::string_view name);
 
 void request_delete_game_object(App& app, std::size_t index);
 
+/// Removes every object whose entry in <code>doomed</code> is not 0, keeping the selection on what it was on
+std::size_t remove_game_objects(App& app, const memory::Vector<std::uint8_t>& doomed);
+
+/// Which objects of a kind are filed in a folder, one byte each: those in the open level, or everywhere
+memory::Vector<std::uint8_t> group_members(
+  const App& app,
+  memory::Arena& arena,
+  level::GameObjectKind kind,
+  std::string_view group,
+  bool every_level,
+  std::size_t& count);
+void move_to_group(App& app, std::size_t index, std::string_view group);
+/// Refiles all of a folder's objects under another; returns how many
+std::size_t
+rename_group(App& app, level::GameObjectKind kind, std::string_view from, std::string_view to, bool every_level);
+
+/// Puts text being typed for an object into the project (see TextEdit)
+void commit_text_edit(App& app);
+
+/// Lets go of everything the editor holds that is of the project's objects, when the project is replaced
+void forget_game_objects(App& app);
+
+/// Makes object <code>index</code> an animation set of its own, a copy of set <code>copied</code> if there is one;
+/// its index, or project::kNoAnimationSet
+std::size_t give_animation_set(App& app, std::size_t index, std::size_t copied);
+
+/// Opens the Object animations window on a set
+void edit_animation_set(App& app, std::size_t set);
+
+/// Has every state of a static's animation set show one sequence
+void fill_static_animations(App& app, level::AnimationSet& set, const Name& sequence);
+
+/// Adds object <code>index</code> to the chosen scatter profile, making one if there is none, and shows it
+bool scatter_game_object(App& app, std::size_t index);
+
+/// The folder what a scatter profile stood on the map is filed in
+[[nodiscard]] FixedString<96> scatter_group(std::string_view profile);
+
+/// Whether an object stands in a level by itself, rather than being carried
+[[nodiscard]] bool stands_in(const project::Project& project, std::size_t index, const Name& level);
+
+/// Whether object <code>a</code> is drawn before <code>b</code>: furthest back first, and lights over it all
+[[nodiscard]] bool drawn_before(const project::Project& project, std::size_t a, std::size_t b);
+
+/// What an object looks like, worked out once a frame for all that look alike
+///
+/// Good until the next call. An editor with ten thousand trees asks this ten thousand times a frame.
+const ObjectLook& look_of(App& app, const level::GameObject& object);
+
+/// The ground an object stands on, about its position, in world pixels: what the game collides with, or
+/// all of its sprite where that has no such box
+[[nodiscard]] GroundBox ground_box(App& app, const level::GameObject& object);
+
 /// The topmost game object of the open level drawn over a point in cells, or level::kNoGameObject
 [[nodiscard]] std::size_t game_object_at(App& app, float cell_x, float cell_y);
 
-/// What stands in the open level, furthest back first as the game draws it, and the lights over it all
-memory::Vector<std::size_t> game_object_draw_order(const App& app, memory::Arena& arena);
+/// What stands in the open level and reaches the box of it between two cells, in <code>drawn_before</code> order
+memory::Vector<std::size_t> game_object_draw_order(App& app, memory::Arena& arena, ImVec2 lo, ImVec2 hi);
 
 /**
  * @brief Draws an object as the game first would, with the reach of its light
@@ -417,7 +495,7 @@ void draw_game_object(
   float alpha,
   ImU32 outline);
 
-/// The same still as an item <code>height</code> pixels square; blank where there is none
+/// The same still as an item <code>height</code> pixels square, or a mark for its kind where there is none
 void game_object_image(App& app, const level::GameObject& object, float height);
 
 /// Forgets which atlases the placed objects are drawn from, so that each is read again

@@ -2162,6 +2162,56 @@ TEST_F(Procgen, ScatterRefusesAPlacementWhoseEveryCellDoesNotFit)
   EXPECT_EQ(drawn(f.tiles), crowns * 4U);
 }
 
+TEST_F(Procgen, ScatterStandsFootprintsAmongTheGroups)
+{
+  Objects o{doc};
+  Field f{doc, Extents{40, 40}};
+  const ScatterObject objects[] = {object(0), ScatterObject{.footprint = {2, 1}}};
+  const procgen::Region taken[] = {{.x = 0, .y = 0, .width = 40, .height = 10}};
+  auto placements = memory::make_vector<ScatterPlacement>(doc);
+  placements.reserve(60);
+  // Every cell has a tile: that keeps the houses off, and is nothing to what stands on the ground
+  const ScatterMask mask{.only_empty = true, .occupied = taken, .occupied_count = 1};
+  const ScatterParams params{.count = 60, .spacing = 1, .attempts = 200};
+  const ScatterResult result =
+    scatter(o.tilesets, objects, 2, mask, params, 11, scratch, f.tiles.extents, &f.tiles, &placements);
+  ASSERT_EQ(placements.size(), result.placed);
+  std::size_t standing = 0;
+  auto room = memory::make_vector<int>(doc, f.tiles.extents.count(), 0);
+  for (const ScatterPlacement& p : placements)
+  {
+    const Extents size = (p.object == 0) ? Extents{2, 2} : Extents{2, 1};
+    standing += (p.object == 1) ? 1 : 0;
+    // Clear of the box that was taken by the spacing, and of each other
+    EXPECT_GE(p.y, 11);
+    for (int y = 0; y < size.height; ++y)
+    {
+      for (int x = 0; x < size.width; ++x)
+      {
+        ASSERT_TRUE(f.tiles.extents.contains(p.x + x, p.y + y));
+        EXPECT_EQ(room[f.tiles.extents.index(p.x + x, p.y + y)]++, 0);
+      }
+    }
+  }
+  EXPECT_GT(standing, 10U);
+  EXPECT_LT(standing, result.placed);
+  EXPECT_EQ(result.cells, (result.placed - standing) * 4U) << "what stands there writes no tile";
+  EXPECT_EQ(drawn(f.tiles), result.cells);
+
+  // With nothing but footprints there need be no tiles at all, and it is the same run for a seed
+  placements.clear();
+  auto again = memory::make_vector<ScatterPlacement>(doc);
+  again.reserve(60);
+  scatter(o.tilesets, objects + 1, 1, mask, params, 11, scratch, Extents{40, 40}, nullptr, &placements);
+  scatter(o.tilesets, objects + 1, 1, mask, params, 11, scratch, Extents{40, 40}, nullptr, &again);
+  ASSERT_EQ(placements.size(), 60U);
+  for (std::size_t i = 0; i < placements.size(); ++i)
+  {
+    EXPECT_EQ(placements[i].x, again[i].x);
+    EXPECT_EQ(placements[i].y, again[i].y);
+  }
+}
+
 TEST_F(Procgen, ScatterWeightsDecideTheShares)
 {
   Objects o{doc};

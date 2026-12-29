@@ -191,6 +191,30 @@ bool sequence_combo(App& app, const char* label, Name& frames)
   return changed;
 }
 
+void edit_animation_set(App& app, std::size_t set)
+{
+  app.animation.open = true;
+  app.animation.set = set;
+  app.animation.action = 0;
+  app.animation.direction = 0;
+  ImGui::SetWindowFocus("Object animations");
+}
+
+void fill_static_animations(App& app, AnimationSet& set, const Name& sequence)
+{
+  for (const std::string_view state : kActivityNames)
+  {
+    AnimationEntry entry;
+    if (const std::size_t at = find_binding(set, state, {}); at != kNoBinding)
+    {
+      entry = set.bindings[at].entry;
+    }
+    entry.frames = sequence;
+    set_binding(set, state, {}, entry);
+  }
+  app.project_modified = true;
+}
+
 void fill_animation_row(App& app, AnimationSet& set, std::size_t row, bool whole_grid)
 {
   AnimationWindow& w = app.animation;
@@ -351,6 +375,7 @@ void animation_window(App& app)
   {
     ImGui::TextDisabled("Named after the file it will be written to.");
     input_text("Name", w.fill_stem);
+    ImGui::Combo("Kind", &w.new_kind, "object (action x direction)\0static (activity states)\0");
     const bool taken = project::find_animation_set(pr, w.fill_stem.view()) != project::kNoAnimationSet;
     if (taken)
     {
@@ -366,7 +391,8 @@ void animation_window(App& app)
       }
       else
       {
-        w.set = added;
+        pr.animations[added].kind = (w.new_kind == 1) ? AnimationKind::kStatic : AnimationKind::kObject;
+        edit_animation_set(app, added);
         app.project_modified = true;
       }
       w.fill_stem.clear();
@@ -444,6 +470,18 @@ void animation_window(App& app)
       ImGui::SameLine();
       ImGui::TextDisabled("bound %zu, %zu named nothing", w.filled, w.fill_missing);
     }
+  }
+
+  else
+  {
+    // Most of what stands about never changes, so one sequence is usually all there is to say
+    Name every;
+    ImGui::SetNextItemWidth(220.0F);
+    if (sequence_combo(app, "In every state", every) and !every.empty())
+    {
+      fill_static_animations(app, set, every);
+    }
+    ImGui::SetItemTooltip("Plays one sequence in all five states, as scenery does");
   }
 
   // ----------------------------------------------------------------------------------------------

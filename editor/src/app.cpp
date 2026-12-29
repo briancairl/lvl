@@ -51,8 +51,8 @@ void reserve_memory(App& app)
   memory::push(m.root, m.documents[0], total / 100 * 15, "document-a");
   memory::push(m.root, m.documents[1], total / 100 * 15, "document-b");
   // The catalogs, seasons, tilesets and rule sets the levels share (paired like the documents)
-  memory::push(m.root, m.projects[0], total / 100 * 3, "project-a");
-  memory::push(m.root, m.projects[1], total / 100 * 3, "project-b");
+  memory::push(m.root, m.projects[0], total / 100 * 4, "project-a");
+  memory::push(m.root, m.projects[1], total / 100 * 4, "project-b");
   memory::push(m.root, m.assets[0], total / 100 * 7, "assets-a");
   memory::push(m.root, m.assets[1], total / 100 * 7, "assets-b");
   memory::push(m.root, m.undo, total / 100 * 8, "undo");
@@ -472,7 +472,7 @@ void finish_job(App& app)
             app.sprite.sheet = 0;
             app.sprite.sequence = 0;
             app.animation.set = 0;
-            app.game_object.selected = level::kNoGameObject;
+            forget_game_objects(app);
           }
           // The run decodes on a standalone file whatever was asked for, since such a file replaces
           // the project's tilesets; this has to follow it
@@ -6249,6 +6249,182 @@ void smoke(App& app)
     file_action(app, FileAction::kSaveProjectAs, app.project_path.c_str());
     break;
   }
+  case 120: {
+    // A static made from the window: in the middle of the view, selected, and given a picture by choosing
+    // one sequence, which is all a tree has to say
+    project::Project& pr = *app.project;
+    Name still;
+    for (const level::SpriteSheet& sheet : pr.sprites)
+    {
+      still = (still.empty() and !sheet.sequences.empty()) ? sheet.sequences.front().name : still;
+    }
+    app.project_modified = false;
+    const std::size_t tree = create_game_object(app, level::GameObjectKind::kStatic, "Basic");
+    if (
+      still.empty() or tree == level::kNoGameObject or selected_game_object(app) != tree or !app.properties_window or
+      !app.project_modified or !rename_game_object(app, tree, "smoke_tree"))
+    {
+      report(app, Status::error("the window did not make a static, select it and open its properties"));
+      break;
+    }
+    const std::size_t set = give_animation_set(app, tree, project::kNoAnimationSet);
+    if (set == project::kNoAnimationSet or pr.animations[set].kind != level::AnimationKind::kStatic)
+    {
+      report(app, Status::error("a static was not given an animation set of the kind it plays"));
+      break;
+    }
+    fill_static_animations(app, pr.animations[set], still);
+    if (
+      pr.animations[set].bindings.size() != level::kActivityNames.size() or
+      !project::rest_sprite(pr, pr.game_objects[tree]).found() or !game_object_problem(app, tree).empty())
+    {
+      report(app, Status::error("a static showing one sequence in every state has no sprite to draw"));
+    }
+    // A clone looks the same and is its own, and then has a set of its own to change
+    const std::size_t clone = duplicate_game_object(app, tree);
+    if (
+      clone == level::kNoGameObject or pr.game_objects[clone].name != std::string_view{"smoke_tree_1"} or
+      pr.game_objects[clone].animations != pr.game_objects[tree].animations)
+    {
+      report(app, Status::error("cloning a static did not make another that looks like it"));
+      break;
+    }
+    const std::size_t own = give_animation_set(app, clone, set);
+    if (
+      own == project::kNoAnimationSet or own == set or
+      pr.game_objects[clone].animations == pr.game_objects[tree].animations or
+      pr.animations[own].bindings.size() != pr.animations[set].bindings.size())
+    {
+      report(app, Status::error("a clone was not given a copy of the animations it shared"));
+    }
+    // Text being typed is the object's once anything needs it
+    app.game_object.text.object = clone;
+    app.game_object.text.field = &level::GameObject::label;
+    app.game_object.text.text = "typed";
+    move_to_group(app, tree, "smoke woods");
+    move_to_group(app, clone, "smoke woods");
+    remove_game_objects(app, memory::make_vector<std::uint8_t>(app.memory.frame, pr.game_objects.size()));
+    if (pr.game_objects[clone].label != std::string_view{"typed"})
+    {
+      report(app, Status::error("text being typed for an object was not kept"));
+    }
+    rename_group(app, level::GameObjectKind::kStatic, "smoke woods", "smoke_grove", false);
+    // Selected from elsewhere, its folder is to open and its row to come into view
+    app.game_object.all_levels = false;
+    app.game_object.open = true;
+    app.game_object.filter.clear();
+    app.game_object.shown = level::kNoGameObject;
+    select_game_object(app, clone);
+    ImGui::SetWindowFocus("Game objects");
+    break;
+  }
+  case 121: {
+    // The menu a right click on the map opens, which is the listing's
+    ImGuiWindow* const map = ImGui::FindWindowByName("Viewport");
+    ImGui::SetWindowFocus("Viewport");
+    ImGui::OpenPopupEx(map->GetID(kMapMenu));
+    break;
+  }
+  case 122:
+    break;
+  case 123: {
+    project::Project& pr = *app.project;
+    const ImGuiWindow* const map = ImGui::FindWindowByName("Viewport");
+    if (app.game_object.shown != selected_game_object(app) or app.game_object.rows < 5)
+    {
+      report(app, Status::error("the Game objects window did not list what is in the level"));
+    }
+    if (!map->Active)
+    {
+      report(app, Status::error("the viewport is not on screen to open a menu over"));
+    }
+    if (!ImGui::IsPopupOpen(0U, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel))
+    {
+      report(app, Status::error("the menu of an object on the map did not stay open"));
+    }
+    ImGui::ClosePopupToLevel(0, false);
+
+    // Scattered: copies of the static stood all over the level, filed together, and moved about rather than
+    // added to when it is run again
+    const std::size_t tree = project::find_game_object(pr, level::GameObjectKind::kStatic, "smoke_tree");
+    Generators& g = app.generators;
+    const std::size_t before = pr.scatter.size();
+    const std::size_t profile = project::add_scatter(pr, "smoke_forest");
+    g.scatter_profile = profile;
+    if (profile != before or !scatter_game_object(app, tree) or pr.scatter[profile].count != 1)
+    {
+      report(app, Status::error("an object could not be added to a scatter profile"));
+      break;
+    }
+    project::ScatterSettings& st = pr.scatter[profile].settings;
+    st.count = 60;
+    st.spacing = 1;
+    st.region = false;
+    st.use_collision = false;
+    const std::size_t had = pr.game_objects.size();
+    apply_scatter(app);
+    const std::size_t stood = g.scatter_stood;
+    const FixedString<96> group = scatter_group("smoke_forest");
+    std::size_t filed = 0;
+    float x = 0.0F;
+    for (const level::GameObject& object : pr.game_objects)
+    {
+      if (object.group == group)
+      {
+        ++filed;
+        x += object.x;
+        if (object.level != open_level_name(app) or object.animations != pr.game_objects[tree].animations)
+        {
+          report(app, Status::error("a scattered copy is not a copy, or is not in the open level"));
+          break;
+        }
+      }
+    }
+    if (stood < 10 or filed != stood or pr.game_objects.size() != had + stood)
+    {
+      report(app, Status::error("scattering a static stood %zu copies and filed %zu", stood, filed));
+    }
+    apply_scatter(app);
+    float again = 0.0F;
+    for (const level::GameObject& object : pr.game_objects)
+    {
+      again += (object.group == group) ? object.x : 0.0F;
+    }
+    if (g.scatter_replaced != stood or pr.game_objects.size() != had + g.scatter_stood or again != x)
+    {
+      report(app, Status::error("scattering again did not put the same copies in the place of the last"));
+    }
+    // Read back from the file they were written to, every one of them replaces itself
+    file_action(app, FileAction::kSaveProjectAs, app.project_path.c_str());
+    file_action(app, FileAction::kLoadObjects, "smoke_project/objects/objects.json");
+    if (pr.game_objects.size() != had + stood)
+    {
+      report(app, Status::error("the scattered copies did not read back as they were written"));
+    }
+    app.pending_delete = PendingDelete{
+      .kind = DeleteKind::kGameObjectGroup, .index = static_cast<std::size_t>(level::GameObjectKind::kStatic)};
+    app.pending_delete.group = project::intern_text(pr, group.view());
+    app.pending_delete.confirmed = true;
+    app.smoke_check.assets = had;
+    break;
+  }
+  case 124: {
+    project::Project& pr = *app.project;
+    if (pr.game_objects.size() != app.smoke_check.assets)
+    {
+      report(app, Status::error("deleting a folder of objects did not remove what is in it and nothing else"));
+    }
+    const std::size_t clone = project::find_game_object(pr, level::GameObjectKind::kStatic, "smoke_tree_1");
+    if (clone == level::kNoGameObject or pr.game_objects[clone].group != std::string_view{"smoke_grove"})
+    {
+      report(app, Status::error("renaming a folder of objects did not refile what is in it"));
+    }
+    app.game_object.open = false;
+    app.properties_window = false;
+    app.animation.open = false;
+    file_action(app, FileAction::kSaveProjectAs, app.project_path.c_str());
+    break;
+  }
   default:
     // Finish through "Save and quit": the editor exits once the save succeeds
     LVL_LOG_INFO() << "Smoke test complete";
@@ -6260,7 +6436,7 @@ void smoke(App& app)
           project::find_game_object(*app.project, level::GameObjectKind::kObject, "smoke_lamp_1");
         lamp != level::kNoGameObject)
     {
-      app.project->game_objects[lamp].label.assign("labelled on the way out");
+      app.project->game_objects[lamp].label = "labelled on the way out";
       app.project_modified = true;
     }
     save_and_exit(app);
@@ -6284,6 +6460,7 @@ void dock_layout(ImGuiID dockspace)
   ImGui::DockBuilderDockWindow("Layers", left);
   ImGui::DockBuilderDockWindow("Mini-preview", left_bottom);
   ImGui::DockBuilderDockWindow("Objects & paths", left_bottom);
+  ImGui::DockBuilderDockWindow("Game objects", left_bottom);
   ImGui::DockBuilderDockWindow("Tilesets", right);
   ImGui::DockBuilderDockWindow("Tile groups", right_bottom);
   ImGui::DockBuilderDockWindow("Sprite sheets", right_bottom);
@@ -6353,7 +6530,7 @@ void new_level(App& app, const level::Settings& settings)
   app.sprite.sheet = 0;
   app.sprite.sequence = 0;
   app.animation.set = 0;
-  app.game_object.selected = level::kNoGameObject;
+  forget_game_objects(app);
   level::create_default(*app.level, settings);
   app.undo.clear();
   app.path.clear();
@@ -6744,6 +6921,8 @@ bool info_header(const char* label, const char* text)
 
 void file_action(App& app, FileAction action, const char* path)
 {
+  // Whatever is about to be written is to have what is on the screen in it
+  commit_text_edit(app);
   // Small files are handled synchronously; level load/save and exports run as jobs
   JobMemory& jm = job_memory(app);
   // True if it worked, for the callers that go on to start a job only then. A bool rather than the
@@ -6787,7 +6966,7 @@ void file_action(App& app, FileAction action, const char* path)
       app.sprite.sheet = 0;
       app.sprite.sequence = 0;
       app.animation.set = 0;
-      app.game_object.selected = level::kNoGameObject;
+      forget_game_objects(app);
       remember_recent_file(app, app.project_path.view());
       invalidate_view(app);
       return s;

@@ -8,6 +8,7 @@
  */
 
 // C++ Standard Library
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -36,8 +37,8 @@ struct Fixture
 {
   Fixture()
   {
-    memory::create(root, 32UL << 20, "test");
-    memory::push(root, project_arena, 12UL << 20, "project");
+    memory::create(root, 48UL << 20, "test");
+    memory::push(root, project_arena, 24UL << 20, "project");
     memory::push(root, worker.json, 4UL << 20, "io-json");
     memory::push(root, worker.scratch, 4UL << 20, "io-scratch");
     memory::push(root, shared, "io-shared");
@@ -236,7 +237,15 @@ TEST(GameObjects, RenamingAndRemovingKeepWhatNamesThem)
   ASSERT_TRUE(project::equip(p, player, bow).ok);
   ASSERT_TRUE(project::equip(p, bow, arrows).ok);
 
+  // A scatter profile names what it copies, and a static of the same name is something else
+  const std::size_t profile = project::add_scatter(p, "armoury");
+  ASSERT_TRUE(
+    project::add_scatter_object(p, profile, {.object = "bow", .kind = GameObjectKind::kObject}) and
+    project::add_scatter_object(p, profile, {.object = "bow", .kind = GameObjectKind::kStatic}));
+
   ASSERT_TRUE(project::rename_game_object(p, bow, "longbow").ok);
+  EXPECT_EQ(p.scatter_objects[0].object.view(), "longbow");
+  EXPECT_EQ(p.scatter_objects[1].object.view(), "bow");
   EXPECT_EQ(p.game_objects[player].equipment[0].view(), "longbow");
   EXPECT_FALSE(project::rename_game_object(p, bow, "arrows").ok);
   EXPECT_FALSE(project::rename_game_object(p, bow, "").ok);
@@ -282,6 +291,7 @@ TEST(GameObjects, SaysWhatIsWrong)
   p.game_objects[bow].animations = "assets/animation/bow.json";
   EXPECT_TRUE(project::check_game_object(p, bow).empty());
   level::insert_equipment(p.game_objects[bow], "ghost");
+  project::index_game_objects(p);
   EXPECT_NE(project::check_game_object(p, bow).view().find("ghost"), std::string_view::npos);
   p.game_objects[bow].type = "Blunderbuss";
   EXPECT_NE(project::check_game_object(p, bow).view().find("Blunderbuss"), std::string_view::npos);
@@ -294,6 +304,7 @@ TEST(GameObjects, SaysWhatIsWrong)
     level::insert_equipment(p.game_objects[x], "y");
     level::insert_equipment(p.game_objects[y], "x");
   }
+  project::index_game_objects(p);
   EXPECT_EQ(project::equipment_slots(p, x), 3U);
   EXPECT_EQ(project::root_of(p, x), x);
   EXPECT_FALSE(project::can_equip(p, x, y).ok);
@@ -392,7 +403,7 @@ TEST(GameObjects, ReadsTheGamesOwnConfigAndWritesItBack)
   EXPECT_FLOAT_EQ(player.speed->fast_speed, 3.0F);
   ASSERT_EQ(player.equipment_count, 1);
   // What this build has no field for is still there
-  EXPECT_EQ(player.extra, R"({"charm":{"level":3}})");
+  EXPECT_EQ(player.extra.view(), R"({"charm":{"level":3}})");
 
   const level::GameObject& bow = p.game_objects[find(p, "bow")];
   // Carried, so it is written where its carrier is
@@ -401,7 +412,7 @@ TEST(GameObjects, ReadsTheGamesOwnConfigAndWritesItBack)
   const level::GameObject& wisp = p.game_objects[find(p, "wisp")];
   EXPECT_EQ(wisp.type.view(), "Spirit");
   EXPECT_EQ(wisp.level.view(), "nowhere");
-  EXPECT_EQ(wisp.extra, R"({"animations":{"preview":"inline"}})");
+  EXPECT_EQ(wisp.extra.view(), R"({"animations":{"preview":"inline"}})");
 
   const std::size_t at = project::find_game_object(p, GameObjectKind::kStatic, "door");
   ASSERT_NE(at, kNoGameObject);
@@ -439,7 +450,15 @@ TEST(GameObjects, AFileThatIsWrongLeavesTheProjectAlone)
         R"({"objects": {"lamp": {"type": "Player"}, "odd": {"health": {"value": -1.0, "total": 1}}}})",
         R"({"objects": {"lamp": {"type": "Player"}, "odd": {"attributes": {"bonus_equipment_slots": 300}}}})",
         R"({"objects": {"lamp": {"type": "Player"}}, "statics": {"": {}}})",
-        R"({"objects": {"lamp": {"type": "Player"}, "odd": {"equipment": [1]}}})"})
+        R"({"objects": {"lamp": {"type": "Player"}, "odd": {"equipment": [1]}}})",
+        R"({"objects": {"lamp": {"type": "Player"}, "odd": {"label": 1}}})",
+        R"({"objects": {"lamp": {"type": "Player"}}, "statics": {"tree": {"x": tru}}})",
+        R"({"objects": {"lamp": {"type": "Player"}, "odd": {}})",
+        R"({"objects": {"lamp": {"type": "Player"} "odd": {}}})",
+        R"({"objects": {"lamp": {"type": "Player"}, }})",
+        R"({"objects": {"lamp": {"type": "Player"}}} more)",
+        R"({"objects": {"lamp": {"type": "Player"}, "odd": {"label": "never closed}}})",
+        ""})
   {
     write_text(file, text);
     project::GameObjectImport in;
@@ -466,4 +485,133 @@ TEST(GameObjects, AProjectWithNoneGainsNoFileAndNoKey)
   ASSERT_TRUE(project::save_project(manifest.c_str(), p, f.ctx).ok);
   ASSERT_TRUE(project::load_project(manifest.c_str(), p, f.ctx).ok);
   EXPECT_TRUE(p.game_objects.empty());
+}
+
+TEST(GameObjects, SharesTheTextTheyHaveInCommon)
+{
+  Fixture f;
+  project::Project p{f.project_arena};
+  std::string words = "oak";
+  const Text first = project::intern_text(p, words);
+  words = "gone";
+  EXPECT_EQ(first.view(), "oak");
+  EXPECT_EQ(project::intern_text(p, std::string{"oak"}).c_str(), first.c_str());
+  EXPECT_TRUE(project::intern_text(p, "").empty());
+  // Through several growths of the table, each is still the one it was
+  for (int i = 0; i < 2000; ++i)
+  {
+    EXPECT_EQ(project::intern_text(p, "t" + std::to_string(i)).view(), "t" + std::to_string(i));
+  }
+  EXPECT_EQ(project::intern_text(p, "oak").c_str(), first.c_str());
+  EXPECT_EQ(p.texts.count, 2001U);
+}
+
+TEST(GameObjects, SomethingMissingIsCarriedOnceItIsThere)
+{
+  Fixture f;
+  project::Project p{f.project_arena};
+  const std::size_t bow = add(p, GameObjectKind::kObject, "bow", "RangedWeapon1");
+  level::insert_equipment(p.game_objects[bow], "arrows");
+  project::index_game_objects(p);
+  EXPECT_EQ(p.game_object_index.dangling, 1U);
+  // Not the static of that name, which is another table's
+  add(p, GameObjectKind::kStatic, "arrows", "Basic");
+  EXPECT_EQ(p.game_object_index.dangling, 1U);
+  const std::size_t arrows = add(p, GameObjectKind::kObject, "arrows", "RangedWeapon1Ammo");
+  EXPECT_EQ(project::carrier_of(p, arrows), bow);
+  EXPECT_EQ(p.game_object_index.dangling, 0U);
+  level::insert_equipment(p.game_objects[bow], "ghost");
+  project::index_game_objects(p);
+  project::clear_equipment_slot(p, bow, 1);
+  EXPECT_EQ(p.game_objects[bow].equipment_count, 1);
+  EXPECT_EQ(p.game_object_index.dangling, 0U);
+}
+
+TEST(GameObjects, RemovesManyAtOnce)
+{
+  Fixture f;
+  project::Project p{f.project_arena};
+  const std::size_t player = add(p, GameObjectKind::kObject, "player", "Player", "forest");
+  const std::size_t pack = add(p, GameObjectKind::kObject, "quiver", "RangedWeapon1", "cave");
+  const std::size_t arrows = add(p, GameObjectKind::kObject, "arrows", "RangedWeapon1Ammo", "cave");
+  const std::size_t lamp = add(p, GameObjectKind::kObject, "lamp", "Item", "cave");
+  add(p, GameObjectKind::kStatic, "tree", "Basic", "forest");
+  p.game_objects[player].x = 9.0F;
+  ASSERT_TRUE(project::equip(p, player, pack).ok);
+  ASSERT_TRUE(project::equip(p, player, lamp).ok);
+  ASSERT_TRUE(project::equip(p, pack, arrows).ok);
+  auto doomed = memory::make_vector<std::uint8_t>(f.project_arena, p.game_objects.size());
+  doomed[pack] = 1;
+  doomed[4] = 1;
+  EXPECT_EQ(project::remove_game_objects(p, doomed), 2U);
+  ASSERT_EQ(p.game_objects.size(), 3U);
+  // What was in the quiver is at the player's feet, and the lamp is still in their hand
+  EXPECT_FLOAT_EQ(p.game_objects[find(p, "arrows")].x, 9.0F);
+  EXPECT_EQ(p.game_objects[find(p, "arrows")].level.view(), "forest");
+  EXPECT_EQ(project::carrier_of(p, find(p, "arrows")), kNoGameObject);
+  EXPECT_EQ(project::carrier_of(p, find(p, "lamp")), find(p, "player"));
+  ASSERT_EQ(p.game_objects[find(p, "player")].equipment_count, 1);
+}
+
+TEST(GameObjects, ACopyDoesNotStartAtTheOriginalsMarker)
+{
+  Fixture f;
+  project::Project p{f.project_arena};
+  const std::size_t tree = add(p, GameObjectKind::kStatic, "oak", "Basic");
+  p.game_objects[tree].spawn = "door";
+  p.game_objects[tree].animations = "oak";
+  p.game_objects[tree].group = "trees";
+  const std::size_t copy = project::duplicate_game_object(p, tree);
+  ASSERT_NE(copy, kNoGameObject);
+  EXPECT_EQ(p.game_objects[copy].name.view(), "oak_1");
+  EXPECT_TRUE(p.game_objects[copy].spawn.empty());
+  EXPECT_EQ(p.game_objects[copy].animations.view(), "oak");
+  EXPECT_EQ(p.game_objects[copy].group.view(), "trees");
+}
+
+TEST(GameObjects, AForestIsReadAndWrittenALineATree)
+{
+  const std::string root = temp_dir("lvl-game-objects-many");
+  const std::string file = root + "/objects.json";
+  std::string written;
+  {
+    Fixture f;
+    project::Project p{f.project_arena};
+    std::size_t hint = 1;
+    for (std::size_t i = 0; i < level::kMaxGameObjects; ++i)
+    {
+      level::GameObject tree = level::make_game_object(GameObjectKind::kStatic);
+      tree.name = project::unique_game_object_name(p, GameObjectKind::kStatic, "oak", &hint);
+      tree.level = "forest";
+      tree.animations = "oak";
+      tree.group = "trees";
+      tree.x = static_cast<float>(i);
+      ASSERT_EQ(project::add_game_object(p, tree), i);
+    }
+    EXPECT_EQ(add(p, GameObjectKind::kLight, "torch", ""), kNoGameObject) << "it is full";
+    EXPECT_EQ(project::duplicate_game_object(p, 3), kNoGameObject);
+    EXPECT_EQ(p.game_objects.size(), level::kMaxGameObjects);
+    ASSERT_TRUE(level::save_game_objects(file.c_str(), p, f.ctx).ok);
+    written = read_text(file);
+    // One line for each, and the braces around them
+    EXPECT_EQ(static_cast<std::size_t>(std::count(written.begin(), written.end(), '\n')), level::kMaxGameObjects + 5);
+  }
+  Fixture f;
+  project::Project p{f.project_arena};
+  project::GameObjectImport in;
+  const Status s = level::load_game_objects(file.c_str(), p, f.ctx, in);
+  ASSERT_TRUE(s.ok) << s.message;
+  EXPECT_EQ(in.added, level::kMaxGameObjects);
+  const std::size_t last = project::find_game_object(p, GameObjectKind::kStatic, "oak_16383");
+  ASSERT_NE(last, kNoGameObject);
+  EXPECT_FLOAT_EQ(p.game_objects[last].x, 16383.0F);
+  EXPECT_EQ(p.game_objects[last].group.view(), "trees");
+  EXPECT_EQ(p.game_objects[last].animations.c_str(), p.game_objects[0].animations.c_str());
+  ASSERT_TRUE(level::save_game_objects(file.c_str(), p, f.ctx).ok);
+  EXPECT_EQ(read_text(file), written);
+
+  // One too many is refused with nothing brought in
+  write_text(file, R"({"statics": {"one_more": {}}})");
+  EXPECT_FALSE(level::load_game_objects(file.c_str(), p, f.ctx, in).ok);
+  EXPECT_EQ(p.game_objects.size(), level::kMaxGameObjects);
 }

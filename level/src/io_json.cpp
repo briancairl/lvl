@@ -1639,13 +1639,25 @@ void save_scatter_profile(Json& j, const project::Project& project, const projec
   }
   json::write(j, "only_empty", st.only_empty);
   json::write(j, "region", st.region);
+  if (!st.jitter)
+  {
+    json::write(j, "jitter", st.jitter);
+  }
   Json objects = Json::array();
   const project::ScatterObject* entries = project::objects_of(project, profile);
   for (std::uint32_t i = 0; entries != nullptr and i < profile.count; ++i)
   {
     Json object = Json::object();
-    json::write(object, "tileset", entries[i].tileset);
-    json::write(object, "group", entries[i].group);
+    if (entries[i].is_game_object())
+    {
+      json::write(object, "object", entries[i].object);
+      json::write(object, "kind", entries[i].kind);
+    }
+    else
+    {
+      json::write(object, "tileset", entries[i].tileset);
+      json::write(object, "group", entries[i].group);
+    }
     json::write(object, "weight", entries[i].weight);
     objects.push_back(std::move(object));
   }
@@ -1685,6 +1697,7 @@ bool load_scatter_profile(json::Reader& r, const Json& j, project::Project& proj
   }
   r.get_optional(j, "only_empty", st.only_empty);
   r.get_optional(j, "region", st.region);
+  r.get_optional(j, "jitter", st.jitter);
   if (!r.ok())
   {
     return false;
@@ -1701,8 +1714,16 @@ bool load_scatter_profile(json::Reader& r, const Json& j, project::Project& proj
   for (const auto& entry : *objects)
   {
     project::ScatterObject object;
-    r.get(entry, "tileset", object.tileset);
-    r.get(entry, "group", object.group);
+    if (entry.is_object() and entry.contains("object"))
+    {
+      r.get(entry, "object", object.object);
+      r.get_optional(entry, "kind", object.kind);
+    }
+    else
+    {
+      r.get(entry, "tileset", object.tileset);
+      r.get(entry, "group", object.group);
+    }
     r.get_optional(entry, "weight", object.weight);
     if (!r.ok())
     {

@@ -17,6 +17,11 @@ namespace lvl
  * rather than beside the other objects, because the block is positional and putting them where they
  * belong by kind would move every byte after them -- so a 0.4 file simply has none.
  *
+ * 0.18 is the version game objects could be scattered in: a scatter profile's entries may name one of
+ * the project's game objects instead of a tile group, and say whether the copies are set off the grid.
+ * In binary both are appended, so a 0.17 profile places tile groups and nothing else, as it did. An
+ * object may also be filed in a "group", which is a key of its own in a JSON file and nothing to the game.
+ *
  * 0.17 is the version game objects came in: the characters, items, statics and lights of a project's
  * levels, authored here and written to one file in gft's own shape, which the manifest names under
  * an optional "objects" key. No level file and no binary block changed. The version is what keeps an
@@ -99,7 +104,7 @@ namespace lvl
  * happening quietly. Every 0.1 file still loads: it carries them, as they all did.
  */
 inline constexpr int kVersionMajor = 0;
-inline constexpr int kVersionMinor = 17;
+inline constexpr int kVersionMinor = 18;
 inline constexpr int kVersionPatch = 0;
 
 /// Packed version number: <code>major * 10000 + minor * 100 + patch</code>

@@ -14,6 +14,7 @@ cc_library(
     name = "types",
     hdrs = [
         "include/lvl/core/fixed_string.hpp",
+        "include/lvl/core/text.hpp",
         "include/lvl/core/visitor.hpp",
     ],
     strip_include_prefix = "include",

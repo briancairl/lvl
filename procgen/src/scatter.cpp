@@ -26,6 +26,16 @@ struct Resolved
   const TileGroup* group = nullptr;
   TileSetId id = kNoTileSet;
   float weight = 0.0F;
+  /// Place in the caller's list
+  std::uint32_t source = 0;
+  /// Cells it covers: its group's, or the footprint it was given (and then there is no group)
+  Extents size = {0, 0};
+
+  /// Whether it is there at all at a cell of its box, which a group with a hole is not
+  [[nodiscard]] bool solid(int x, int y) const
+  {
+    return group == nullptr or group_cell(*tileset, *group, x, y) != kNoTileIndex;
+  }
 };
 
 /// The region, clamped to the grid
@@ -49,7 +59,7 @@ Bounds bounds_of(const ScatterMask& mask, Extents e)
 
 }  // namespace
 
-ScatterResult scatter_groups(
+ScatterResult scatter(
   const TileSets& tilesets,
   const ScatterObject* objects,
   std::size_t object_count,
@@ -57,10 +67,11 @@ ScatterResult scatter_groups(
   const ScatterParams& params,
   std::uint64_t seed,
   memory::Arena& scratch,
-  Grid<TileRef>& out)
+  Extents e,
+  Grid<TileRef>* tiles,
+  memory::Vector<ScatterPlacement>* placements)
 {
   ScatterResult result;
-  const Extents e = out.extents;
   if (objects == nullptr or object_count == 0 or e.count() == 0 or params.count <= 0)
   {
     return result;
@@ -70,6 +81,12 @@ ScatterResult scatter_groups(
   LVL_ASSERT_TRUE(mask.levels == nullptr or mask.levels->extents == e) << "the level layer is a different size";
   LVL_ASSERT_TRUE(mask.collision == nullptr or mask.collision->extents == e)
     << "the collision layer is a different size";
+
+  LVL_ASSERT_TRUE(tiles == nullptr or tiles->extents == e) << "the tiles are a different size";
+  LVL_ASSERT_TRUE(
+    placements == nullptr or
+    placements->capacity() - placements->size() >= static_cast<std::size_t>(std::max(params.count, 0)))
+    << "the placements need their room before the scratch is used";
 
   memory::Scope scope{scratch};
   const Bounds b = bounds_of(mask, e);
@@ -88,24 +105,31 @@ ScatterResult scatter_groups(
   for (std::size_t i = 0; i < object_count; ++i)
   {
     const ScatterObject& object = objects[i];
-    if (object.tileset >= tilesets.size())
+    Resolved entry{.source = static_cast<std::uint32_t>(i), .size = object.footprint};
+    if (!object.is_footprint())
+    {
+      if (tiles == nullptr or object.tileset >= tilesets.size())
+      {
+        continue;
+      }
+      const TileSet& ts = tilesets[object.tileset];
+      if (object.group >= ts.groups.size())
+      {
+        continue;
+      }
+      entry.tileset = &ts;
+      entry.group = &ts.groups[object.group];
+      entry.id = object.tileset;
+      entry.size = entry.group->size;
+    }
+    if (entry.size.width > (b.x1 - b.x0) or entry.size.height > (b.y1 - b.y0))
     {
       continue;
     }
-    const TileSet& ts = tilesets[object.tileset];
-    if (object.group >= ts.groups.size())
-    {
-      continue;
-    }
-    const TileGroup& group = ts.groups[object.group];
-    if (group.size.width > (b.x1 - b.x0) or group.size.height > (b.y1 - b.y0))
-    {
-      continue;
-    }
-    const float weight = std::max(object.weight, 0.0F);
-    weighted = weighted or (weight > 0.0F);
-    total += weight;
-    resolved.push_back(Resolved{&ts, &group, object.tileset, weight});
+    entry.weight = std::max(object.weight, 0.0F);
+    weighted = weighted or (entry.weight > 0.0F);
+    total += entry.weight;
+    resolved.push_back(entry);
   }
   if (resolved.empty())
   {
@@ -123,6 +147,21 @@ ScatterResult scatter_groups(
   const int spacing = std::max(params.spacing, 0);
   const int attempts = std::max(params.attempts, 1);
   random::State rng = random::seeded(seed);
+
+  // A box grown by the spacing, clamped to the grid
+  const auto take = [&](int x, int y, int width, int height) {
+    for (int cy = std::max(y - spacing, 0); cy < std::min(y + height + spacing, e.height); ++cy)
+    {
+      for (int cx = std::max(x - spacing, 0); cx < std::min(x + width + spacing, e.width); ++cx)
+      {
+        taken[e.index(cx, cy)] = 1U;
+      }
+    }
+  };
+  for (std::size_t i = 0; i < mask.occupied_count; ++i)
+  {
+    take(mask.occupied[i].x, mask.occupied[i].y, mask.occupied[i].width, mask.occupied[i].height);
+  }
 
   const auto pick = [&](float u) {
     float upto = 0.0F;
@@ -145,17 +184,16 @@ ScatterResult scatter_groups(
   };
 
   const auto fits = [&](const Resolved& object, int x, int y) {
-    const TileGroup& group = *object.group;
-    if (x < b.x0 or y < b.y0 or x + group.size.width > b.x1 or y + group.size.height > b.y1)
+    if (x < b.x0 or y < b.y0 or x + object.size.width > b.x1 or y + object.size.height > b.y1)
     {
       return false;
     }
-    for (int gy = 0; gy < group.size.height; ++gy)
+    for (int gy = 0; gy < object.size.height; ++gy)
     {
-      for (int gx = 0; gx < group.size.width; ++gx)
+      for (int gx = 0; gx < object.size.width; ++gx)
       {
         // A hole writes nothing, so it is not part of the object and is not tested
-        if (group_cell(*object.tileset, group, gx, gy) == kNoTileIndex)
+        if (!object.solid(gx, gy))
         {
           continue;
         }
@@ -180,7 +218,7 @@ ScatterResult scatter_groups(
         {
           return false;
         }
-        if (mask.only_empty and !out.values[i].empty())
+        if (mask.only_empty and object.group != nullptr and !tiles->values[i].empty())
         {
           return false;
         }
@@ -203,40 +241,45 @@ ScatterResult scatter_groups(
         ++result.rejected;
         continue;
       }
-      const TileGroup& group = *object.group;
-      for (int gy = 0; gy < group.size.height; ++gy)
+      for (int gy = 0; object.group != nullptr and gy < object.size.height; ++gy)
       {
-        for (int gx = 0; gx < group.size.width; ++gx)
+        for (int gx = 0; gx < object.size.width; ++gx)
         {
-          const TileIndex tile = group_cell(*object.tileset, group, gx, gy);
-          if (tile == kNoTileIndex)
+          if (object.solid(gx, gy))
           {
-            continue;
+            tiles->at(x + gx, y + gy) = TileRef{object.id, group_cell(*object.tileset, *object.group, gx, gy)};
+            ++result.cells;
           }
-          out.at(x + gx, y + gy) = TileRef{object.id, tile};
-          ++result.cells;
         }
+      }
+      if (placements != nullptr)
+      {
+        placements->push_back(ScatterPlacement{object.source, x, y});
       }
       // The footprint grown by the spacing, clamped to the grid: the whole box, holes included, so
       // nothing is *placed* into a tree's gap. Only a candidate's solid cells are tested against
       // this, so a later object's own gap may still sit over an earlier object's tile -- two trees
       // interlocking through each other's gaps, which is what you want and writes no cell twice
-      for (int gy = -spacing; gy < group.size.height + spacing; ++gy)
-      {
-        for (int gx = -spacing; gx < group.size.width + spacing; ++gx)
-        {
-          if (e.contains(x + gx, y + gy))
-          {
-            taken[e.index(x + gx, y + gy)] = 1U;
-          }
-        }
-      }
+      take(x, y, object.size.width, object.size.height);
       ++result.placed;
       done = true;
     }
     result.unplaced += done ? 0U : 1U;
   }
   return result;
+}
+
+ScatterResult scatter_groups(
+  const TileSets& tilesets,
+  const ScatterObject* objects,
+  std::size_t object_count,
+  const ScatterMask& mask,
+  const ScatterParams& params,
+  std::uint64_t seed,
+  memory::Arena& scratch,
+  Grid<TileRef>& out)
+{
+  return scatter(tilesets, objects, object_count, mask, params, seed, scratch, out.extents, &out, nullptr);
 }
 
 }  // namespace lvl::procgen

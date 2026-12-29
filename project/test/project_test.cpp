@@ -796,7 +796,7 @@ TEST(Scatter, AProfileWrittenBeforeTheLevelTestReadsWithoutOne)
 {
   Fixture f;
   // The level test is appended to the settings, so the bytes a 0.13 editor wrote are these minus
-  // the two trailing fields, under a header that says 0.13
+  // its two fields and the one 0.18 put after them, under a header that says 0.13
   const project::ScatterSettings now{.count = 9, .use_level = true, .level = 4, .only_empty = false};
   auto bytes = memory::make_vector<std::uint8_t>(f.scratch);
   const std::size_t n = binary::serialize(bytes, binary::Kind::kScatter, now);
@@ -807,13 +807,30 @@ TEST(Scatter, AProfileWrittenBeforeTheLevelTestReadsWithoutOne)
 
   const std::uint32_t older = 1300;
   std::memcpy(bytes.data() + 4, &older, sizeof(older));
-  const std::size_t m = n - sizeof(std::uint8_t) - sizeof(std::uint16_t);
+  const std::size_t m = n - 2 * sizeof(std::uint8_t) - sizeof(std::uint16_t);
   project::ScatterSettings from_old;
   const Status status = binary::deserialize(bytes.data(), m, binary::Kind::kScatter, from_old);
   ASSERT_TRUE(status.ok) << status;
   EXPECT_EQ(from_old.count, 9);
   EXPECT_FALSE(from_old.only_empty);
   EXPECT_FALSE(from_old.use_level);
+}
+
+TEST(Scatter, AnEntryWrittenBeforeGameObjectsIsATileGroup)
+{
+  Fixture f;
+  const project::ScatterObject now{.tileset = "t", .group = "oak", .weight = 2.0F};
+  auto bytes = memory::make_vector<std::uint8_t>(f.scratch);
+  const std::size_t n = binary::serialize(bytes, binary::Kind::kScatter, now);
+  const std::uint32_t older = 1700;
+  std::memcpy(bytes.data() + 4, &older, sizeof(older));
+  // Less an empty name, which is its two-byte length, and the kind
+  project::ScatterObject from_old;
+  const Status status = binary::deserialize(bytes.data(), n - 3, binary::Kind::kScatter, from_old);
+  ASSERT_TRUE(status.ok) << status;
+  EXPECT_EQ(from_old.group.view(), "oak");
+  EXPECT_FLOAT_EQ(from_old.weight, 2.0F);
+  EXPECT_FALSE(from_old.is_game_object());
 }
 
 TEST(Scatter, ProfilesAndTheirObjectsSpanOneTable)

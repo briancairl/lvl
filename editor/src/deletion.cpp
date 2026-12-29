@@ -272,15 +272,21 @@ void apply(App& app, const PendingDelete& d)
     {
       return;
     }
-    project::remove_game_object(pr, d.index);
-    // Whatever was selected has moved down one, or has gone
-    app.game_object.selected = (app.game_object.selected == d.index) ? kNoGameObject
-      : (app.game_object.selected != kNoGameObject and app.game_object.selected > d.index)
-      ? app.game_object.selected - 1
-      : app.game_object.selected;
-    app.game_object.renaming = kNoGameObject;
-    app.project_modified = true;
+    {
+      memory::Scope scope{app.memory.frame};
+      auto doomed = memory::make_vector<std::uint8_t>(app.memory.frame, pr.game_objects.size());
+      doomed[d.index] = 1;
+      remove_game_objects(app, doomed);
+    }
     break;
+  case DeleteKind::kGameObjectGroup: {
+    memory::Scope scope{app.memory.frame};
+    std::size_t count = 0;
+    const auto doomed =
+      group_members(app, app.memory.frame, static_cast<GameObjectKind>(d.index), d.group.view(), d.every_level, count);
+    remove_game_objects(app, doomed);
+    break;
+  }
   case DeleteKind::kProperty:
     if (d.owner >= pr.tilesets.size() or d.index >= pr.tilesets[d.owner].properties.size())
     {

@@ -47,8 +47,9 @@ portal and a spawn marker, the tileset palette and tile metadata with seasonal v
   preview.
 - **Game objects**: place the game's characters, items, trees, doors and lights on the map, previewed
   with the first frame of their sprite; edit their properties and what they carry (an equipment tree
-  with drag and drop). The game loads them straight from the project, each in the level it is
-  assigned to.
+  with drag and drop). They are listed as a tree with their pictures, filed in folders, and can be
+  cloned, or scattered over the map by the thousand (Generate > Scatter). The game loads them straight
+  from the project, each in the level it is assigned to.
 - **File dialogs** ([ImGuiFileDialog](https://github.com/aiekick/ImGuiFileDialog)): a places pane
   (Home, working directory, the level's folder, plus your own bookmarks, which are remembered),
   a clickable path bar that can also be typed into, search, sortable columns, keyboard navigation,
