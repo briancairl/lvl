@@ -334,6 +334,14 @@ void place_more_like(App& app, std::size_t index)
   app.tool = Tool::kObject;
 }
 
+void stop_placing(App& app)
+{
+  if (app.tool == Tool::kObject)
+  {
+    app.tool = Tool::kSelect;
+  }
+}
+
 std::size_t duplicate_game_object(App& app, std::size_t index)
 {
   commit_text_edit(app);

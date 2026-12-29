@@ -517,7 +517,8 @@ void game_object_fields(App& app, std::size_t index)
   {
     place_more_like(app, index);
   }
-  ImGui::SetItemTooltip("Has the Object tool (O) place these wherever the map is clicked");
+  ImGui::SetItemTooltip(
+    "Has the Object tool (O) place these wherever the map is clicked, until Escape or a right click");
   if (ImGui::Button("Scatter it..."))
   {
     scatter_game_object(app, index);
