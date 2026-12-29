@@ -33,6 +33,7 @@
 #include "lvl/level/frame_edit.hpp"
 #include "lvl/level/level.hpp"
 #include "lvl/level/sprite.hpp"
+#include "lvl/level/squash.hpp"
 #include "lvl/procgen/fill.hpp"
 #include "lvl/procgen/noise.hpp"
 #include "lvl/procgen/scatter.hpp"
@@ -837,6 +838,26 @@ struct CollisionRefresh
   bool ran = false;
 };
 
+/**
+ * @brief What Edit > Squash tile layers makes one of (App::squash)
+ *
+ * The plan is what the choice would do, counted when it changes rather than every frame: it reads
+ * every cell of every chosen layer.
+ */
+struct LayerSquash
+{
+  /// The dialog is up
+  bool open = false;
+  /// Which tile layers are ticked, by layer index
+  std::bitset<kMaxLayers> layers;
+  level::SquashPick pick = level::SquashPick::kTopVisible;
+  /// Hide the layers it reads rather than removing them
+  bool keep = false;
+  /// The choice has changed since the plan was counted
+  bool stale = true;
+  level::SquashResult plan;
+};
+
 /// What a delete button removes
 enum class DeleteKind : std::uint8_t
 {
@@ -1155,6 +1176,8 @@ struct App
   SemanticDerive derive;
   /// What Edit > Refresh collision from tiles writes
   CollisionRefresh collision;
+  /// What Edit > Squash tile layers reads, and how
+  LayerSquash squash;
   /// The tile group the paint tool stamps, if one is chosen
   GroupSelection group;
   /// Name the next group taken from the palette selection gets
@@ -1319,6 +1342,8 @@ struct App
   std::size_t smoke_split_opaque = 0;
   /// The tile layer the scripted session made a ground layer from
   std::size_t smoke_ground_source = 0;
+  /// The lowest of the tile layers the scripted session squashes
+  std::size_t smoke_squash_base = 0;
   std::size_t frame_count = 0;
 };
 

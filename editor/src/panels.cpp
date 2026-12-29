@@ -667,6 +667,11 @@ void layers_panel(App& app)
                             "split tile here (View > Split tiles) at the same cell.\n\n"
                             "This layer is not changed, and its tiles still draw their own ground parts.\n"
                             "Clears the undo history.");
+      if (ImGui::Button("Squash tile layers..."))
+      {
+        open_squash(app);
+      }
+      ImGui::SetItemTooltip("Makes one layer of several, each cell keeping one of the tiles stacked there");
     }
   }
   ImGui::End();

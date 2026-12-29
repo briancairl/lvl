@@ -14,7 +14,8 @@ portal and a spawn marker, the tileset palette and tile metadata with seasonal v
 
 - **Grid levels with typed layers**: tiles, semantic types, heightmap, collision masks, materials and
   water, each a data plane over the grid. Layers can be added, reordered, hidden, locked and given an
-  opacity.
+  opacity, and several tile layers squashed into one (Edit > Squash tile layers), keeping the top-most
+  visible tile of each cell, the top-most, the most opaque or the bottom-most.
 - **Layer previews**: height and water layers render as grayscale, terrain or heat ramps, contour
   lines or hillshade, overlaid on the tile map. Semantic and material layers use catalog colors;
   collision masks are drawn per flag.
