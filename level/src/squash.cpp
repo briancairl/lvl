@@ -10,27 +10,12 @@
 // LVL
 #include "lvl/core/logging.hpp"
 #include "lvl/level/squash.hpp"
+#include "squash_common.hpp"
 
 namespace lvl::level
 {
 namespace
 {
-
-/// Indices of the layers a squash reads, lowest first whatever order the caller listed them in
-memory::Vector<std::size_t>
-layers_read(const Level& level, const std::size_t* layers, std::size_t count, SquashPick pick, memory::Arena& scratch)
-{
-  auto read = memory::make_vector<std::size_t>(scratch);
-  read.reserve(level.layers.size());
-  for (std::size_t i = 0; i < level.layers.size(); ++i)
-  {
-    if (std::find(layers, layers + count, i) != layers + count and squash_reads(level.layers[i], pick))
-    {
-      read.push_back(i);
-    }
-  }
-  return read;
-}
 
 int coverage_of(const TileCoverage& coverage, TileRef t)
 {
@@ -110,7 +95,23 @@ void pick_tiles(
   }
 }
 
-/// <code>name</code> with " squashed" after it, cut to make room; one that already says so is kept
+}  // namespace
+
+memory::Vector<std::size_t>
+layers_read(const Level& level, const std::size_t* layers, std::size_t count, SquashPick pick, memory::Arena& scratch)
+{
+  auto read = memory::make_vector<std::size_t>(scratch);
+  read.reserve(level.layers.size());
+  for (std::size_t i = 0; i < level.layers.size(); ++i)
+  {
+    if (std::find(layers, layers + count, i) != layers + count and squash_reads(level.layers[i], pick))
+    {
+      read.push_back(i);
+    }
+  }
+  return read;
+}
+
 Name squashed_name(const Name& name)
 {
   constexpr std::string_view kSuffix = " squashed";
@@ -123,8 +124,6 @@ Name squashed_name(const Name& name)
   std::copy(kSuffix.begin(), kSuffix.end(), out.data + stem.size());
   return out;
 }
-
-}  // namespace
 
 bool squash_reads(const Layer& layer, SquashPick pick)
 {
@@ -158,52 +157,10 @@ SquashResult squash_layers(
   LVL_ASSERT(&scratch != level.arena) << "a layer added here would be rewound with the scratch";
   memory::Scope scope{scratch};
   auto read = layers_read(level, layers, count, pick, scratch);
-  SquashResult result{.layers = read.size()};
-  if (read.size() < 2)
-  {
-    return result;
-  }
-  const std::size_t lowest = read.front();
-  const Name name = squashed_name(level.layers[lowest].name);
-  bool visible = false;
-  for (const std::size_t i : read)
-  {
-    visible = visible or level.layers[i].visible;
-  }
-
-  result.layer = lowest;
-  if (keep)
-  {
-    result.layer = lowest + 1;
-    move_layer(level, add_layer(level, LayerKind::kTiles, name), result.layer);
-    // Everything above the lowest has made room for it
-    std::for_each(read.begin() + 1, read.end(), [](std::size_t& i) { ++i; });
-    const Layer& from = level.layers[lowest];
-    Layer& to = level.layers[result.layer];
-    to.opacity = from.opacity;
-    to.z_sorted = from.z_sorted;
-    to.animation_fps = from.animation_fps;
-  }
-  Layer& target = level.layers[result.layer];
-  auto& out = plane<TileGrid>(target);
-  pick_tiles(level, read, pick, coverage, scratch, result, [&out](std::size_t i, TileRef t) { out.values[i] = t; });
-
-  target.name = name;
-  target.visible = visible;
-  if (keep)
-  {
-    for (const std::size_t i : read)
-    {
-      level.layers[i].visible = false;
-    }
-    return result;
-  }
-  // From the top, so the indices still to go stay right; all of them are above the result
-  for (std::size_t n = read.size(); n-- > 1;)
-  {
-    remove_layer(level, read[n]);
-  }
-  return result;
+  return replace_layers(level, read, keep, [&](Layer& target, SquashResult& result) {
+    auto& out = plane<TileGrid>(target);
+    pick_tiles(level, read, pick, coverage, scratch, result, [&out](std::size_t i, TileRef t) { out.values[i] = t; });
+  });
 }
 
 }  // namespace lvl::level

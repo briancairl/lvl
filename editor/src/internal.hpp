@@ -257,8 +257,14 @@ void open_squash(App& app);
  * What the dialog's button runs. The result is selected, the undo history is cleared, as any change
  * to the layers themselves does, and the dialog is put away. Fewer than two layers to read is
  * reported and changes nothing.
+ *
+ * With <code>preserve</code> on it starts a <code>MergeTilesJob</code> instead, and the squash is done by
+ * <code>apply_merge</code> once the atlas is written.
  */
 void squash_tile_layers(App& app);
+
+/// Puts a finished job's merged tiles in the project and squashes the layers it was run for
+void apply_merge(App& app, MergeTilesJob& job);
 
 /// The dialog itself, while <code>App::squash</code> says it is open
 void squash_popup(App& app);

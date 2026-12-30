@@ -32,6 +32,7 @@
 #include "lvl/editor/undo.hpp"
 #include "lvl/level/frame_edit.hpp"
 #include "lvl/level/level.hpp"
+#include "lvl/level/merge.hpp"
 #include "lvl/level/sprite.hpp"
 #include "lvl/level/squash.hpp"
 #include "lvl/procgen/fill.hpp"
@@ -851,11 +852,23 @@ struct LayerSquash
   /// Which tile layers are ticked, by layer index
   std::bitset<kMaxLayers> layers;
   level::SquashPick pick = level::SquashPick::kTopVisible;
+  /**
+   * @brief Draw a new tile for every stack that shows through itself, so the map looks as it did
+   *
+   * Takes the place of <code>pick</code>. Off to begin with, since it adds tiles to the project's atlas.
+   */
+  bool preserve = false;
   /// Hide the layers it reads rather than removing them
   bool keep = false;
   /// The choice has changed since the plan was counted
   bool stale = true;
   level::SquashResult plan;
+  /// The same while <code>preserve</code> is on, and why it could not be counted if it was not
+  level::MergeSummary merge;
+  Status merge_status;
+
+  /// The pick that says which layers are read
+  [[nodiscard]] level::SquashPick reading() const { return preserve ? level::SquashPick::kTopVisible : pick; }
 };
 
 /// What a delete button removes
@@ -1347,6 +1360,8 @@ struct App
   std::size_t smoke_ground_source = 0;
   /// The lowest of the tile layers the scripted session squashes
   std::size_t smoke_squash_base = 0;
+  /// Tiles the tileset had before the scripted session merged some
+  std::size_t smoke_tile_count = 0;
   std::size_t frame_count = 0;
 };
 
