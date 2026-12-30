@@ -3,6 +3,7 @@
 #include <array>
 #include <cmath>
 #include <initializer_list>
+#include <limits>
 #include <string>
 #include <utility>
 #include <vector>
@@ -69,6 +70,29 @@ TEST_F(LevelModel, MoveAndRemoveLayers)
   EXPECT_EQ(level.layers[0].kind, LayerKind::kHeight);
   remove_layer(level, 0);
   EXPECT_EQ(level.layers.size(), 3UL);
+}
+
+TEST_F(LevelModel, StartingMoistureIsCountedInWholeSteps)
+{
+  Level level{arena};
+  create_default(level, Settings{.extents = {4, 4}});
+  for (const LayerKind kind : {LayerKind::kHumidity, LayerKind::kAccumulation, LayerKind::kMoisture})
+  {
+    EXPECT_TRUE(is_starting_moisture(kind));
+    EXPECT_TRUE(is_scalar(kind));
+    const Layer& layer = level.layers[add_layer(level, kind, enum_name(kind))];
+    EXPECT_EQ(plane<ScalarGrid>(layer).at(3, 3), 0.0F) << "which leaves it to the weather";
+  }
+  EXPECT_FALSE(is_starting_moisture(LayerKind::kWater));
+
+  EXPECT_EQ(moisture_steps(0.0F), 0);
+  EXPECT_EQ(moisture_steps(-1.0F), 0);
+  EXPECT_EQ(moisture_steps(std::numeric_limits<float>::quiet_NaN()), 0);
+  EXPECT_EQ(moisture_steps(1e-6F), 1) << "next to nothing is still something that was said";
+  EXPECT_EQ(moisture_steps(0.001F), 1);
+  EXPECT_EQ(moisture_steps(1.0F), 1000);
+  EXPECT_EQ(moisture_steps(1.2345F), 1235);
+  EXPECT_EQ(moisture_steps(std::numeric_limits<float>::infinity()), 65535);
 }
 
 TEST_F(LevelModel, SlicingAndSeasonalVariants)

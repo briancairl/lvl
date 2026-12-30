@@ -15,6 +15,12 @@
  * | kMaterial  | MaterialId    | surface material                                |
  * | kWater     | float         | water depth (rivers/lakes; watershed output)    |
  * | kLevel     | uint16        | discrete height level (terraces; see step_tiles) |
+ * | kHumidity  | float         | water in the air as the game starts             |
+ * | kAccumulation | float      | water lying on the ground then, or snow         |
+ * | kMoisture  | float         | water soaked into the ground then               |
+ *
+ * The last three are what the game's weather starts out with, one for each of the places it keeps
+ * water: see <code>is_starting_moisture</code>.
  */
 #pragma once
 
@@ -42,9 +48,37 @@ enum class LayerKind : std::uint8_t
   kWater,
   /// Integer height level: the heightmap cut into terraces, which the step tiles are drawn from
   kLevel,
+  /// Water in the air as the game starts, 1 being all it can hold: what is over that falls at once
+  kHumidity,
+  /// Water lying on top of the ground as the game starts, 1 being a full cover of snow where it is cold
+  kAccumulation,
+  /// Water soaked into the ground as the game starts, 1 being as wet as a body of water
+  kMoisture,
 };
 
-inline constexpr std::size_t kLayerKindCount = 7;
+inline constexpr std::size_t kLayerKindCount = 10;
+
+/**
+ * @brief True for the kinds that say how much water the game's weather starts out with
+ *
+ * The game works its weather out for itself, and starts it with weeks of it behind it. Where a cell of
+ * one of these is over 0, there is that much water there instead as the game starts, and the weather
+ * goes on from it. A cell at 0 says nothing and is left to the game; next to nothing, 0.001, is how a
+ * place is said to be dry.
+ *
+ * lvl does nothing with them itself. A level may have several of a kind, to try things out with, and
+ * the game reads the lowest whether it is shown or not, as it does a heightmap.
+ */
+constexpr bool is_starting_moisture(LayerKind kind)
+{
+  return kind == LayerKind::kHumidity or kind == LayerKind::kAccumulation or kind == LayerKind::kMoisture;
+}
+
+/// What a game counts starting moisture in: so many steps to 1. A cell over 0 is at least one.
+inline constexpr int kMoistureSteps = 1000;
+
+/// A cell of a starting moisture layer in those steps, up to 65535 of them
+std::int64_t moisture_steps(float value);
 
 /// How a layer is drawn in the editor's viewport
 enum class Preview : std::uint8_t
@@ -84,6 +118,9 @@ constexpr std::size_t plane_index(LayerKind kind)
     return 1;
   case LayerKind::kHeight:
   case LayerKind::kWater:
+  case LayerKind::kHumidity:
+  case LayerKind::kAccumulation:
+  case LayerKind::kMoisture:
     return 2;
   case LayerKind::kCollision:
     return 3;
@@ -174,8 +211,8 @@ template <typename GridT> const GridT& plane(const Layer& layer)
 
 template <> struct lvl::EnumNames<lvl::level::LayerKind>
 {
-  static constexpr std::array<std::string_view, 7> kNames =
-    {"tiles", "semantic", "height", "collision", "material", "water", "level"};
+  static constexpr std::array<std::string_view, 10> kNames =
+    {"tiles", "semantic", "height", "collision", "material", "water", "level", "humidity", "accumulation", "moisture"};
 };
 
 template <> struct lvl::EnumNames<lvl::level::Preview>

@@ -6943,6 +6943,47 @@ void smoke(App& app)
     invalidate_view(app);
     break;
   }
+  case 140: {
+    // How much water the weather starts with, painted as any other layer of amounts is
+    level::Level& lv = *app.level;
+    app.panels.layers = true;
+    for (const auto kind : {level::LayerKind::kMoisture, level::LayerKind::kAccumulation, level::LayerKind::kHumidity})
+    {
+      app.layer = add_layer(lv, kind, enum_name(kind));
+      app.brush.scalar_mode = ScalarMode::kSet;
+      app.brush.value = 1.5F;
+      paint_rect(app, level::Cell{1, 1}, level::Cell{4, 3}, false);
+      paint_rect(app, level::Cell{4, 3}, level::Cell{4, 3}, true);
+      const auto& cells = level::plane<level::ScalarGrid>(lv.layers[app.layer]);
+      if (cells.at(1, 1) != 1.5F or cells.at(4, 3) != 0.0F or cells.at(0, 0) != 0.0F)
+      {
+        report(app, Status::error("painting how much water the weather starts with did not write it"));
+      }
+      app.undo.undo(lv);
+      if (cells.at(4, 3) != 1.5F)
+      {
+        report(app, Status::error("erasing what the weather starts with was not undone"));
+      }
+    }
+    ImGui::SetWindowFocus("Layers");
+    break;
+  }
+  case 141:
+  case 142:
+  case 143: {
+    // The Layers panel and the map, drawn with each of them selected in turn; then they go
+    level::Level& lv = *app.level;
+    if (!level::is_starting_moisture(lv.layers[app.layer].kind))
+    {
+      report(app, Status::error("the layer of what the weather starts with is not selected"));
+      break;
+    }
+    level::remove_layer(lv, app.layer);
+    app.layer = lv.layers.size() - 1;
+    app.undo.clear();
+    invalidate_view(app);
+    break;
+  }
   default:
     // Finish through "Save and quit": the editor exits once the save succeeds
     LVL_LOG_INFO() << "Smoke test complete";

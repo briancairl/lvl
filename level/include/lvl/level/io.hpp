@@ -137,13 +137,13 @@ inline constexpr int kDefaultSectorSize = 640;
  * and path graphs exactly as a project-scope level file has them, and the header of every layer.
  *
  * Only what a game reads is written -- the visible tile layers, the collision and height-level layers
- * whether visible or not, and last of all the first heightmap, in whole steps over the range its
- * header gives, for the game's weather. A sector's layers name theirs by position in the
- * index and hold their cells as runs, <code>[value, count, value, count, ...]</code> in row order,
- * with a layer that is empty over the whole sector left out. Runs are what make this bearable for a
- * large level: a terraced map is mostly long stretches of one tile. Each tile layer's header also
- * lists the distinct cells it holds anywhere (its "palette"), so a reader knows every tile a layer
- * can ever show it before it has read a single sector.
+ * whether visible or not, and then what the game's weather starts from: the first layer of each kind
+ * of starting moisture that says anything, in whole steps of <code>kMoistureSteps</code>, and last of
+ * all the first heightmap, in whole steps over the range its header gives. A sector's layers name theirs by position in
+ * the index and hold their cells as runs, <code>[value, count, value, count, ...]</code> in row order, with a layer
+ * that is empty over the whole sector left out. Runs are what make this bearable for a large level: a terraced map is
+ * mostly long stretches of one tile. Each tile layer's header also lists the distinct cells it holds anywhere (its
+ * "palette"), so a reader knows every tile a layer can ever show it before it has read a single sector.
  *
  * A level whose size is not a multiple of <code>sector_size</code> has narrower sectors in its last
  * column and row; each says its own size.

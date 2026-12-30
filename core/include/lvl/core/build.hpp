@@ -17,6 +17,12 @@ namespace lvl
  * rather than beside the other objects, because the block is positional and putting them where they
  * belong by kind would move every byte after them -- so a 0.4 file simply has none.
  *
+ * 0.19 lets a level say how much water the game's weather starts with: three kinds of layer, one for what
+ * is in the air, one for what lies on the ground and one for what has soaked into it. A layer's kind is a
+ * name in JSON and a number in binary, and these are the next three, so no file changed that has none of
+ * them. The version is what keeps an older editor from opening one that does. A sectored export has them
+ * just before its heightmap.
+ *
  * 0.18 is the version game objects could be scattered in: a scatter profile's entries may name one of
  * the project's game objects instead of a tile group, and say whether the copies are set off the grid.
  * In binary both are appended, so a 0.17 profile places tile groups and nothing else, as it did. An
@@ -104,7 +110,7 @@ namespace lvl
  * happening quietly. Every 0.1 file still loads: it carries them, as they all did.
  */
 inline constexpr int kVersionMajor = 0;
-inline constexpr int kVersionMinor = 18;
+inline constexpr int kVersionMinor = 19;
 inline constexpr int kVersionPatch = 0;
 
 /// Packed version number: <code>major * 10000 + minor * 100 + patch</code>

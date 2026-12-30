@@ -405,6 +405,63 @@ void layer_drag_update(App& app, const float* row_top, const float* row_bottom, 
   }
 }
 
+/// What a kind of starting moisture layer is, and amounts of it worth painting
+struct MoisturePaint
+{
+  struct Amount
+  {
+    const char* label;
+    float value;
+    const char* what;
+  };
+  const char* what;
+  std::array<Amount, 4> amounts;
+};
+
+const MoisturePaint& moisture_paint(LayerKind kind)
+{
+  static constexpr MoisturePaint kHumidity{
+    "Water in the air as the game starts, 1 being all that it can hold.\nWhat is over that starts falling at once.",
+    {{{"Clear", 0.001F, "None at all"},
+      {"Cloudy", 0.9F, "Not quite enough to fall"},
+      {"Shower", 1.25F, "Falls at once, and is soon over"},
+      {"Downpour", 2.0F, "Falls at once, and for longer"}}}};
+  static constexpr MoisturePaint kAccumulation{
+    "Water lying on the ground as the game starts, which is snow where it is cold.\n1 is a full cover.",
+    {{{"Bare", 0.001F, "None at all"},
+      {"Dusting", 0.25F, "Snow in patches"},
+      {"Covered", 1.0F, "Snow all over"},
+      {"Deep", 2.0F, "Snow all over, that lasts longer"}}}};
+  static constexpr MoisturePaint kMoisture{
+    "Water soaked into the ground as the game starts, 1 being as wet as a body of water.",
+    {{{"Dry", 0.001F, "None at all"},
+      {"Damp", 0.25F, "A quarter as wet as a body of water"},
+      {"Wet", 0.6F, "Mist lies on it where the air is damp"},
+      {"Sodden", 1.0F, "As wet as a body of water"}}}};
+  return (kind == LayerKind::kHumidity) ? kHumidity : (kind == LayerKind::kAccumulation) ? kAccumulation : kMoisture;
+}
+
+/// Amounts to paint, each setting the brush to it
+void moisture_paint_fields(App& app, LayerKind kind)
+{
+  const MoisturePaint& paint = moisture_paint(kind);
+  for (std::size_t i = 0; i < paint.amounts.size(); ++i)
+  {
+    const auto& amount = paint.amounts[i];
+    if (i != 0)
+    {
+      ImGui::SameLine();
+    }
+    if (ImGui::Button(amount.label))
+    {
+      app.brush.scalar_mode = ScalarMode::kSet;
+      app.brush.value = amount.value;
+    }
+    ImGui::SetItemTooltip("%s (paints %g)", amount.what, static_cast<double>(amount.value));
+  }
+  ImGui::TextDisabled("Erasing leaves a cell to the weather.");
+}
+
 }  // namespace
 
 void layers_panel(App& app)
@@ -438,6 +495,10 @@ void layers_panel(App& app)
         app.undo.clear();
         invalidate_view(app);
         app.modified = true;
+      }
+      if (is_starting_moisture(kind))
+      {
+        ImGui::SetItemTooltip("%s", moisture_paint(kind).what);
       }
     }
     ImGui::EndPopup();
@@ -616,8 +677,11 @@ void layers_panel(App& app)
       // What painting writes on this layer
       info_header(
         "Paint value",
-        "What painting writes on this layer. For a heightmap or a water layer, the brush's mode, strength and "
-        "value are in the viewport toolbar.");
+        "What painting writes on this layer. For a layer of amounts, such as a heightmap, the brush's mode, "
+        "strength and value are in the viewport toolbar.\n\n"
+        "Humidity, accumulation and moisture say how much water the game's weather starts with: in the air, lying "
+        "on the ground, and soaked into it. Where there is humidity over 1 it is raining, or snowing, as the game "
+        "starts. A cell at 0 is left to the weather. The game reads the lowest layer of each kind, shown or not.");
       switch (layer.kind)
       {
       case LayerKind::kSemantic:
@@ -645,6 +709,11 @@ void layers_panel(App& app)
         }
         break;
       }
+      case LayerKind::kHumidity:
+      case LayerKind::kAccumulation:
+      case LayerKind::kMoisture:
+        moisture_paint_fields(app, layer.kind);
+        break;
       default:
         break;
       }

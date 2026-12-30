@@ -1896,7 +1896,8 @@ namespace
 {
 
 /// True if a game reads a layer's cells as they are: what it draws, and what it collides and sorts
-/// terraces by. The heightmap is exported too, but not as it is: see Elevation.
+/// terraces by. What it seeds its weather from is exported too, but not as it is: see Elevation and
+/// StartingMoisture.
 bool in_sectors(const Layer& layer)
 {
   switch (layer.kind)
@@ -1980,6 +1981,32 @@ Elevation elevation_of(const Level& level)
   return Elevation{};
 }
 
+/**
+ * @brief The layers that say how much water the game's weather starts with, whether visible or not
+ *
+ * The first of each kind, in whole steps of <code>kMoistureSteps</code> to 1. One that is 0 throughout
+ * says nothing, and is null as one the level does not have is.
+ */
+using StartingMoisture = std::array<const Layer*, 3>;
+
+StartingMoisture starting_moisture_of(const Level& level)
+{
+  constexpr std::array kKinds{LayerKind::kHumidity, LayerKind::kAccumulation, LayerKind::kMoisture};
+  StartingMoisture found{};
+  for (std::size_t k = 0; k < kKinds.size(); ++k)
+  {
+    if (const std::size_t i = find_layer(level, kKinds[k]); i < level.layers.size())
+    {
+      const auto& values = std::get<ScalarGrid>(level.layers[i].data).values;
+      if (std::any_of(values.begin(), values.end(), [](float v) { return v > 0.0F; }))
+      {
+        found[k] = &level.layers[i];
+      }
+    }
+  }
+  return found;
+}
+
 /// Where sector (<code>x</code>, <code>y</code>) is written
 Status sector_path(const char* directory, int x, int y, Path& out)
 {
@@ -1991,6 +2018,7 @@ Status save_sector(
   const char* path,
   const Level& level,
   const Elevation& elevation,
+  const StartingMoisture& moisture,
   int x,
   int y,
   int sector_size,
@@ -2080,10 +2108,19 @@ Status save_sector(
       },
       layer.data);
   }
+  // What is left is only for the game's weather, which wants it once. It comes last, whatever its place
+  // in the level, so that the game can stop reading here every other time; the heightmap after all the
+  // rest, being most of the file.
+  for (const Layer* layer : moisture)
+  {
+    if (layer != nullptr)
+    {
+      const auto& grid = std::get<ScalarGrid>(layer->data);
+      write_layer([&grid](int cx, int cy) { return moisture_steps(grid.at(cx, cy)); }, 0);
+    }
+  }
   if (elevation.layer != nullptr)
   {
-    // Last, whatever its place in the level, so that a game which wants it only once, for its
-    // weather, can stop reading here every other time. It is most of the file.
     write_layer([&elevation](int cx, int cy) { return elevation.at(cx, cy); }, 0);
   }
   append(out, "\n]}\n");
@@ -2141,6 +2178,7 @@ Status save_sectors_json(const char* directory, const Level& level, int sector_s
   }
 
   const Elevation elevation = elevation_of(level);
+  const StartingMoisture moisture = starting_moisture_of(level);
   const std::size_t workers = std::min(ctx.worker_count, kMaxIoWorkers);
   Status failures[kMaxIoWorkers];
   jobs::parallel_for(count, workers, [&](std::size_t i, std::size_t w) {
@@ -2154,7 +2192,7 @@ Status save_sectors_json(const char* directory, const Level& level, int sector_s
     failures[w] = sector_path(directory, x, y, path);
     if (failures[w].ok)
     {
-      failures[w] = save_sector(path.c_str(), level, elevation, x, y, sector_size, ctx.workers[w]);
+      failures[w] = save_sector(path.c_str(), level, elevation, moisture, x, y, sector_size, ctx.workers[w]);
     }
     progress_advance(ctx);
   });
@@ -2194,6 +2232,16 @@ Status save_sectors_json(const char* directory, const Level& level, int sector_s
           const auto [low, high] = std::minmax_element(levels.begin(), levels.end());
           json::write(header, "cell_range", std::array<int, 2>{static_cast<int>(*low), static_cast<int>(*high)});
         }
+        layers.push_back(std::move(header));
+      }
+    }
+    for (const Layer* layer : moisture)
+    {
+      if (layer != nullptr)
+      {
+        Json header;
+        save(header, header_of(*layer));
+        json::write(header, "steps", kMoistureSteps);
         layers.push_back(std::move(header));
       }
     }
