@@ -109,7 +109,7 @@ allocations, GL/GLFW, `std::thread` bookkeeping, and `std::filesystem` in the fi
 | package | contents |
 |---|---|
 | `//core` | `logging` (`LVL_LOG_*`, `LVL_ASSERT*`, thread-safe line buffering, log history for the UI), `types` (`FixedString`, `overloaded`), `text` (`Text`: a string stored once, elsewhere), `memory`, `file` (atomic `file::Writer`), `json`, `binary`, `jobs` (`parallel_for`, `Background<Job>`, `Progress`, seeded `random`), `image`, `process` (run a program from an argument vector, output captured into an arena, cancellable) |
-| `//level` | `model`: `Level`, `Grid<T>`, `Layer` (`LayerKind` → plane type, plus `z_sorted`), tileset slicing and metadata (`TileInfo`, properties, `SeasonalVariant`, `TileGroup` multi-tile stamps), `WfcRules` (side adjacency, plus corner adjacency when `diagonals` is set), `AutoTileRules` (terrains keyed on a neighbor pattern), `StepRules` (terrains keyed on the difference in height level), EnTT objects (portals, regions and their ambient tracks, markers, path nodes/edges). A `Level` is now its settings, layers, path graphs and objects: the tilesets its cells name, the catalogs they index, the seasons it follows and all three kinds of tile rules belong to its `//project`. `for_each_id_cell`/`count_id_cells` and the four `clear_tileset_refs` overloads (one per `Level`/`WfcRules`/`AutoTileRules`/`StepRules`) are the primitives the project drives them through, and `derive_collision`/`derive_materials`/`derive_semantics` take the `TileSets` they read. `weather`: `WeatherEffect` (a sprite sequence tiled across the view, drifting, at an opacity and a rate) and `WeatherPattern` (the `rain_shed` tiers that say which effects draw in which season and what standing in them does), with `tier_at` the lookup a game reads. `sprite`: `SpriteSheet` (named frame sequences cut out of an atlas) and `AnimationSet` (which sequence a gft object plays for each action it performs), in gft's own shapes. `frame_edit`: one collision box and baseline written to some of the frames of many sequences (`FrameEdit`, `FramePick`, `edit_frames`, `summarize_frames`), cutting the grids they are in. `squash`: several tile layers made into one (`squash_layers`, `plan_squash`, `SquashPick`). `io`: level/tileset/rules/path files in JSON and binary, and sprite sheets / animation sets / game objects in gft's own JSON. `game_object`: `GameObject`, what stands in the levels, field for field as gft configures it |
+| `//level` | `model`: `Level`, `Grid<T>`, `Layer` (`LayerKind` → plane type, plus `z_sorted`), tileset slicing and metadata (`TileInfo`, properties, `SeasonalVariant`, `TileGroup` multi-tile stamps), `WfcRules` (side adjacency, plus corner adjacency when `diagonals` is set), `AutoTileRules` (terrains keyed on a neighbor pattern), `StepRules` (terrains keyed on the difference in height level), EnTT objects (portals, regions and their ambient tracks, markers, path nodes/edges). A `Level` is now its settings, layers, path graphs and objects: the tilesets its cells name, the catalogs they index, the seasons it follows and all three kinds of tile rules belong to its `//project`. `for_each_id_cell`/`count_id_cells` and the four `clear_tileset_refs` overloads (one per `Level`/`WfcRules`/`AutoTileRules`/`StepRules`) are the primitives the project drives them through, and `derive_collision`/`derive_materials`/`derive_semantics` take the `TileSets` they read. `weather`: `WeatherEffect` (a sprite sequence tiled across the view, drifting, at an opacity and a rate) and `WeatherPattern` (the `rain_shed` tiers that say which effects draw in which season and what standing in them does), with `tier_at` the lookup a game reads. `sprite`: `SpriteSheet` (named frame sequences cut out of an atlas) and `AnimationSet` (which sequence a gft object plays for each action it performs), in gft's own shapes. `frame_edit`: one collision box and baseline written to some of the frames of many sequences (`FrameEdit`, `FramePick`, `edit_frames`, `summarize_frames`), cutting the grids they are in. `squash`: several tile layers made into one (`squash_layers`, `plan_squash`, `SquashPick`). `merge`: the same with new tiles drawn so the map looks as it did (`plan_merge`, `draw_merged`, `add_merged`, `squash_merged`, `grow_atlas`). `io`: level/tileset/rules/path files in JSON and binary, and sprite sheets / animation sets / game objects in gft's own JSON. `game_object`: `GameObject`, what stands in the levels, field for field as gft configures it |
 | `//project` | `paths`: the folder tree a project owns (`Folder`, `subfolder`/`resolve`/`relativize`, `ensure_tree`, `plan_copy`/`apply_copy` for copying an asset in). `model`: `Project` (the tilesets its levels draw from, the `RuleSet`s they auto-tile with (`find_rules`/`add_rules`/`intern_rules`/`rules_of`/`remove_rules`), the seasons they follow and the semantic/material catalogs their cells index, the tileset/rule-set files it owns, the `ScatterProfile`s its levels are populated from (`find_scatter`/`add_scatter`/`remove_scatter`/`add_scatter_object`/`remove_scatter_object`/`validate_scatter`), the `WeatherEffect`s and `WeatherPattern`s its regions draw their weather from (`find_weather_effect`/`add_weather_effect`/`remove_weather_effect`, the four for patterns, `add_weather_tier`/`remove_weather_tier` and `weather_of`), the `SpriteSheet`s its objects are drawn from and the `AnimationSet`s that bind their actions to sequences (`find_sprite_sheet`/`add_sprite_sheet`/`intern_sprite_sheet`/`remove_sprite_sheet` and the four for sets, plus `find_sequence`/`duplicate_sequence`/`rename_sequence`), and a `LevelEntry` index of its member levels), `portal_link`. `game_objects`: the project's `GameObject`s and the tree they are carried in. `io`: the `project.json` manifest |
 | `//procgen` | `noise` (heightmaps), `watershed` (erosion, flow routing, rivers/lakes/tunnels; a river's bed widens with the flow it gathers past the threshold and tapers into the terrain over its banks), `wfc` (solver), `autotile` (`paint_terrain`: a terrain and its border; `autotile`: the WFC-scored fallback), `fill` (`fill_masked`: a whole-map fill masked by the other layers), `scatter` (`scatter`: tile groups and footprints placed over an area, whole and clear of each other; `scatter_groups`: the same for groups alone), `steps` (`terrace`: a heightmap cut into whole levels; `tidy_levels`: squaring them into shapes the tiles can draw; `tile_steps`: the cliffs between them), `shape` (`apply_pyramid`: a mound stamped over a rectangle; `smooth_scalar`/`blurred_at`: a heightmap box-blurred) |
 | `//render` | `preview` (`colorize`: a layer as one RGBA pixel per cell, used by the editor's overlays, the layer export and the mini-preview; a tile's pixel is its atlas tile's alpha-weighted mean color with its mean *coverage* as the alpha, so a part-transparent tile lets the layers under it through there as it does when drawn from the atlas), `compose` (full map PNG, mini-preview, `export_layer_png`) |
@@ -2042,6 +2042,31 @@ being viewed, the split-out ground part included). The cell keeps the tile as *p
 - A **locked** layer starts unticked. `editor::squash_tile_layers` is the command; it also moves the
   Generate panel's layer indices along.
 
+**"Preserve the look"** draws new tiles where no one tile will do (`level/merge.hpp`), in place of a pick.
+It is off to begin with, since it adds to the project's atlas.
+
+- **A cell gets a merged tile when what is there is more than one tile's worth**: several show through one
+  another, one is on a part-transparent layer (the result is drawn at full opacity), or one says something
+  of the cell, such as that it is blocked, which the tile that is seen does not. Cells stacked alike share
+  one. "Hides what is under it" is a test of every pixel in every season and frame, not of mean coverage.
+- **The new tiles are whole rows appended to the atlas** (`grow_atlas`, which Split tiles uses too), so no
+  index moves and other levels are untouched. It goes to a new file, `<stem>-merged.png`; only a file of that
+  kind that the tileset already draws from is written over.
+- **Squashing again adds nothing**: a tile that looks the same and says the same is used instead of a new
+  one. For that `draw_merged` always takes the lowest index of several alike.
+- **`derive_collision`, `derive_semantics` and `derive_materials` come to the same afterwards**, as placed: a
+  merged tile has every collision mask of its stack, the hidden tiles' included, and the semantic type and
+  material of the topmost that has one. Its baseline, `beneath` and properties are the topmost visible tile's.
+- **Animated stacks get a cycle and seasonal ones an alternate per season**, so one stack may be several
+  tiles. The result has one rate, the lowest animated layer's, and a tile that stood still on its layer
+  gets a still of its own rather than starting to move. Cycles that only meet after more than
+  `kMaxAnimationFrames` run at the longest one's length (`MergeSummary::uneven`).
+- **All of them go into one tileset**, the most used that can grow. A stack with a tile of another size keeps
+  its topmost visible tile and is counted (`unmerged`).
+- A merged tile is at one depth in the game, so the dialog warns when only some of the layers are z-sorted.
+- `MergeTilesJob` plans, draws and writes the atlas, and only reads the document. `editor::apply_merge` changes
+  the tileset and squashes the layers afterwards, so an atlas that cannot be written changes nothing.
+
 ### Deriving a layer from the tiles
 
 Three passes recompute a per-cell layer from what the tile layers' metadata says, so the data the
@@ -2378,6 +2403,11 @@ one check to mark required:
   all but transparent tiles keeping one, a plan counting the same and changing nothing), hidden layers
   left alone but by the top-most pick, fewer than two to read changing nothing, the originals kept and
   hidden, and the result's name cut to fit and not piling up;
+  layers squashed with their look preserved (`merge_test`, which draws the map itself before and after, in
+  every season and frame): one tile for cells stacked alike, a single clear pixel enough for one, a layer's
+  opacity and a split-out ground part drawn in, a second squash adding nothing, the derived layers the same
+  with tiles hidden or invisible among them, a still not starting to move, stacks of another size and a
+  tileset that cannot grow kept and counted, cycles too unlike counted, and an atlas grown by whole rows;
   a layer's `z_sorted` flag travelling through both formats (one layer authored
   z-sorted and the ground under it not, so both states round-trip); model operations (resize,
   derivation -- including collision replaced or only added to
@@ -2700,6 +2730,9 @@ a layer written to the project's artifacts folder as a PNG; an atlas chosen from
   ticked and its count made, a blank tile of the atlas looked through, the result selected in the lowest
   one's place, the Generate panel's layers following, then the lowest tile taken with the originals kept
   and hidden; steps 131-134);
+  the same with the look preserved, twice (off until asked for, the new tiles counted by the dialog, drawn
+  into a new row of an atlas beside the old one that loads, pixel for pixel what the stacks were, the second
+  time using those of the first, and the project written; steps 135-139);
   then "Save and quit"
   ends the session, writing an edit that only the project held. It requires no
   errors logged; the final frame and exports are kept as test outputs. The script gives the

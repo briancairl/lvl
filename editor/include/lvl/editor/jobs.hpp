@@ -16,6 +16,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <variant>
 
 // LVL
@@ -26,6 +27,7 @@
 #include "lvl/core/status.hpp"
 #include "lvl/level/io.hpp"
 #include "lvl/level/level.hpp"
+#include "lvl/level/merge.hpp"
 #include "lvl/procgen/noise.hpp"
 #include "lvl/procgen/watershed.hpp"
 #include "lvl/procgen/wfc.hpp"
@@ -395,6 +397,37 @@ struct SplitTilesJob
   void run(jobs::Progress& progress);
 };
 
+/**
+ * @brief Draws the tiles that squashing layers without changing the map's look needs
+ *
+ * What is behind the squash dialog's "Preserve the look" (see <code>level::plan_merge</code>). The
+ * atlas with the new tiles is written to <code>path</code>; one that needs none is not written.
+ * The level and the project are only read. The squash itself is done when the result is applied, so an
+ * atlas that could not be written leaves everything as it was.
+ */
+struct MergeTilesJob
+{
+  const project::Project* project = nullptr;
+  const level::Level* level = nullptr;
+  /// The atlases as the editor holds them decoded, by tileset
+  const image::Image* atlases = nullptr;
+  std::size_t atlas_count = 0;
+  /// The layers to squash (in the job's general arena)
+  const std::size_t* layers = nullptr;
+  std::size_t layer_count = 0;
+  /// Hide those layers rather than removing them
+  bool keep = false;
+  /// Where the grown atlas goes, by the tileset it would belong to (in the job's general arena)
+  const Path* paths = nullptr;
+  JobMemory* memory = nullptr;
+  /// Set by <code>run</code>, in the job's general arena
+  std::optional<level::MergePlan> plan;
+  std::optional<level::MergedTiles> tiles;
+  Status result;
+
+  void run(jobs::Progress& progress);
+};
+
 /// What a GitJob does to the project's repository
 enum class GitOperation : std::uint8_t
 {
@@ -450,6 +483,7 @@ using JobSlot = std::variant<
   jobs::Background<CompactCatalogsJob>,
   jobs::Background<ExportSectorsJob>,
   jobs::Background<SplitTilesJob>,
+  jobs::Background<MergeTilesJob>,
   jobs::Background<GitJob>>;
 
 }  // namespace lvl::editor

@@ -729,6 +729,7 @@ void finish_job(App& app)
         app.reload_atlases_after_job = true;
         LVL_LOG_INFO_FMT("Split the ground out of %zu tile(s) into %s", job.split_count, job.path.c_str());
       },
+      [&app](jobs::Background<MergeTilesJob>& bg) { apply_merge(app, bg.job()); },
       [&app](jobs::Background<GitJob>& bg) {
         auto& job = bg.job();
         if (!job.result.ok)
@@ -6807,6 +6808,111 @@ void smoke(App& app)
     app.layer = 0;
     invalidate_view(app);
     break;
+  case 135:
+  case 137: {
+    // "Preserve the look": two stacks with a tile at half strength on top, and a tile alone. Twice, since the second
+    // time has nothing left to draw
+    level::Level& lv = *app.level;
+    const auto id = static_cast<level::TileSetId>(app.tileset);
+    const level::TileSet& ts = app.project->tilesets[app.tileset];
+    const std::size_t base = level::add_layer(lv, level::LayerKind::kTiles, "smoke base");
+    app.smoke_squash_base = base;
+    level::add_layer(lv, level::LayerKind::kTiles, "smoke over");
+    level::add_layer(lv, level::LayerKind::kTiles, "smoke faint");
+    const auto put = [&lv, id](std::size_t layer, int x, level::TileIndex t) {
+      level::plane<level::TileGrid>(lv.layers[layer]).at(x, 0) = level::TileRef{id, t};
+    };
+    put(base, 0, 3);
+    put(base + 2, 0, 2);
+    put(base, 1, 2);
+    put(base + 1, 1, 0);
+    put(base + 2, 1, 3);
+    put(base, 2, 3);
+    lv.layers[base + 2].opacity = 0.5F;
+    if (step == 135)
+    {
+      app.smoke_tile_count = ts.tiles.size();
+    }
+    open_squash(app);
+    app.squash.layers.reset();
+    for (std::size_t i = 0; i < 3; ++i)
+    {
+      app.squash.layers.set(base + i);
+    }
+    if (app.squash.preserve)
+    {
+      report(app, Status::error("adding tiles to the atlas has to be asked for"));
+    }
+    app.squash.preserve = true;
+    break;
+  }
+  case 136:
+  case 138: {
+    const level::MergeSummary& sum = app.squash.merge;
+    if (
+      !ImGui::IsPopupOpen("Squash tile layers") or app.squash.stale or !app.squash.merge_status.ok or sum.layers != 3 or
+      sum.cells != 3 or sum.merged != 2 or sum.stacks != 2 or sum.tiles < 2 or sum.target != app.tileset)
+    {
+      report(app, Status::error("the squash dialog did not count the tiles it would draw"));
+    }
+    squash_tile_layers(app);
+    break;
+  }
+  case 139: {
+    // Both jobs and the reload after them are done
+    const level::Level& lv = *app.level;
+    const std::size_t base = app.smoke_squash_base;
+    const level::TileSet& ts = app.project->tilesets[app.tileset];
+    const image::Image& atlas = app.assets.images[app.tileset];
+    if (lv.layers.size() != base + 1 or lv.layers[base].opacity != 1.0F or !app.assets.status[app.tileset].ok)
+    {
+      report(app, Status::error("the layers were not squashed into one, over an atlas that loads"));
+      break;
+    }
+    const auto& cells = level::plane<level::TileGrid>(lv.layers[base]);
+    const std::size_t columns = level::slice_grid(ts.slice, atlas.width, atlas.height).width;
+    if (
+      !ts.image.view().ends_with("-merged.png") or ts.tiles.size() != app.smoke_tile_count + columns or
+      cells.at(0, 0).tile < app.smoke_tile_count or cells.at(1, 0).tile < app.smoke_tile_count or
+      cells.at(2, 0).tile != 3 or cells.values != level::plane<level::TileGrid>(lv.layers[base - 1]).values)
+    {
+      report(
+        app,
+        Status::error("squashing twice did not add the merged tiles once, in one new row, and use them both times"));
+      break;
+    }
+    const auto pixel = [&](level::TileIndex t, int x, int y) {
+      const level::TileRect r = level::tile_rect(ts.slice, atlas.width, atlas.height, t);
+      return atlas.at(r.x + x, r.y + y);
+    };
+    std::size_t wrong = 0;
+    for (int y = 0; y < ts.slice.tile_height; ++y)
+    {
+      for (int x = 0; x < ts.slice.tile_width; ++x)
+      {
+        // Tile 0 is solid, so what is under it at the second cell does not count
+        const image::Rgba first = image::blend(pixel(3, x, y), pixel(2, x, y), 0.5F);
+        const image::Rgba second = image::blend(pixel(0, x, y), pixel(3, x, y), 0.5F);
+        wrong += (pixel(cells.at(0, 0).tile, x, y) == first) ? 0 : 1;
+        wrong += (pixel(cells.at(1, 0).tile, x, y) == second) ? 0 : 1;
+      }
+    }
+    if (wrong > 0)
+    {
+      report(app, Status::error(format<96>("%zu pixel(s) of the merged tiles are not what was there", wrong)));
+    }
+    // What is on disk is what is in memory: the project names the new atlas once it is saved
+    file_action(app, FileAction::kSaveProjectAs, app.project_path.c_str());
+    if (app.project_modified)
+    {
+      report(app, Status::error("the project with the merged tiles could not be written"));
+    }
+    level::remove_layer(*app.level, base);
+    level::remove_layer(*app.level, base - 1);
+    app.layer = 0;
+    invalidate_view(app);
+    break;
+  }
   default:
     // Finish through "Save and quit": the editor exits once the save succeeds
     LVL_LOG_INFO() << "Smoke test complete";

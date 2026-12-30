@@ -442,15 +442,6 @@ void SplitTilesJob::run(jobs::Progress& progress)
     result = Status::error("the tileset has no tiles to split");
     return;
   }
-  // The split appends ROWS, so the grid has to be the one the image's size gives. With a row count
-  // fixed by hand the extra tiles would simply not be sliced, and the tile each one was cut from
-  // would end up pointing at nothing
-  if (slice.rows != 0)
-  {
-    result = Status::error("the tileset's slicing fixes its row count, so no rows can be added to it");
-    return;
-  }
-
   created = memory::allocate<level::TileIndex>(memory->general, tile_count);
   const auto old_count = static_cast<std::size_t>(grid.count());
   const std::size_t pixels_per_tile = static_cast<std::size_t>(tw) * static_cast<std::size_t>(th);
@@ -473,32 +464,15 @@ void SplitTilesJob::run(jobs::Progress& progress)
     result = Status::error("nothing is painted as ground, so there is nothing to split out");
     return;
   }
-  if (old_count + split_count > static_cast<std::size_t>(level::kNoTileIndex))
-  {
-    result = Status::error("the atlas has no room for that many more tiles");
-    return;
-  }
-
-  // Whole rows, so every appended tile sits in the slicing grid where its index says
-  const auto added_rows = static_cast<int>((split_count + grid.width - 1) / grid.width);
-  const int new_height = source.height + added_rows * (th + slice.spacing_y);
   progress.advance();
 
   progress.stage("Cutting the tiles");
+  // Whole ROWS are appended, so every new tile sits in the slicing grid where its index says
   image::Image out;
-  out.width = source.width;
-  out.height = new_height;
-  const auto total_pixels = static_cast<std::size_t>(out.width) * static_cast<std::size_t>(out.height);
-  // The atlas is sized by the user's art, so running out is a Status rather than an assert
-  if (memory::available(memory->general) < total_pixels * sizeof(image::Rgba))
+  if (result = level::grow_atlas(slice, source, split_count, memory->general, out); !result.ok)
   {
-    result = Status::error("not enough memory for an atlas that size");
     return;
   }
-  out.pixels = memory::allocate<image::Rgba>(memory->general, total_pixels);
-  std::fill_n(out.pixels, total_pixels, image::Rgba{0, 0, 0, 0});
-  std::copy_n(
-    source.pixels, static_cast<std::size_t>(source.width) * static_cast<std::size_t>(source.height), out.pixels);
 
   for (std::size_t i = 0; i < tile_count; ++i)
   {
@@ -538,6 +512,47 @@ void SplitTilesJob::run(jobs::Progress& progress)
   result = image::save_png(path.c_str(), out, memory->general);
   image_width = out.width;
   image_height = out.height;
+  progress.advance();
+}
+
+void MergeTilesJob::run(jobs::Progress& progress)
+{
+  progress.reset(3);
+  progress.stage("Finding the stacks");
+  memory::Arena& arena = memory->general;
+  plan.emplace(arena);
+  tiles.emplace(arena);
+  result = level::plan_merge(project->tilesets, atlases, atlas_count, *level, layers, layer_count, arena, *plan);
+  if (!result.ok)
+  {
+    return;
+  }
+  if (plan->summary.layers < 2)
+  {
+    result = Status::error("squashing needs at least two tile layers to read");
+    return;
+  }
+  progress.advance();
+
+  progress.stage("Drawing the merged tiles");
+  result = level::draw_merged(project->tilesets, atlases, atlas_count, *plan, arena, *tiles);
+  if (!result.ok)
+  {
+    return;
+  }
+  progress.advance();
+
+  // The last point at which stopping leaves nothing behind
+  if (progress.cancelled())
+  {
+    result = Status::error("cancelled");
+    return;
+  }
+  if (!tiles->atlas.empty())
+  {
+    progress.stage("Writing the atlas");
+    result = image::save_png(paths[plan->summary.target].c_str(), tiles->atlas, arena);
+  }
   progress.advance();
 }
 

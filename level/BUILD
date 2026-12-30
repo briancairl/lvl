@@ -15,9 +15,11 @@ cc_library(
         "src/game_object.cpp",
         "src/layer.cpp",
         "src/level.cpp",
+        "src/merge.cpp",
         "src/objects.cpp",
         "src/sprite.cpp",
         "src/squash.cpp",
+        "src/squash_common.hpp",
         "src/weather.cpp",
         "src/tileset.cpp",
         "src/types.cpp",
@@ -31,6 +33,7 @@ cc_library(
         "include/lvl/level/grid.hpp",
         "include/lvl/level/layer.hpp",
         "include/lvl/level/level.hpp",
+        "include/lvl/level/merge.hpp",
         "include/lvl/level/objects.hpp",
         "include/lvl/level/sprite.hpp",
         "include/lvl/level/squash.hpp",
@@ -85,6 +88,18 @@ cc_test(
     copts = LVL_COPTS,
     deps = [
         ":model",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "merge_test",
+    size = "small",
+    srcs = ["test/merge_test.cpp"],
+    copts = LVL_COPTS,
+    deps = [
+        ":model",
+        "//core:image",
         "@googletest//:gtest_main",
     ],
 )
