@@ -41,6 +41,17 @@ namespace lvl::level
   return image::Rgba{255, 255, 255, amount};
 }
 
+/**
+ * @brief How much of the snow stays at a pixel of something that stands on the ground, going by its mask there
+ *
+ * None lies on what is less than half opaque, which is what a shadow or the air around it is. The game goes
+ * by the same.
+ */
+[[nodiscard]] constexpr std::uint8_t accumulation_on(const image::Rgba& art, const image::Rgba& mask)
+{
+  return (art.a < 128) ? std::uint8_t{0} : accumulation_at(mask);
+}
+
 struct Accumulation
 {
   /// There is a tile here at all, for snow to lie on
@@ -54,10 +65,14 @@ struct Accumulation
  *
  * The topmost tile on a visible layer that says anything: one with a mask has that count, and one without
  * that is ground of some kind (it has a semantic type) covers up those under it. A tile that is neither,
- * a flower or a fence, has no say. This is the rule the game goes by.
+ * a flower or a fence, has no say, and neither has one that the game draws standing among its objects
+ * (<code>stands</code>), whose mask is for the snow on itself. This is the rule the game goes by.
  */
 [[nodiscard]] Accumulation
 accumulation_of(const TileSets& tilesets, const Level& level, std::size_t cell, std::string_view season = {});
+
+/// Whether the game sorts <code>tile</code>, as drawn on <code>layer</code>, among the things standing on the map
+[[nodiscard]] inline bool stands(const Layer& layer, const TileInfo& tile) { return layer.z_sorted and !tile.beneath; }
 
 /// Writes how much stays at each pixel of <code>tile</code> to <code>out</code>, in rows; 255 all over without a mask
 void read_accumulation_mask(const TileSet& tileset, const image::Image& atlas, TileIndex tile, std::uint8_t* out);

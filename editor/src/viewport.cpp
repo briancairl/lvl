@@ -470,10 +470,65 @@ const Texture* snow_texture(App& app, std::size_t tileset)
   return texture.valid() ? &texture : nullptr;
 }
 
+/**
+ * @brief A tileset's atlas with the snow that lies on its tiles in the place of each, going by the mask it has
+ *
+ * That is for the tiles that stand among the objects, which have snow on themselves rather than on the ground
+ * under them. nullptr if none of them has a mask, or it cannot be made. Good for the frame.
+ */
+const Texture* standing_snow_texture(App& app, std::size_t tileset)
+{
+  const TileSet& ts = app.project->tilesets[tileset];
+  const image::Image& atlas = app.assets.images[tileset];
+  std::uint64_t key = 0;
+  for (std::size_t t = 0; t < ts.tiles.size(); ++t)
+  {
+    if (ts.tiles[t].accumulation_mask < ts.tiles.size())
+    {
+      key = (key ^ (t << 32U) ^ ts.tiles[t].accumulation_mask) * 0x9E3779B97F4A7C15ULL;
+      key = (key ^ (key >> 29U)) | 1U;
+    }
+  }
+  if (key == 0 or atlas.empty())
+  {
+    return nullptr;
+  }
+  Texture& texture = app.assets.standing_snow[tileset];
+  if (app.assets.standing_snow_key[tileset] != key)
+  {
+    if (memory::available(app.memory.frame) < atlas.size() * sizeof(image::Rgba) + 64)
+    {
+      return nullptr;
+    }
+    const memory::Scope scope{app.memory.frame};
+    image::Image snow = image::create(app.memory.frame, atlas.width, atlas.height);
+    for (std::size_t t = 0; t < ts.tiles.size(); ++t)
+    {
+      const TileIndex mask = ts.tiles[t].accumulation_mask;
+      if (mask >= ts.tiles.size())
+      {
+        continue;
+      }
+      const TileRect to = tile_rect(ts.slice, atlas.width, atlas.height, static_cast<TileIndex>(t));
+      const TileRect from = tile_rect(ts.slice, atlas.width, atlas.height, mask);
+      for (int y = 0; y < std::min(to.height, from.height); ++y)
+      {
+        for (int x = 0; x < std::min(to.width, from.width); ++x)
+        {
+          snow.at(to.x + x, to.y + y) =
+            accumulation_pixel(accumulation_on(atlas.at(to.x + x, to.y + y), atlas.at(from.x + x, from.y + y)));
+        }
+      }
+    }
+    upload(texture, snow);
+    app.assets.standing_snow_key[tileset] = key;
+  }
+  return texture.valid() ? &texture : nullptr;
+}
+
 /// Lays snow over the cells [x0, x1) by [y0, y1), as deep as it can be: all over, or by the mask that counts
 void draw_full_snow(App& app, const Canvas& cv, int x0, int y0, int x1, int y1)
 {
-  constexpr ImU32 kSnow = IM_COL32(236, 243, 252, 235);
   const Level& lv = *app.level;
   const View& v = app.view;
   // The bare cells first, so that the masked ones can go in one draw after them
@@ -494,7 +549,7 @@ void draw_full_snow(App& app, const Canvas& cv, int x0, int y0, int x1, int y1)
         const ImVec2 p1{p0.x + cv.scale, p0.y + cv.scale};
         if (!masked)
         {
-          cv.draw->AddRectFilled(p0, p1, kSnow);
+          cv.draw->AddRectFilled(p0, p1, kFullSnow);
           continue;
         }
         const Texture* tex = snow_texture(app, at.mask.tileset);
@@ -507,7 +562,7 @@ void draw_full_snow(App& app, const Canvas& cv, int x0, int y0, int x1, int y1)
         const ImVec2 uv0{static_cast<float>(r.x) / tex->width, static_cast<float>(r.y) / tex->height};
         const ImVec2 uv1{
           static_cast<float>(r.x + r.width) / tex->width, static_cast<float>(r.y + r.height) / tex->height};
-        cv.draw->AddImage(texture_id(*tex), p0, p1, uv0, uv1, kSnow);
+        cv.draw->AddImage(texture_id(*tex), p0, p1, uv0, uv1, kFullSnow);
       }
     }
   }
@@ -539,6 +594,13 @@ void draw_layers(App& app, const Canvas& cv)
   {
     new (&seasonal[t]) memory::Vector<TileIndex>{memory::ArenaAllocator<TileIndex>{app.memory.frame}};
     resolve_season(pr.tilesets[t], view_season(app), seasonal[t]);
+  }
+
+  // What lies on the tiles that stand, as their textures are laid out
+  const Texture** standing = memory::allocate<const Texture*>(app.memory.frame, pr.tilesets.size());
+  for (std::size_t t = 0; t < pr.tilesets.size(); ++t)
+  {
+    standing[t] = (v.snow and detailed) ? standing_snow_texture(app, t) : nullptr;
   }
 
   // Snow lies over the flat tiles and under those that stand among the objects
@@ -600,12 +662,12 @@ void draw_layers(App& app, const Canvas& cv)
             continue;
           }
           const TileSet& ts = pr.tilesets[t.tileset];
-          const auto blit = [&](const TileIndex which, const ImU32 tint_col) {
+          const auto blit = [&](const Texture& from, const TileIndex which, const ImU32 tint_col) {
             const TileRect r = tile_rect(ts.slice, tex.width, tex.height, which);
             const ImVec2 uv0{static_cast<float>(r.x) / tex.width, static_cast<float>(r.y) / tex.height};
             const ImVec2 uv1{
               static_cast<float>(r.x + r.width) / tex.width, static_cast<float>(r.y + r.height) / tex.height};
-            cv.draw->AddImage(texture_id(tex), p0, p1, uv0, uv1, tint_col);
+            cv.draw->AddImage(texture_id(from), p0, p1, uv0, uv1, tint_col);
           };
           // The ground part split out of this tile (TileInfo::beneath_tile) goes down first, so the
           // editor shows the tile whole -- a game draws the two at different depths, but here they
@@ -614,9 +676,16 @@ void draw_layers(App& app, const Canvas& cv)
             drawn < ts.tiles.size() and ts.tiles[drawn].beneath_tile != kNoTileIndex and
             app.view.split_parts != SplitParts::kHidden)
           {
-            blit(ts.tiles[drawn].beneath_tile, (app.view.split_parts == SplitParts::kColoured) ? kSplitPartTint : col);
+            blit(
+              tex,
+              ts.tiles[drawn].beneath_tile,
+              (app.view.split_parts == SplitParts::kColoured) ? kSplitPartTint : col);
           }
-          blit(drawn, col);
+          blit(tex, drawn, col);
+          if (standing[t.tileset] != nullptr and drawn < ts.tiles.size() and stands(layer, ts.tiles[drawn]))
+          {
+            blit(*standing[t.tileset], drawn, kFullSnow);
+          }
         }
       }
       continue;

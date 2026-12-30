@@ -363,6 +363,9 @@ void set_split_mode(App& app, SplitMode mode);
 /// What the split tool draws over a pixel with <code>value</code> in its mask: nothing where nothing is painted
 ImU32 split_tint(SplitMode mode, std::uint8_t value);
 
+/// The zoom, the brush and picking by colour, for a window that masks are painted in
+void mask_brush_controls(MaskBrush& brush, SplitMode mode);
+
 /// Opens the tool for painting where on the selected tiles snow stays
 void open_accumulation_masks(App& app);
 
@@ -584,9 +587,15 @@ void game_object_image(App& app, const level::GameObject& object, float height);
 /// The texture of the image an atlas path names, uploaded once; nullptr while it cannot be
 const Texture* sprite_texture(App& app, const Path& atlas);
 
+/// The most snow that lies on what is drawn from <code>atlas</code>, going by <code>mask</code>; as above
+const Texture* sprite_snow_texture(App& app, const Path& atlas, const Path& mask);
+
 /// Forgets which atlases the placed objects are drawn from, so that each is read again
 void release_sprite_textures(App& app);
 /** @} */
+
+/// What View > Full snow lies over things, on the ground and on what stands there
+inline constexpr ImU32 kFullSnow = IM_COL32(236, 243, 252, 235);
 
 /// The Weather window (View > Weather)
 void weather_window(App& app);
@@ -668,6 +677,39 @@ void fill_animation_row(App& app, level::AnimationSet& set, std::size_t row, boo
  * report that the image would not load, which the windows draw in red rather than logging.
  */
 SpriteAtlas* sprite_atlas(App& app, std::size_t sheet);
+
+/// A checkerboard under the art, so what is transparent reads as transparent rather than as the window
+void checkerboard(ImDrawList* draw, const ImVec2& p0, const ImVec2& p1);
+
+/**
+ * @name The Sprite snow masks window (View > Sprite snow masks) -- see sprite_mask.cpp
+ * @{
+ */
+void sprite_mask_window(App& app);
+
+/// Opens it on the sheet and the animation chosen in the Sprite sheets window
+void open_sprite_mask(App& app);
+
+/// Takes a sheet and the mask it has, letting go of what is painted; the first animation if none is named
+void take_sprite_mask(App& app, std::string_view sheet, std::string_view sequence);
+
+/// Gives all of the snow to the animation in the window, or none
+void set_sprite_snow(App& app, bool lies);
+
+/**
+ * @brief Paints a mask at a pixel of the atlas, which has to be in a frame of the animation in the window
+ *
+ * With the brush, or over the pixels of the same colour, going by what the window is set to.
+ * <code>add</code> keeps snow off, and otherwise gives it back.
+ */
+void paint_sprite_mask(App& app, int x, int y, bool add);
+
+/// Starts the job that writes the mask, or takes it from the sheet where there is no snow left in it
+void write_sprite_mask(App& app);
+
+/// Has the sheet use the mask once it is written
+void finish_sprite_mask(App& app, const SpriteMaskJob& job);
+/** @} */
 
 /// Drops every decoded sprite atlas and rewinds the arena they live in
 void release_sprite_atlases(App& app);

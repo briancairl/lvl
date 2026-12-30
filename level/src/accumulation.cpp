@@ -58,7 +58,7 @@ Accumulation accumulation_of(const TileSets& tilesets, const Level& level, std::
     }
     const TileSet& ts = tilesets[t.tileset];
     const TileIndex drawn = seasonal_tile(ts, t.tile, season);
-    if (drawn >= ts.tiles.size())
+    if (drawn >= ts.tiles.size() or stands(layer, ts.tiles[drawn]))
     {
       continue;
     }

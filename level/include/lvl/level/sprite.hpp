@@ -19,7 +19,7 @@
  *
  * The model carries every field the files do, because a field lvl does not carry is a field a save
  * would delete. Neither file has a "format" or "version" key -- they are gft's files, not lvl's --
- * so they are told apart by what they contain, and lvl adds nothing to them.
+ * so they are told apart by what they contain, and lvl adds nothing to them but a sheet's version.
  */
 #pragma once
 
@@ -201,6 +201,9 @@ struct SpriteSheet
   std::uint32_t version = kSpriteSheetVersion;
   /// Atlas image, relative to the project root (see project::resolve)
   Path atlas;
+  /// An image as big as the atlas that says how much of the snow stays at each pixel of what stands still and
+  /// is drawn from it, relative to the root as well; empty for none, on which no snow lies (accumulation.hpp)
+  Path accumulation_mask;
   /// Atlas size in pixels, known once it has been loaded
   int image_width = 0;
   int image_height = 0;

@@ -57,22 +57,6 @@ constexpr std::array<ImU32, 8> kNameColors = {
   IM_COL32(230, 130, 255, 255),
   IM_COL32(150, 190, 90, 255)};
 
-/// A checkerboard under the art, so what is transparent reads as transparent rather than as the window
-void checkerboard(ImDrawList* draw, const ImVec2& p0, const ImVec2& p1)
-{
-  for (float y = p0.y; y < p1.y; y += 8.0F)
-  {
-    for (float x = p0.x; x < p1.x; x += 8.0F)
-    {
-      const bool even = (static_cast<int>((x - p0.x) / 8.0F) + static_cast<int>((y - p0.y) / 8.0F)) % 2 == 0;
-      draw->AddRectFilled(
-        ImVec2{x, y},
-        ImVec2{std::min(x + 8.0F, p1.x), std::min(y + 8.0F, p1.y)},
-        even ? IM_COL32(60, 60, 66, 255) : IM_COL32(44, 44, 50, 255));
-    }
-  }
-}
-
 /// Which frame of <code>sequence</code> the preview is showing, from the clock the window keeps
 std::size_t preview_frame(const SpriteWindow& w, std::size_t total)
 {
@@ -102,6 +86,32 @@ SpriteSheet* open_sheet(App& app)
   return &pr.sprites[app.sprite.sheet];
 }
 
+/// Whether the mask for the snow that a sheet names, if any, is there and is one the game would take
+Status check_mask(App& app, const SpriteSheet& sheet)
+{
+  if (sheet.accumulation_mask.empty())
+  {
+    return Status::okay();
+  }
+  Path absolute;
+  image::Info info;
+  Status s = project::resolve(app.project->root.view(), sheet.accumulation_mask.view(), absolute);
+  if (s.ok)
+  {
+    s = image::probe(absolute.c_str(), app.memory.frame, info);
+  }
+  if (s.ok and (info.width != sheet.image_width or info.height != sheet.image_height))
+  {
+    s = Status::error(
+      "The snow mask is %dx%d and the atlas it is for %dx%d. The game will refuse to load it.",
+      info.width,
+      info.height,
+      sheet.image_width,
+      sheet.image_height);
+  }
+  return s;
+}
+
 /// The sheet combo, shared by this window and the animation window's thumbnails
 void sheet_combo(App& app)
 {
@@ -121,6 +131,42 @@ void sheet_combo(App& app)
     }
     ImGui::EndCombo();
   }
+}
+
+/// Which image says where on the sheet's sprites snow stays, and what can be done about it
+void snow_mask_row(App& app, SpriteSheet& sheet)
+{
+  ImGui::PushID("snow_mask");
+  if (ImGui::Button("Paint..."))
+  {
+    open_sprite_mask(app);
+  }
+  ImGui::SetItemTooltip("Paint where on the sprites of this sheet snow stays.");
+  ImGui::SameLine();
+  if (ImGui::Button("..."))
+  {
+    open_file_dialog(app, FileAction::kSpriteSnowMask);
+  }
+  ImGui::SetItemTooltip("Choose an image as big as the atlas: snow stays where it is light and opaque.\n"
+                        "One from outside the project is copied in.");
+  ImGui::SameLine();
+  if (sheet.accumulation_mask.empty())
+  {
+    ImGui::TextDisabled("No snow mask");
+  }
+  else
+  {
+    if (ImGui::Button("Remove"))
+    {
+      sheet.accumulation_mask.clear();
+      app.project_modified = true;
+      release_sprite_atlases(app);
+    }
+    ImGui::SetItemTooltip("Have no snow lie on this sheet's sprites. The image is left where it is.");
+    ImGui::SameLine();
+    ImGui::Text("Snow mask: %s", sheet.accumulation_mask.c_str());
+  }
+  ImGui::PopID();
 }
 
 /**
@@ -564,6 +610,7 @@ SpriteAtlas* sprite_atlas(App& app, std::size_t sheet)
   SpriteSheet& s = pr.sprites[sheet];
   free_slot->sheet = sheet;
   free_slot->image = image::Image{};
+  free_slot->mask = Status::okay();
   if (s.atlas.empty())
   {
     free_slot->status = Status::error("the sheet names no atlas image");
@@ -589,6 +636,7 @@ SpriteAtlas* sprite_atlas(App& app, std::size_t sheet)
     upload(free_slot->texture, free_slot->image);
     s.image_width = free_slot->image.width;
     s.image_height = free_slot->image.height;
+    free_slot->mask = check_mask(app, s);
   }
   else
   {
@@ -596,6 +644,21 @@ SpriteAtlas* sprite_atlas(App& app, std::size_t sheet)
     LVL_LOG_WARN() << "Sprite atlas '" << s.atlas.c_str() << "': " << status.message.c_str();
   }
   return free_slot;
+}
+
+void checkerboard(ImDrawList* draw, const ImVec2& p0, const ImVec2& p1)
+{
+  for (float y = p0.y; y < p1.y; y += 8.0F)
+  {
+    for (float x = p0.x; x < p1.x; x += 8.0F)
+    {
+      const bool even = (static_cast<int>((x - p0.x) / 8.0F) + static_cast<int>((y - p0.y) / 8.0F)) % 2 == 0;
+      draw->AddRectFilled(
+        ImVec2{x, y},
+        ImVec2{std::min(x + 8.0F, p1.x), std::min(y + 8.0F, p1.y)},
+        even ? IM_COL32(60, 60, 66, 255) : IM_COL32(44, 44, 50, 255));
+    }
+  }
 }
 
 void release_sprite_atlases(App& app)
@@ -762,6 +825,12 @@ void sprite_window(App& app)
   if (atlas == nullptr or !atlas->status.ok)
   {
     ImGui::TextColored(kBad, "%s", (atlas == nullptr) ? "no atlas" : atlas->status.message.c_str());
+  }
+
+  snow_mask_row(app, sheet);
+  if (atlas != nullptr and !atlas->mask.ok)
+  {
+    ImGui::TextColored(kBad, "%s", atlas->mask.message.c_str());
   }
 
   ImGui::SetNextItemWidth(120.0F);
