@@ -80,6 +80,14 @@ protected:
     set_seasonal_variant(ts, SeasonalVariant{.tile = kGrass, .season = Name{"winter"}, .alternate = kSnow});
   }
 
+  void TearDown() override
+  {
+    // What is allocated from the arenas goes before they do
+    tilesets.reset();
+    level.reset();
+    memory::destroy(root);
+  }
+
   TileSet make_tileset(const image::Image& atlas, int side, const char* name)
   {
     TileSet ts{doc};
