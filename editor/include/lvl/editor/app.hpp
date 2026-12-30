@@ -282,6 +282,8 @@ struct View
   bool tint = false;
   /// How the viewport treats the ground split out of tiles -- see SplitParts
   SplitParts split_parts = SplitParts::kDrawn;
+  /// Draw the ground as deep in snow as its tiles' masks let it be
+  bool snow = false;
   /**
    * @brief Run the animated layers' tile cycles in the viewport, and flicker the lights that do
    *
@@ -307,6 +309,15 @@ inline constexpr int kMaxSplitTileExtent = 128;
 /// Most tiles one split works on at a time
 inline constexpr std::size_t kMaxSplitTiles = 256;
 
+/// What the split tool's brush says of the tiles it is used on
+enum class SplitMode : std::uint8_t
+{
+  /// The ground is cut out of the tiles
+  kGround,
+  /// The tiles are given masks for the snow that lies on them (TileInfo::accumulation_mask)
+  kAccumulation,
+};
+
 /**
  * @brief The split tool: which tiles are being cut in two, and the mask saying where
  *
@@ -321,10 +332,14 @@ inline constexpr std::size_t kMaxSplitTiles = 256;
  * The new tiles are APPENDED to the atlas, as whole rows below the last one, because the tile
  * index of a cell is its position in the slicing grid: appending leaves every existing index
  * where it is, so not one level that already names these tiles has to be rewritten.
+ *
+ * The same window and brush paint the other thing about a tile that only an eye can say: where on it
+ * snow stays (<code>SplitMode</code>).
  */
 struct SplitTiles
 {
   bool open = false;
+  SplitMode mode = SplitMode::kGround;
   /// Tileset the working set belongs to
   std::size_t tileset = 0;
   /// The tiles being split, taken from the palette selection
@@ -334,7 +349,8 @@ struct SplitTiles
   int tile_width = 0;
   int tile_height = 0;
   /**
-   * @brief One byte per pixel of each tile of the working set, non-zero where the ground is
+   * @brief One byte per pixel of each tile of the working set, non-zero where the ground is, or how
+   *        much of the snow stays there
    *
    * <code>count * tile_width * tile_height</code> bytes in Memory::split, laid out tile by tile
    * in the order <code>tiles</code> lists them.
@@ -344,6 +360,8 @@ struct SplitTiles
   float zoom = 8.0F;
   /// Brush radius in atlas pixels (0 paints one pixel)
   int brush = 1;
+  /// How much of the snow is left where a mask for it is painted, in [0, 1]
+  float amount = 0.0F;
   /// Painting takes ground away rather than adding it
   bool erasing = false;
   /// How near a colour has to be to the one clicked for "pick similar" to take it, in [0, 1]
@@ -677,6 +695,9 @@ struct Assets
   std::size_t current = 0;
   std::array<image::Image, kMaxTileSets> images = {};
   std::array<Texture, kMaxTileSets> textures = {};
+  /// The atlases read as masks: the snow that each pixel of them stands for. Made when first drawn
+  std::array<Texture, kMaxTileSets> snow = {};
+  std::array<bool, kMaxTileSets> snow_ready = {};
   std::array<memory::Vector<image::Rgba>, kMaxTileSets> tile_colors = {};
   /// Status of each atlas load (shown in the tileset panel)
   std::array<Status, kMaxTileSets> status = {};

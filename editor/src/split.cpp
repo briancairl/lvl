@@ -21,6 +21,10 @@
  * leads with "pick similar": the ground in these sheets is a palette of its own -- pale, washed
  * out, nothing like the saturated greens above it -- and one click with a tolerance takes nearly
  * all of it. The brush is for the rest, which is the handful of pixels where leaf meets grass.
+ *
+ * Where on a tile snow stays is the other thing only an eye can say, and is painted here in the same way
+ * (SplitMode::kAccumulation). There the tiles start under all the snow there can be, or what their masks
+ * leave of it, and painting takes it away; nothing of the tiles themselves is changed.
  */
 
 // C++ Standard Library
@@ -34,6 +38,7 @@
 
 // LVL
 #include "internal.hpp"
+#include "lvl/level/accumulation.hpp"
 #include "lvl/project/paths.hpp"
 
 namespace lvl::editor
@@ -46,6 +51,17 @@ using namespace level;
 /// Mask value of a painted pixel. One byte rather than one bit, because the brush reads and writes
 /// single pixels constantly and a bitset would buy a few kilobytes at the cost of every access
 constexpr std::uint8_t kGround = 1;
+
+/// What painting puts into the mask, and what taking it away again does
+std::uint8_t mask_value(const App& app, bool add)
+{
+  if (app.split.mode == SplitMode::kGround)
+  {
+    return add ? kGround : std::uint8_t{0};
+  }
+  const float amount = std::clamp(app.split.amount, 0.0F, 1.0F);
+  return add ? static_cast<std::uint8_t>(amount * 255.0F + 0.5F) : std::uint8_t{255};
+}
 
 /// How far apart two colours are, in [0, 1]: the largest difference over the four channels
 float color_distance(const image::Rgba& a, const image::Rgba& b)
@@ -77,7 +93,81 @@ int columns_for(const App& app, float avail)
   return std::max(1, static_cast<int>(avail / std::max(1.0F, cell)));
 }
 
+/// Whether a tile's mask says anything: some of it is ground, or keeps less than all of the snow
+bool is_painted(const App& app, std::size_t tile)
+{
+  const std::size_t per_tile =
+    static_cast<std::size_t>(app.split.tile_width) * static_cast<std::size_t>(app.split.tile_height);
+  const std::uint8_t* m = app.split.mask + tile * per_tile;
+  const std::uint8_t unpainted = mask_value(app, false);
+  return std::any_of(m, m + per_tile, [unpainted](std::uint8_t v) { return v != unpainted; });
+}
+
+/// The mask as it is when tiles are taken: no ground, or the snow that they keep now
+void start_mask(App& app)
+{
+  clear_split_mask(app);
+  if (app.split.mode == SplitMode::kGround or app.split.mask == nullptr)
+  {
+    return;
+  }
+  const image::Image& atlas = app.assets.images[app.split.tileset];
+  if (atlas.empty())
+  {
+    return;
+  }
+  const std::size_t per_tile =
+    static_cast<std::size_t>(app.split.tile_width) * static_cast<std::size_t>(app.split.tile_height);
+  for (std::size_t i = 0; i < app.split.count; ++i)
+  {
+    read_accumulation_mask(
+      app.project->tilesets[app.split.tileset], atlas, app.split.tiles[i], app.split.mask + i * per_tile);
+  }
+}
+
+/// Whether an image path is an atlas that one of the editor's tools wrote, and so may be written over
+bool is_derived_atlas(std::string_view image)
+{
+  return image.ends_with("-split.png") or image.ends_with("-merged.png") or image.ends_with("-masks.png");
+}
+
+/// <code>image</code> with <code>suffix</code> before its extension, as a PNG
+Path beside_atlas(std::string_view image, std::string_view suffix)
+{
+  const std::size_t dot = image.rfind('.');
+  const std::string_view stem = (dot == std::string_view::npos) ? image : image.substr(0, dot);
+  Path out;
+  out.assign(format<512>(
+    "%.*s%.*s.png", static_cast<int>(stem.size()), stem.data(), static_cast<int>(suffix.size()), suffix.data()));
+  return out;
+}
+
 }  // namespace
+
+void set_split_mode(App& app, SplitMode mode)
+{
+  if (app.split.mode != mode)
+  {
+    app.split.mode = mode;
+    start_mask(app);
+  }
+}
+
+void open_accumulation_masks(App& app)
+{
+  app.split.open = true;
+  set_split_mode(app, SplitMode::kAccumulation);
+  if (selection_size(app) == 0)
+  {
+    app.selection.retarget(app.tileset);
+    app.selection.set(app.tile, true);
+  }
+  if (const Status s = take_split_selection(app); !s.ok)
+  {
+    report(app, s);
+  }
+  ImGui::SetWindowFocus("Split tiles");
+}
 
 void clear_split(App& app)
 {
@@ -129,7 +219,7 @@ Status take_split_selection(App& app)
     return Status::error("not enough memory to mask that many tiles");
   }
   app.split.mask = memory::allocate<std::uint8_t>(app.memory.split, bytes);
-  std::fill_n(app.split.mask, bytes, std::uint8_t{0});
+  start_mask(app);
   return Status::okay();
 }
 
@@ -137,7 +227,7 @@ void clear_split_mask(App& app)
 {
   if (app.split.mask != nullptr)
   {
-    std::fill_n(app.split.mask, app.split.mask_bytes(), std::uint8_t{0});
+    std::fill_n(app.split.mask, app.split.mask_bytes(), mask_value(app, false));
   }
 }
 
@@ -171,7 +261,7 @@ void pick_similar(App& app, std::size_t tile, int x, int y, bool add)
         {
           if (color_distance(source_pixel(app, atlas, ts, i, px, py), want) <= app.split.tolerance)
           {
-            m[static_cast<std::size_t>(py) * tw + px] = add ? kGround : std::uint8_t{0};
+            m[static_cast<std::size_t>(py) * tw + px] = mask_value(app, add);
           }
         }
       }
@@ -277,7 +367,7 @@ void pick_similar(App& app, std::size_t tile, int x, int y, bool add)
     const int ay = stack_y[top];
     if (std::uint8_t* m = mask_at(ax, ay); m != nullptr)
     {
-      *m = add ? kGround : std::uint8_t{0};
+      *m = mask_value(app, add);
     }
     // Four-connected: a diagonal touch is a corner, not a continuation, and eight-connected leaks
     // through the single-pixel gaps this art is full of
@@ -298,7 +388,7 @@ void paint_split_mask(App& app, std::size_t tile, int x, int y, bool add)
   {
     for (int px = std::max(0, x - r); px <= std::min(tw - 1, x + r); ++px)
     {
-      m[static_cast<std::size_t>(py) * tw + px] = add ? kGround : std::uint8_t{0};
+      m[static_cast<std::size_t>(py) * tw + px] = mask_value(app, add);
     }
   }
 }
@@ -323,6 +413,25 @@ void split_window(App& app)
     return;
   }
 
+  if (skip_while_busy(app))
+  {
+    return;
+  }
+  const bool ground = app.split.mode == SplitMode::kGround;
+  if (ImGui::RadioButton("Cut the ground out", ground))
+  {
+    set_split_mode(app, SplitMode::kGround);
+  }
+  ImGui::SetItemTooltip("Paint the flat ground in the tiles, to be drawn under the characters.\n"
+                        "Changing between the two starts what is painted here afresh.");
+  ImGui::SameLine();
+  if (ImGui::RadioButton("Snow masks", !ground))
+  {
+    set_split_mode(app, SplitMode::kAccumulation);
+  }
+  ImGui::SetItemTooltip("Paint where on the tiles snow does not stay, or only some of it.\n"
+                        "Changing between the two starts what is painted here afresh.");
+
   if (ImGui::Button("Take the palette selection"))
   {
     if (const Status s = take_split_selection(app); !s.ok)
@@ -339,7 +448,10 @@ void split_window(App& app)
   {
     clear_split_mask(app);
   }
-  ImGui::SetItemTooltip("Unpaint every tile here, keeping the tiles themselves.");
+  ImGui::SetItemTooltip(
+    app.split.mode == SplitMode::kGround
+      ? "Unpaint every tile here, keeping the tiles themselves."
+      : "Put all of the snow back on every tile here, keeping the tiles themselves.");
   ImGui::SameLine();
   if (ImGui::Button("Drop the tiles"))
   {
@@ -350,12 +462,22 @@ void split_window(App& app)
   ImGui::SameLine();
   info_button(
     "split",
-    "Cut the flat ground out of a tile -- the skirt around a tree's base, a doorstep, a shadow -- into a tile of "
-    "its own, so a game can draw it under the characters walking on it while the rest of the tile still sorts "
-    "among them.\n\n"
-    "Select tiles in the palette and take them here, then paint over their ground: left-drag paints it, "
-    "right-drag takes it away, and \"Pick similar colours\" takes the pixels of the colour clicked. Splitting appends "
-    "the ground tiles to the atlas as new rows, so no existing tile moves.");
+    app.split.mode == SplitMode::kAccumulation
+      ? "Say where on a tile snow stays: on the ledge of a cliff and not down its face, less of it under a bush. The "
+        "game lies its snow over the ground as deep as the weather has made it, and these masks only take some "
+        "away.\n\n"
+        "Select tiles in the palette and take them here. They are shown under all the snow they keep. Left-drag "
+        "paints how much is to stay there, right-drag puts all of it back, and \"Pick similar colours\" does either to "
+        "the pixels of the colour clicked, which is how to clear a rock face in one go.\n\n"
+        "Writing them adds the masks to the atlas as tiles of their own, in new rows, so no existing tile moves, "
+        "and hides those from the palette. Tiles with the same mask share one. See the result with View > Full snow."
+      : "Cut the flat ground out of a tile -- the skirt around a tree's base, a doorstep, a shadow -- into a tile of "
+        "its own, so a game can draw it under the characters walking on it while the rest of the tile still sorts "
+        "among them.\n\n"
+        "Select tiles in the palette and take them here, then paint over their ground: left-drag paints it, "
+        "right-drag takes it away, and \"Pick similar colours\" takes the pixels of the colour clicked. Splitting "
+        "appends "
+        "the ground tiles to the atlas as new rows, so no existing tile moves.");
 
   if (app.split.count == 0)
   {
@@ -391,12 +513,24 @@ void split_window(App& app)
   ImGui::SliderInt("Brush", &app.split.brush, 0, 8, "%d px");
   ImGui::SameLine();
   ImGui::Checkbox("Show the mask", &app.split.overlay);
-  ImGui::SetItemTooltip("Tint the pixels painted as ground.");
+  ImGui::SetItemTooltip(
+    app.split.mode == SplitMode::kGround ? "Tint the pixels painted as ground." : "Draw the snow that stays.");
+  if (app.split.mode == SplitMode::kAccumulation)
+  {
+    float percent = app.split.amount * 100.0F;
+    ImGui::SetNextItemWidth(120.0F);
+    if (ImGui::SliderFloat("Snow that stays", &percent, 0.0F, 100.0F, "%.0f%%"))
+    {
+      app.split.amount = percent / 100.0F;
+    }
+    ImGui::SetItemTooltip("What the brush paints. With half, it takes twice as deep a snow to turn\n"
+                          "these pixels white, and some of them stay bare.");
+  }
 
   ImGui::Checkbox("Pick similar colours", &app.split.picking);
-  ImGui::SetItemTooltip("Click a pixel to take the pixels of the same colour rather than painting\n"
-                        "with the brush. The ground in these sheets is a palette of its own, so\n"
-                        "this takes nearly all of it. Right-click to take it back again.");
+  ImGui::SetItemTooltip("Click a pixel to paint the pixels of the same colour rather than with the\n"
+                        "brush. The ground in these sheets is a palette of its own, so this takes\n"
+                        "nearly all of it. Right-click to take it back again.");
   ImGui::SameLine();
   ImGui::BeginDisabled(!app.split.picking);
   ImGui::SetNextItemWidth(120.0F);
@@ -453,12 +587,15 @@ void split_window(App& app)
       {
         for (int px = 0; px < tw; ++px)
         {
-          if (m[static_cast<std::size_t>(py) * tw + px] == 0)
+          const std::uint8_t value = m[static_cast<std::size_t>(py) * tw + px];
+          if (value == 0)
           {
             continue;
           }
+          const ImU32 color = (app.split.mode == SplitMode::kGround) ? IM_COL32(255, 80, 200, 110)
+                                                                     : IM_COL32(236, 243, 252, value * 9 / 10);
           const ImVec2 q0{p0.x + px * zoom, p0.y + py * zoom};
-          draw->AddRectFilled(q0, ImVec2{q0.x + zoom, q0.y + zoom}, IM_COL32(255, 80, 200, 110));
+          draw->AddRectFilled(q0, ImVec2{q0.x + zoom, q0.y + zoom}, color);
         }
       }
     }
@@ -497,8 +634,21 @@ void split_window(App& app)
   std::size_t masked = 0;
   for (std::size_t i = 0; i < app.split.count; ++i)
   {
-    const std::uint8_t* m = app.split.mask + i * static_cast<std::size_t>(tw) * static_cast<std::size_t>(th);
-    masked += std::any_of(m, m + static_cast<std::size_t>(tw) * th, [](std::uint8_t v) { return v != 0; }) ? 1 : 0;
+    masked += is_painted(app, i) ? 1 : 0;
+  }
+  if (app.split.mode == SplitMode::kAccumulation)
+  {
+    ImGui::Text("%zu of %zu tile(s) keep less than all of the snow.", masked, app.split.count);
+    ImGui::BeginDisabled(app.job.index() != 0);
+    if (ImGui::Button("Write the masks"))
+    {
+      write_accumulation_masks(app);
+    }
+    ImGui::EndDisabled();
+    ImGui::SetItemTooltip("Write a new atlas with these masks in it as tiles of their own, and point the\n"
+                          "tiles at them. One that keeps all of the snow has its mask taken away.");
+    ImGui::End();
+    return;
   }
   // Taking the selection creates nothing; the split does. Saying where the tiles will land, before
   // the button is pressed, is the difference between a tool you can predict and one you try
@@ -556,13 +706,9 @@ void split_tiles(App& app)
   // The original is kept: the split writes beside it and the tileset is repointed, so the art the
   // project was given is still there to go back to. A later split overwrites the split atlas
   // rather than making "-split-split.png"
-  Path out = ts.image;
-  if (const std::string_view v = out.view(); v.size() < 10 or v.substr(v.size() - 10) != "-split.png")
-  {
-    const std::size_t dot = v.rfind('.');
-    const std::string_view stem = (dot == std::string_view::npos) ? v : v.substr(0, dot);
-    out.assign(format<512>("%.*s-split.png", static_cast<int>(stem.size()), stem.data()));
-  }
+  const std::string_view image = ts.image.view();
+  const bool ours = image.ends_with("-split.png") or image.ends_with("-masks.png");
+  const Path out = ours ? ts.image : beside_atlas(image, "-split");
   Path resolved;
   if (const Status s = project::resolve(pr.root.view(), out.view(), resolved); !s.ok)
   {
@@ -576,6 +722,41 @@ void split_tiles(App& app)
     job->slice = ts.slice;
     job->tiles = app.split.tiles.data();
     job->mask = app.split.mask;
+    job->tile_count = app.split.count;
+    job->path = resolved;
+    start_job(app);
+  }
+}
+
+void write_accumulation_masks(App& app)
+{
+  project::Project& pr = *app.project;
+  if (app.split.count == 0 or app.split.tileset >= pr.tilesets.size() or app.split.mode != SplitMode::kAccumulation)
+  {
+    return;
+  }
+  const TileSet& ts = pr.tilesets[app.split.tileset];
+  const image::Image& atlas = app.assets.images[app.split.tileset];
+  if (atlas.empty())
+  {
+    report(app, Status::error("the atlas is not loaded"));
+    return;
+  }
+  // The art the project was given is kept, as a split keeps it. In an atlas of the editor's own every tile
+  // that is not a mask comes out as it went in, so that is written over
+  const Path out = is_derived_atlas(ts.image.view()) ? ts.image : beside_atlas(ts.image.view(), "-masks");
+  Path resolved;
+  if (const Status s = project::resolve(pr.root.view(), out.view(), resolved); !s.ok)
+  {
+    report(app, s);
+    return;
+  }
+  if (auto* job = prepare_job<AccumulationMasksJob>(app); job != nullptr)
+  {
+    job->tileset = &ts;
+    job->source = atlas;
+    job->tiles = app.split.tiles.data();
+    job->amounts = app.split.mask;
     job->tile_count = app.split.count;
     job->path = resolved;
     start_job(app);

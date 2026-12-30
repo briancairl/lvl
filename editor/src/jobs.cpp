@@ -515,6 +515,22 @@ void SplitTilesJob::run(jobs::Progress& progress)
   progress.advance();
 }
 
+void AccumulationMasksJob::run(jobs::Progress& progress)
+{
+  progress.reset(2);
+  progress.stage("Drawing the masks");
+  result = level::draw_accumulation_masks(*tileset, source, tiles, amounts, tile_count, memory->general, masks);
+  if (!result.ok)
+  {
+    return;
+  }
+  progress.advance();
+
+  progress.stage("Writing the atlas");
+  result = image::save_png(path.c_str(), masks.atlas, memory->general);
+  progress.advance();
+}
+
 void MergeTilesJob::run(jobs::Progress& progress)
 {
   progress.reset(3);

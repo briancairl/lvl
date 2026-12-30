@@ -807,7 +807,7 @@ built once per stroke application in the frame arena, and the brush radius appli
 stamp is a single tile. The eyedropper empties the selection, so the tile it picks is what paints.
 
 With two or more tiles selected, "Batch edit" at the bottom of the Tile metadata panel writes
-metadata to all of them at once: each field (semantic type, material, hidden, collision, a
+metadata to all of them at once: each field (semantic type, material, hidden, collision, snow mask, a
 key/value property to set or a key to remove) is behind a checkbox saying whether it is applied, and
 "Take from tile N" fills the fields from the tile shown above. `level::apply_edit(tileset, TileEdit,
 tiles, count)` does the writing; like the single-tile fields, it is not undoable.
@@ -2045,6 +2045,40 @@ looks the same; a part-transparent shadow is drawn twice and comes out darker. U
 part in the Tile metadata panel is what stops the source drawing it, everywhere that tile is used.
 Adding the layer clears the undo history, as any structural change does.
 
+### Where on a tile snow stays
+
+gft lies snow over the ground as deep as its weather has made it, and at its deepest a cell is white all over.
+**`TileInfo::accumulation_mask`** names a tile that takes some of that away: a pixel keeps as much of the snow
+as the mask's is light and opaque (`accumulation_at`: red times alpha). White, or no mask, keeps all of it. It
+scales how much snow there *is* before the game decides which pixels are white, so half a mask is patches that
+come later and go sooner, not snow that shines through. This is `level/accumulation.hpp`.
+
+- **A mask is a tile of the same tileset**, as a ground part is, and is hidden from the palette. Any number of
+  tiles can name one, and a seasonal alternate has its own.
+- **The topmost tile of a cell that says anything counts** (`accumulation_of`): one with a mask, or one with a
+  semantic type and no mask, which is ground that covers what is under it. A tile with neither is looked
+  through. The game goes by the same rule, so a change to it is a change to both.
+- It is an optional `"accumulation_mask"` in JSON, and in binary is behind `binary::has_version(s, 2000)`.
+- Squashing layers with their look preserved keeps what each cell's snow looked like, bringing a mask along
+  from another tileset where it has to (`merge.hpp`).
+
+**Masks are painted in the Split tiles window** (`SplitMode::kAccumulation`; "Snow masks..." in the Tilesets
+panel, "Paint snow masks..." in Tile metadata). The tiles are shown under all the snow they keep. Left paints
+"Snow that stays", 0% to begin with, right puts it all back, and "Pick similar colours" clears a rock face in
+one go. Taking a tile that has a mask brings the mask, to be gone on with. Changing the mode starts what is
+painted afresh.
+
+"Write the masks" (`AccumulationMasksJob`, `draw_accumulation_masks`) appends them to the atlas as whole rows,
+so no index moves. Masks that are alike share a tile, one that takes nothing away is none, and a tile's own old
+mask is drawn over if nothing else uses it. It goes to a new file, `<stem>-masks.png`, unless the tileset
+already draws from an atlas one of the editor's tools wrote, which is written over. The Tile metadata panel and
+its batch edit have the index itself, to share one mask among many tiles by hand.
+
+**View > Full snow** (`draw_full_snow`) lies all the snow there can be over the flat tiles, by the masks. It
+reads them from a second texture of each atlas (`Assets::snow`), made when first wanted. It is the shape of the
+snow and not a picture of the game: that has patches, leaves water bare, and holds back on the edges of
+terraces where there is no mask.
+
 ### Squashing tile layers
 
 **Edit > Squash tile layers...** (also a button in the Layers panel, while a tile layer is selected)
@@ -2441,7 +2475,11 @@ one check to mark required:
   every season and frame): one tile for cells stacked alike, a single clear pixel enough for one, a layer's
   opacity and a split-out ground part drawn in, a second squash adding nothing, the derived layers the same
   with tiles hidden or invisible among them, a still not starting to move, stacks of another size and a
-  tileset that cannot grow kept and counted, cycles too unlike counted, and an atlas grown by whole rows;
+  tileset that cannot grow kept and counted, cycles too unlike counted, the snow on each cell the same with
+  masks from two tilesets and in two seasons, and an atlas grown by whole rows;
+  snow masks (`accumulation_test`): which counts at a cell, masks drawn into new rows with alike ones sharing a
+  tile, one drawn over only where nothing else needs it, and an atlas that cannot grow refused; a mask
+  travelling through both formats, dropped by a re-slice that loses it, and given to a row of tiles at once;
   a layer's `z_sorted` flag travelling through both formats (one layer authored
   z-sorted and the ground under it not, so both states round-trip); model operations (resize,
   derivation -- including collision replaced or only added to
@@ -2773,6 +2811,9 @@ a layer written to the project's artifacts folder as a PNG; an atlas chosen from
   time using those of the first, and the project written; steps 135-139);
   the three layers of what the weather starts with painted over a rectangle, erased and undone, and the
   Layers panel and the map drawn with each selected (steps 140-143);
+  snow masks painted for two tiles in the Split tiles window and written, only the one that had some taken away
+  getting one, in a new row; painted on and written over it, the map drawn under full snow, the project written,
+  the mask coming back when the tile is taken again, and gone once all of the snow is put back (steps 144-148);
   then "Save and quit"
   ends the session, writing an edit that only the project held. It requires no
   errors logged; the final frame and exports are kept as test outputs. The script gives the

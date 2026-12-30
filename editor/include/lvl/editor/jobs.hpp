@@ -25,6 +25,7 @@
 #include "lvl/core/jobs.hpp"
 #include "lvl/core/memory.hpp"
 #include "lvl/core/status.hpp"
+#include "lvl/level/accumulation.hpp"
 #include "lvl/level/io.hpp"
 #include "lvl/level/level.hpp"
 #include "lvl/level/merge.hpp"
@@ -398,6 +399,31 @@ struct SplitTilesJob
 };
 
 /**
+ * @brief Writes the atlas with the masks painted for some tiles in it (<code>level::draw_accumulation_masks</code>)
+ *
+ * The tileset is only read. It is given the masks when the result is applied, so an atlas that could not be
+ * written leaves everything as it was.
+ */
+struct AccumulationMasksJob
+{
+  const level::TileSet* tileset = nullptr;
+  /// The atlas as the editor holds it decoded
+  image::Image source;
+  /// The tiles, and how much snow stays at each pixel of each, tile by tile
+  const level::TileIndex* tiles = nullptr;
+  const std::uint8_t* amounts = nullptr;
+  std::size_t tile_count = 0;
+  /// Where the atlas is written
+  Path path;
+  JobMemory* memory = nullptr;
+  /// Set by <code>run</code>, in the job's general arena
+  level::AccumulationMasks masks;
+  Status result;
+
+  void run(jobs::Progress& progress);
+};
+
+/**
  * @brief Draws the tiles that squashing layers without changing the map's look needs
  *
  * What is behind the squash dialog's "Preserve the look" (see <code>level::plan_merge</code>). The
@@ -483,6 +509,7 @@ using JobSlot = std::variant<
   jobs::Background<CompactCatalogsJob>,
   jobs::Background<ExportSectorsJob>,
   jobs::Background<SplitTilesJob>,
+  jobs::Background<AccumulationMasksJob>,
   jobs::Background<MergeTilesJob>,
   jobs::Background<GitJob>>;
 

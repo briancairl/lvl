@@ -49,6 +49,8 @@ struct TileData
   std::uint8_t collision = collision::kNone;
   SemanticId semantic = kNoSemantic;
   MaterialId material = kNoMaterial;
+  /// The tile that masks the snow on it (<code>TileInfo::accumulation_mask</code>), or empty
+  TileRef accumulation_mask = kEmptyTile;
 
   friend constexpr bool operator==(const TileData&, const TileData&) = default;
 };
@@ -189,8 +191,10 @@ struct MergedTiles
  *
  * A merged tile's data is what <code>derive_collision</code>, <code>derive_semantics</code> and
  * <code>derive_materials</code> would have got from the stack: every collision mask in it, and the
- * semantic type and material of the topmost tile that has one. Its baseline, whether it is drawn
- * beneath the objects, and its properties are the topmost visible tile's.
+ * semantic type and material of the topmost tile that has one. The mask for the snow on it is the one that
+ * counted for the stack (see <code>accumulation_of</code>), drawn into the target's atlas as well if it was another
+ * tileset's. Its baseline, whether it is drawn beneath the objects, and its properties are the topmost visible
+ * tile's.
  */
 Status draw_merged(
   const TileSets& tilesets,

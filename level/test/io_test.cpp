@@ -97,6 +97,8 @@ protected:
     // And one whose ground was CUT OUT of it into a tile of its own, which is the commoner case:
     // the tile still draws the thing standing up, tile 12 draws the ground it stands on
     ts.tiles[6].beneath_tile = 12;
+    // And one that snow does not stay on all of
+    ts.tiles[2].accumulation_mask = 13;
     // A cycle of three frames, and a two-frame one beside it, so a file carrying cycles of
     // different lengths comes back with each its own length
     const TileIndex waves[] = {4, 5, 6};
@@ -334,6 +336,8 @@ protected:
     EXPECT_TRUE(tb.tiles[7].beneath);
     EXPECT_FALSE(tb.tiles[5].beneath);
     EXPECT_EQ(tb.tiles[6].beneath_tile, 12);
+    EXPECT_EQ(tb.tiles[2].accumulation_mask, 13);
+    EXPECT_EQ(tb.tiles[6].accumulation_mask, kNoTileIndex);
     ASSERT_EQ(tb.animations.size(), 2UL);
     const TileAnimation* waves_back = find_animation(tb, 4);
     ASSERT_NE(waves_back, nullptr);

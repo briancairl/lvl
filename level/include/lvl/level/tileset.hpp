@@ -134,6 +134,20 @@ struct TileInfo
    * <code>kNoTileIndex</code>, the default, means nothing was split out of this tile.
    */
   TileIndex beneath_tile = kNoTileIndex;
+  /**
+   * @brief The tile of this tileset that says how much of the snow falling on this one stays, pixel by pixel
+   *
+   * The game draws the snow lying on the ground over the flat tiles. A mask is what keeps it off the face
+   * of a cliff and leaves it on the ledge: where the mask is opaque white it lies as it does on open
+   * ground, where it is black or transparent there is none, and in between it takes that much more snow
+   * to turn white (<code>accumulation_at</code>). It only ever makes it less.
+   *
+   * It is a tile of the same tileset, for the reasons <code>beneath_tile</code> is, and any number of tiles
+   * may share one. The mask is the tile's as DRAWN, so a seasonal alternate has its own or none.
+   *
+   * <code>kNoTileIndex</code>, the default, is a tile that keeps all of it.
+   */
+  TileIndex accumulation_mask = kNoTileIndex;
 };
 
 /// A free-form key/value property of a tile ("damage" = "5", "animated" = "water", ...)
@@ -245,6 +259,8 @@ struct TileEdit
   bool beneath = false;
   bool set_beneath_tile = false;
   TileIndex beneath_tile = kNoTileIndex;
+  bool set_accumulation_mask = false;
+  TileIndex accumulation_mask = kNoTileIndex;
   /// Sets property <code>property_key</code> to <code>property_value</code>
   bool set_property = false;
   /// Removes property <code>property_key</code>

@@ -9,6 +9,7 @@ package(default_visibility = ["//visibility:public"])
 cc_library(
     name = "model",
     srcs = [
+        "src/accumulation.cpp",
         "src/auto_tile_rules.cpp",
         "src/step_rules.cpp",
         "src/frame_edit.cpp",
@@ -26,6 +27,7 @@ cc_library(
         "src/wfc_rules.cpp",
     ],
     hdrs = [
+        "include/lvl/level/accumulation.hpp",
         "include/lvl/level/auto_tile_rules.hpp",
         "include/lvl/level/step_rules.hpp",
         "include/lvl/level/frame_edit.hpp",
@@ -88,6 +90,18 @@ cc_test(
     copts = LVL_COPTS,
     deps = [
         ":model",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "accumulation_test",
+    size = "small",
+    srcs = ["test/accumulation_test.cpp"],
+    copts = LVL_COPTS,
+    deps = [
+        ":model",
+        "//core:image",
         "@googletest//:gtest_main",
     ],
 )

@@ -199,7 +199,13 @@ TileData data_of(const TileSets& tilesets, TileRef t, std::string_view season)
   {
     return {};
   }
-  return TileData{ts.tiles[drawn].collision, ts.tiles[drawn].semantic, seasonal_material(ts, t.tile, season)};
+  const TileInfo& info = ts.tiles[drawn];
+  const bool masked = info.accumulation_mask < ts.tiles.size();
+  return TileData{
+    info.collision,
+    info.semantic,
+    seasonal_material(ts, t.tile, season),
+    masked ? TileRef{t.tileset, info.accumulation_mask} : kEmptyTile};
 }
 
 TileFacts facts_of(const Art& art, TileRef t)
@@ -242,6 +248,9 @@ TileFacts facts_of(const Art& art, TileRef t)
 void add_below(TileData& upper, const TileData& lower)
 {
   upper.collision = static_cast<std::uint8_t>(upper.collision | lower.collision);
+  // Before the semantic type is taken over: ground that says nothing of the snow on it hides what does
+  const bool says = !upper.accumulation_mask.empty() or upper.semantic != kNoSemantic;
+  upper.accumulation_mask = says ? upper.accumulation_mask : lower.accumulation_mask;
   upper.semantic = (upper.semantic == kNoSemantic) ? lower.semantic : upper.semantic;
   upper.material = (upper.material == kNoMaterial) ? lower.material : upper.material;
 }
@@ -490,6 +499,18 @@ Status plan_merge(
     return f;
   };
 
+  // Whether a stack's mask is another tileset's than the one the merged tiles go into
+  const auto is_foreign_mask = [&](
+                                 TileSetId target,
+                                 const MergePart* parts,
+                                 std::size_t part_count,
+                                 const TileData& below,
+                                 std::string_view season) {
+    TileData data = data_of(tilesets, parts, part_count, season);
+    add_below(data, below);
+    return !data.accumulation_mask.empty() and data.accumulation_mask.tileset != target;
+  };
+
   IndexTable table{arena, kStacks};
   auto stack = memory::make_vector<MergePart>(arena);
   stack.reserve(read.size());
@@ -556,6 +577,8 @@ Status plan_merge(
     ++sum.cells;
     // Only what the stack does not say itself, so that cells it makes no difference to share a tile
     under.collision = static_cast<std::uint8_t>(under.collision & ~own.collision);
+    const bool masks = own.accumulation_mask.empty() and own.semantic == kNoSemantic;
+    under.accumulation_mask = masks ? under.accumulation_mask : kEmptyTile;
     under.semantic = (own.semantic == kNoSemantic) ? under.semantic : kNoSemantic;
     under.material = (own.material == kNoMaterial) ? under.material : kNoMaterial;
     TileData total = own;
@@ -588,6 +611,8 @@ Status plan_merge(
     hash = hash_value(hash, under.collision);
     hash = hash_value(hash, under.semantic);
     hash = hash_value(hash, under.material);
+    hash = hash_value(hash, under.accumulation_mask.tileset);
+    hash = hash_value(hash, under.accumulation_mask.tile);
     std::uint32_t at = table.find(hash, [&](std::uint32_t s) {
       const MergedStack& m = out.stacks[s];
       return m.under == under and m.count == stack.size() and
@@ -615,7 +640,9 @@ Status plan_merge(
       const Looks looks = looks_of(tilesets, stack.data(), stack.size());
       for (std::size_t l = 0; l < looks.count; ++l)
       {
+        // And one for its mask, which may have to be drawn there too
         sum.tiles += looks.looks[l].frames;
+        sum.tiles += is_foreign_mask(sum.target, stack.data(), stack.size(), under, looks.looks[l].name()) ? 1 : 0;
       }
       uneven.push_back(looks.uneven ? 1 : 0);
     }
@@ -651,7 +678,7 @@ Status draw_merged(
   const std::size_t old_count = slice_grid(ts.slice, atlas.width, atlas.height).count();
   const std::size_t most = plan.summary.tiles;
   if (
-    memory::available(arena) < (most + kMaxAnimationFrames) * per_tile * sizeof(Rgba) +
+    memory::available(arena) < (most + kMaxAnimationFrames + 1) * per_tile * sizeof(Rgba) +
       IndexTable::bytes(old_count + most) + most * (sizeof(MergedTile) + sizeof(SeasonalVariant)) + (1UL << 12U))
   {
     return Status::error("not enough memory to draw %zu merged tiles", most);
@@ -713,7 +740,7 @@ Status draw_merged(
   };
   const auto same_info = [](const TileInfo& a, const TileInfo& b) {
     return a.collision == b.collision and a.semantic == b.semantic and a.material == b.material and
-      a.y_sort_offset == b.y_sort_offset and a.beneath == b.beneath;
+      a.y_sort_offset == b.y_sort_offset and a.beneath == b.beneath and a.accumulation_mask == b.accumulation_mask;
   };
   const auto same_variant = [](const SeasonalVariant& a, const SeasonalVariant& b) {
     return a.season == b.season and a.alternate == b.alternate and a.material == b.material;
@@ -773,6 +800,28 @@ Status draw_merged(
     return static_cast<TileIndex>(index);
   };
 
+  // The tile of the target that is the same mask, drawn if there is none
+  Rgba* masking = memory::allocate<Rgba>(arena, per_tile);
+  const auto mask_in_target = [&](TileRef mask) {
+    if (mask.empty() or mask.tileset == target)
+    {
+      return mask.empty() ? kNoTileIndex : mask.tile;
+    }
+    const image::Image* from = art.atlas(mask.tileset);
+    const TileRect r = (from == nullptr) ? TileRect{} : art.rect(mask.tileset, mask.tile);
+    if (r.width != width or r.height != height)
+    {
+      return kNoTileIndex;
+    }
+    for (int y = 0; y < height; ++y)
+    {
+      std::copy_n(&from->at(r.x, r.y + y), width, masking + static_cast<std::size_t>(y) * width);
+    }
+    const std::uint64_t h = hash_bytes(kHashSeed, masking, per_tile * sizeof(Rgba));
+    const std::uint32_t at = table.find(h, [&](std::uint32_t t) { return looks_like(t, masking); });
+    return (at != kNone) ? static_cast<TileIndex>(at) : add(h, masking, MergedTile{.info = {.hidden = true}});
+  };
+
   for (std::size_t s = 0; s < plan.stacks.size(); ++s)
   {
     const MergedStack& stack = plan.stacks[s];
@@ -811,6 +860,7 @@ Status draw_merged(
       m.info.material = data.material;
       m.info.y_sort_offset = top_info.y_sort_offset;
       m.info.beneath = top_info.beneath;
+      m.info.accumulation_mask = mask_in_target(data.accumulation_mask);
       m.variants = (l == 0) ? variant_count : 0;
       for (std::size_t f = 1; f < frame_count; ++f)
       {

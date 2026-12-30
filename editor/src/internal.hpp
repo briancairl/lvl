@@ -353,13 +353,23 @@ level::Extents palette_grid(const App& app, std::size_t tileset);
 /// The split tool's window (View > Split tiles) -- see split.cpp
 void split_window(App& app);
 
-/// Takes the palette selection as the split tool's working set, with a blank mask
+/// Takes the palette selection as the split tool's working set, with nothing painted yet or the masks for snow
+/// that the tiles have, going by the mode
 Status take_split_selection(App& app);
+
+/// Changes what the tool is for. The tiles it holds stay, and what was painted on them goes
+void set_split_mode(App& app, SplitMode mode);
+
+/// Opens the tool for painting where on the selected tiles snow stays
+void open_accumulation_masks(App& app);
+
+/// Starts the job that writes the masks for snow into the atlas
+void write_accumulation_masks(App& app);
 
 /// Drops the split tool's working set and its mask
 void clear_split(App& app);
 
-/// Unpaints the split tool's mask, keeping the working set
+/// Unpaints the split tool's mask, keeping the working set: no ground, or all of the snow
 void clear_split_mask(App& app);
 
 /// Takes (or takes back) the pixels like the one clicked -- the splash it is in, or all of them
