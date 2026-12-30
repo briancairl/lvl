@@ -2063,10 +2063,11 @@ come later and go sooner, not snow that shines through. This is `level/accumulat
   from another tileset where it has to (`merge.hpp`).
 
 **Masks are painted in the Split tiles window** (`SplitMode::kAccumulation`; "Snow masks..." in the Tilesets
-panel, "Paint snow masks..." in Tile metadata). The tiles are shown under all the snow they keep. Left paints
-"Snow that stays", 0% to begin with, right puts it all back, and "Pick similar colours" clears a rock face in
-one go. Taking a tile that has a mask brings the mask, to be gone on with. Changing the mode starts what is
-painted afresh.
+panel, "Paint snow masks..." in Tile metadata). What is painted is what keeps snow *off*, tinted over the tile
+(`split_tint`): nothing painted is all of the snow, and full "Mask strength", which the brush has to begin with,
+is none. Right takes the paint away, and "Pick similar colours" masks a rock face in one go. That is the other
+way round from what is held and written, which is how much stays. Taking a tile that has a mask brings the mask,
+to be gone on with. Changing the mode starts what is painted afresh.
 
 "Write the masks" (`AccumulationMasksJob`, `draw_accumulation_masks`) appends them to the atlas as whole rows,
 so no index moves. Masks that are alike share a tile, one that takes nothing away is none, and a tile's own old
@@ -2813,7 +2814,8 @@ a layer written to the project's artifacts folder as a PNG; an atlas chosen from
   Layers panel and the map drawn with each selected (steps 140-143);
   snow masks painted for two tiles in the Split tiles window and written, only the one that had some taken away
   getting one, in a new row; painted on and written over it, the map drawn under full snow, the project written,
-  the mask coming back when the tile is taken again, and gone once all of the snow is put back (steps 144-148);
+  the mask coming back when the tile is taken again, and gone once the paint is (steps 144-148), and nothing
+  tinted in the window where all of the snow stays;
   then "Save and quit"
   ends the session, writing an edit that only the project held. It requires no
   errors logged; the final frame and exports are kept as test outputs. The script gives the
