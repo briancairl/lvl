@@ -6,6 +6,7 @@
 
 // C++ Standard Library
 #include <algorithm>
+#include <cmath>
 #include <limits>
 
 // LVL
@@ -14,6 +15,17 @@
 
 namespace lvl::level
 {
+
+std::int64_t moisture_steps(float value)
+{
+  if (!(value > 0.0F))
+  {
+    return 0;
+  }
+  // Held to the most there is room for first, since rounding what no integer holds is undefined
+  constexpr double kMost = 65535.0;
+  return std::llround(std::clamp(static_cast<double>(value) * kMoistureSteps, 1.0, kMost));
+}
 
 Layer make_layer(memory::Arena& arena, LayerKind kind, std::string_view name, Extents e)
 {
@@ -51,6 +63,12 @@ Layer make_layer(memory::Arena& arena, LayerKind kind, std::string_view name, Ex
   if (kind == LayerKind::kWater)
   {
     layer.opacity = 0.75F;
+  }
+  if (is_starting_moisture(kind))
+  {
+    layer.opacity = 0.75F;
+    // Past 1 is where air has more in it than it can hold, which has to look like it
+    layer.range_max = (kind == LayerKind::kHumidity) ? 2.0F : 1.0F;
   }
   return layer;
 }

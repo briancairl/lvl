@@ -167,7 +167,10 @@ void apply_cell(App& app, Layer& layer, Cell c, bool erase, float weight)
     plane<IdGrid>(layer).at(c) = erase ? 0 : app.paint.level;
     break;
   case LayerKind::kHeight:
-  case LayerKind::kWater: {
+  case LayerKind::kWater:
+  case LayerKind::kHumidity:
+  case LayerKind::kAccumulation:
+  case LayerKind::kMoisture: {
     auto& g = plane<ScalarGrid>(layer);
     float& v = g.at(c);
     const float s = app.brush.strength * weight;
@@ -195,6 +198,11 @@ void apply_cell(App& app, Layer& layer, Cell c, bool erase, float weight)
     case ScalarMode::kFlatten:
       v += (app.brush.value - v) * std::min(1.0F, s * 10.0F);
       break;
+    }
+    if (is_starting_moisture(layer.kind))
+    {
+      // There is no less than none of it
+      v = std::max(v, 0.0F);
     }
     break;
   }
@@ -376,6 +384,9 @@ void eyedrop(App& app, Cell c)
     break;
   case LayerKind::kHeight:
   case LayerKind::kWater:
+  case LayerKind::kHumidity:
+  case LayerKind::kAccumulation:
+  case LayerKind::kMoisture:
     app.brush.value = plane<ScalarGrid>(layer).at(c);
     break;
   }
@@ -417,7 +428,19 @@ const char* describe(const App& app, Cell c)
     return format<160>("level %u", static_cast<unsigned>(plane<IdGrid>(layer).at(c)));
   case LayerKind::kHeight:
   case LayerKind::kWater:
-    return format<160>("%.4f", static_cast<double>(plane<ScalarGrid>(layer).at(c)));
+  case LayerKind::kHumidity:
+  case LayerKind::kAccumulation:
+  case LayerKind::kMoisture: {
+    const float v = plane<ScalarGrid>(layer).at(c);
+    const char* note = "";
+    if (is_starting_moisture(layer.kind))
+    {
+      note = (v <= 0.0F)                                    ? " (left to the weather)"
+        : (layer.kind == LayerKind::kHumidity and v > 1.0F) ? " (falls as the game starts)"
+                                                            : "";
+    }
+    return format<160>("%.4f%s", static_cast<double>(v), note);
+  }
   }
   return "";
 }

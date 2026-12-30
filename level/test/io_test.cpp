@@ -133,6 +133,15 @@ protected:
     const auto water = add_layer(level, LayerKind::kWater, "rivers");
     plane<ScalarGrid>(level.layers[water]).at(1, 2) = 0.5F;
     level.layers[water].preview = Preview::kHeat;
+    // What the weather starts with, one of them shown and the others not
+    const auto falling = add_layer(level, LayerKind::kHumidity, "rain to begin with");
+    plane<ScalarGrid>(level.layers[falling]).at(3, 3) = 1.75F;
+    const auto lying = add_layer(level, LayerKind::kAccumulation, "snow to begin with");
+    level.layers[lying].visible = false;
+    plane<ScalarGrid>(level.layers[lying]).at(20, 9) = 0.4F;
+    const auto soaked = add_layer(level, LayerKind::kMoisture, "bog");
+    level.layers[soaked].visible = false;
+    plane<ScalarGrid>(level.layers[soaked]).at(36, 22) = 0.001F;
     const auto sem = add_layer(level, LayerKind::kSemantic, "semantics");
     plane<IdGrid>(level.layers[sem]).at(2, 2) = road;
     const auto lvls = add_layer(level, LayerKind::kLevel, "levels");
@@ -1685,7 +1694,7 @@ TEST_F(LevelIo, SectorsHoldEveryCellTheGameReads)
       EXPECT_NE(name, "scratchpad") << "a hidden tile layer is not drawn";
       for (std::size_t i = 0; i < original.layers.size(); ++i)
       {
-        if (original.layers[i].name == name and original.layers[i].kind != LayerKind::kHeight)
+        if (original.layers[i].name == name and !is_scalar(original.layers[i].kind))
         {
           exported.push_back(i);
           if (original.layers[i].kind == LayerKind::kTiles)
@@ -1727,9 +1736,9 @@ TEST_F(LevelIo, SectorsHoldEveryCellTheGameReads)
         EXPECT_EQ(h, y == 2 ? 3 : 10);
         for (const auto& layer : j["layers"])
         {
-          if (layer["layer"].get<std::size_t>() == exported.size())
+          if (layer["layer"].get<std::size_t>() >= exported.size())
           {
-            continue;  // the heightmap, which comes last and has a test of its own
+            continue;  // what the weather is seeded from, which comes last and has tests of its own
           }
           auto& out = cells.at(layer["layer"].get<std::size_t>());
           int at = 0;
@@ -1825,6 +1834,55 @@ TEST_F(LevelIo, SectorsCarryTheFirstHeightmapLastAndInWholeSteps)
   std::fill(height.values.begin(), height.values.end(), 3.0F);
   ASSERT_TRUE(save_sectors(dir.c_str(), *pr_a, original, 5, ctx).ok);
   read_json(workers[0].json, dir + "/index.json", [&](const Json& j) { EXPECT_EQ(j["layers"].size(), 2UL); });
+}
+
+TEST_F(LevelIo, SectorsCarryWhatTheWeatherStartsWithBeforeTheHeightmap)
+{
+  Level original{doc_a};
+  create_default(original, Settings{.name = "bog", .extents = {13, 9}});
+  original.layers.clear();
+  const auto hills = add_layer(original, LayerKind::kHeight, "hills");
+  plane<ScalarGrid>(original.layers[hills]).at(12, 8) = 1.0F;
+  // In no order, and hidden or not; only the first of a kind counts, and only if it says anything
+  const auto soaked = add_layer(original, LayerKind::kMoisture, "soaked");
+  original.layers[soaked].visible = false;
+  plane<ScalarGrid>(original.layers[soaked]).at(11, 6) = 0.25F;
+  const auto air = add_layer(original, LayerKind::kHumidity, "air");
+  auto& humidity = plane<ScalarGrid>(original.layers[air]);
+  humidity.at(10, 5) = 1.2345F;
+  humidity.at(11, 5) = 0.0001F;
+  humidity.at(12, 5) = 1e30F;
+  humidity.at(10, 6) = -2.0F;
+  plane<ScalarGrid>(original.layers[add_layer(original, LayerKind::kHumidity, "draft")]).at(0, 0) = 1.0F;
+  add_layer(original, LayerKind::kAccumulation, "says nothing");
+  add_layer(original, LayerKind::kTiles, "ground");
+
+  const auto dir = temp("sectors_moisture");
+  ASSERT_TRUE(save_sectors(dir.c_str(), *pr_a, original, 5, ctx).ok);
+  read_json(workers[0].json, dir + "/index.json", [&](const Json& j) {
+    const auto& layers = j["layers"];
+    ASSERT_EQ(layers.size(), 4UL);
+    const char* kNames[] = {"ground", "air", "soaked", "hills"};
+    for (std::size_t i = 0; i < 4; ++i)
+    {
+      EXPECT_EQ(layers[i]["name"].get<std::string>(), kNames[i]);
+    }
+    EXPECT_EQ(layers[1]["kind"].get<std::string>(), "humidity");
+    EXPECT_EQ(layers[1]["steps"].get<int>(), 1000);
+    EXPECT_EQ(layers[2]["kind"].get<std::string>(), "moisture");
+    EXPECT_EQ(layers[2]["steps"].get<int>(), 1000);
+  });
+  read_json(workers[0].json, dir + "/2_1.json", [&](const Json& j) {
+    const auto& layers = j["layers"];
+    ASSERT_EQ(layers.size(), 3UL);
+    EXPECT_EQ(layers[0]["layer"].get<int>(), 1);
+    EXPECT_EQ(layers[0]["runs"].get<std::vector<int>>(), (std::vector<int>{1235, 1, 1, 1, 65535, 1, 0, 9}));
+    EXPECT_EQ(layers[1]["layer"].get<int>(), 2);
+    EXPECT_EQ(layers[1]["runs"].get<std::vector<int>>(), (std::vector<int>{0, 4, 250, 1, 0, 7}));
+    EXPECT_EQ(layers[2]["layer"].get<int>(), 3);
+  });
+  // Nothing is said of the first sector, so it holds nothing
+  read_json(workers[0].json, dir + "/0_0.json", [&](const Json& j) { EXPECT_TRUE(j["layers"].empty()); });
 }
 
 TEST_F(LevelIo, ExportingFewerSectorsRemovesTheOnesLeftOver)

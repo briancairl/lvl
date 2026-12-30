@@ -17,6 +17,9 @@ portal and a spawn marker, the tileset palette and tile metadata with seasonal v
   opacity, and several tile layers squashed into one (Edit > Squash tile layers), keeping the top-most
   visible tile of each cell, the top-most, the most opaque or the bottom-most, or drawing new tiles where
   they show through one another so that the map looks the same.
+- **Weather to start with**: humidity, accumulation and moisture layers say how much water there is in the
+  air, lying on the ground and soaked into it as the game starts, so that it is raining or snowing in a
+  place from the first frame. Where nothing is painted the game's own weather decides.
 - **Layer previews**: height and water layers render as grayscale, terrain or heat ramps, contour
   lines or hillshade, overlaid on the tile map. Semantic and material layers use catalog colors;
   collision masks are drawn per flag.

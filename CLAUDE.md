@@ -194,7 +194,8 @@ holds or saves a level changes**: `levels/<name>.json` is still the source of tr
   whole level, which is what the game fits the heightmap onto.
 - `<x>_<y>.json` (`"lvl-sector"`) is one sector's cells: per layer, `runs` of `value, count` in row
   order over the sector. A layer blank over the sector is left out, and the level's last column and
-  row of sectors are only as big as what is left. **The heightmap is always the last layer**, so
+  row of sectors are only as big as what is left. **What only the game's weather wants comes last**: what it
+  starts with (`humidity`, `accumulation`, `moisture`), in `steps` of a thousandth, and then the heightmap, so
   the game, which wants it once for its weather, stops short of it every other time. Its heights are
   whole numbers, 0 to `steps` over the `cell_range` its header gives; a flat one is left out.
 
@@ -1863,6 +1864,30 @@ settings, omitted at 0; in binary it is appended to `Settings` behind `binary::h
 Both loaders refuse one outside 0..`kMaxWeatherCell`. The same goes for the heightmap: gft takes
 its weather's elevation from the first `height` layer, fitted onto the terrace levels.
 
+### What the game's weather starts with
+
+gft starts a level with weeks of weather behind it, so what is falling where as a game begins is whatever
+came of that. Three kinds of layer say otherwise, one for each place the game keeps water in, and each a
+scalar plane like a heightmap (`is_starting_moisture`):
+
+- **`kHumidity`**: the air. 1 is all it can hold there, and **what is over 1 is falling from the first frame**.
+- **`kAccumulation`**: lying on the ground, which is snow where it is cold. 1 is a full cover.
+- **`kMoisture`**: soaked into the ground. 1 is as wet as a body of water.
+
+**0 says nothing**, and leaves the cell to the game; 0.001 is how a place is said to have none. So a layer
+only speaks for where it is painted, and the previews show nothing where it is 0. The game reads the first
+layer of each kind (the lowest) whether it is shown or not, as it does the heightmap, so there may be spare
+ones to try things out on.
+
+They are painted with what paints heights: the brush, Rect and Fill, and Generate's Fill and Scatter can
+take a band of one. Under "Paint value" the Layers panel has amounts by name (`moisture_paint`: "Shower",
+"Downpour", "Covered", ...), each of which sets the brush to write it. A brush never takes one below 0.
+The previews are in the hues of the game's own debug views of the same three (Settings > Debug > Weather).
+
+In JSON a layer's kind is its name, and in binary the next three numbers, so no older file changed. A
+sectored export has them in whole thousandths (`moisture_steps`, at least one for anything over 0), after
+the layers the game keeps in memory and before the heightmap, and leaves out one that is 0 all over.
+
 ### Layers that animate
 
 A layer of waves, of flowers moving in wind, of a torch: **a tile layer whose tiles are drawn
@@ -2471,6 +2496,8 @@ one check to mark required:
   Regions round-trip in both formats with their biome, acoustics and ambient tracks (one naming a
   season, one naming none, and a region with no tracks at all), and a region deleted between two
   others still leaves each remaining region exactly its own tracks.
+  What the weather starts with is counted in whole steps, travels through both formats, and is exported with
+  the first layer of each kind that says anything, before the heightmap and whatever order they are in.
   A level exported in sectors reads back to exactly the cells it was cut from, its first heightmap last
   and in whole steps, with partial sectors
   at the far edges, blank layers left out and hidden ones handled as the game needs, a re-export with
@@ -2568,7 +2595,8 @@ one check to mark required:
   hold, corner fills with `diagonals`, tiles the rules do not know, rules that cannot express the
   shape).
 - `//render`: tile colors, compose with seasons and overlays, size refusal, mini-preview, PNG export,
-  one layer exported as a pixel per cell, a retired catalog entry drawing as nothing.
+  one layer exported as a pixel per cell, a retired catalog entry drawing as nothing, and what the weather
+  starts with showing only where there is some.
 - `//core:process_test`: both streams and the exit code captured, arguments never parsed by a shell,
   extra environment replacing the inherited entry, stdin empty so nothing waits on it, output past
   the limit dropped and reported, a missing program and a too-small arena both a `Status`, and a
@@ -2743,6 +2771,8 @@ a layer written to the project's artifacts folder as a PNG; an atlas chosen from
   the same with the look preserved, twice (off until asked for, the new tiles counted by the dialog, drawn
   into a new row of an atlas beside the old one that loads, pixel for pixel what the stacks were, the second
   time using those of the first, and the project written; steps 135-139);
+  the three layers of what the weather starts with painted over a rectangle, erased and undone, and the
+  Layers panel and the map drawn with each selected (steps 140-143);
   then "Save and quit"
   ends the session, writing an edit that only the project held. It requires no
   errors logged; the final frame and exports are kept as test outputs. The script gives the

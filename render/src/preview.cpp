@@ -50,6 +50,23 @@ float normalized(const level::Layer& layer, float v)
   return (v - layer.range_min) / range;
 }
 
+/// Hue of a kind of layer that says how much there is of something. The game's own debug views of its
+/// weather are in the same ones.
+Rgba amount_color(level::LayerKind kind)
+{
+  switch (kind)
+  {
+  case level::LayerKind::kHumidity:
+    return Rgba{235, 60, 60, 255};
+  case level::LayerKind::kAccumulation:
+    return Rgba{225, 235, 255, 255};
+  case level::LayerKind::kMoisture:
+    return Rgba{60, 220, 90, 255};
+  default:
+    return Rgba{40, 110, 220, 255};
+  }
+}
+
 }  // namespace
 
 Rgba terrain_ramp(float t)
@@ -206,9 +223,14 @@ void colorize(
     break;
   }
   case LayerKind::kHeight:
-  case LayerKind::kWater: {
+  case LayerKind::kWater:
+  case LayerKind::kHumidity:
+  case LayerKind::kAccumulation:
+  case LayerKind::kMoisture: {
     const auto& g = plane<ScalarGrid>(layer);
-    const bool water = (layer.kind == LayerKind::kWater);
+    // Those with nothing to show where there is none of what they are of, in one hue otherwise
+    const bool amount = layer.kind != LayerKind::kHeight;
+    const Rgba hue = amount_color(layer.kind);
     for (int y = 0; y < e.height; ++y)
     {
       for (int x = 0; x < e.width; ++x)
@@ -220,10 +242,10 @@ void colorize(
         switch (layer.preview)
         {
         case Preview::kNatural:
-          if (water)
+          if (amount)
           {
             c = (v > 1e-4F)
-              ? Rgba{40, 110, 220, static_cast<std::uint8_t>(std::clamp(80.0F + 175.0F * t, 0.0F, 255.0F))}
+              ? Rgba{hue.r, hue.g, hue.b, static_cast<std::uint8_t>(std::clamp(80.0F + 175.0F * t, 0.0F, 255.0F))}
               : Rgba{0, 0, 0, 0};
           }
           else
@@ -237,7 +259,7 @@ void colorize(
           break;
         case Preview::kHeat:
           c = heat_ramp(t);
-          if (water and v <= 1e-4F)
+          if (amount and v <= 1e-4F)
           {
             c.a = 0;
           }

@@ -138,6 +138,29 @@ TEST_F(Render, OverlaysBlendOverTiles)
   EXPECT_EQ(img.at(1, 0), (image::Rgba{255, 0, 0, 255}));
 }
 
+TEST_F(Render, StartingMoistureShowsOnlyWhereThereIsSome)
+{
+  for (const LayerKind kind : {LayerKind::kHumidity, LayerKind::kAccumulation, LayerKind::kMoisture})
+  {
+    const auto i = add_layer(*level, kind, enum_name(kind));
+    auto& layer = level->layers[i];
+    plane<ScalarGrid>(layer).at(1, 0) = 0.5F * layer.range_max;
+    plane<ScalarGrid>(layer).at(1, 1) = layer.range_max;
+    memory::Scope scope{scratch};
+    image::Image img;
+    img.width = extents(layer).width;
+    img.height = extents(layer).height;
+    img.pixels = memory::allocate<image::Rgba>(scratch, extents(layer).count());
+    render::colorize(*pr, layer, img);
+    EXPECT_EQ(img.at(0, 0).a, 0) << enum_name(kind);
+    EXPECT_GT(img.at(1, 0).a, 0) << enum_name(kind);
+    EXPECT_GT(img.at(1, 1).a, img.at(1, 0).a) << enum_name(kind);
+    layer.preview = Preview::kHeat;
+    render::colorize(*pr, layer, img);
+    EXPECT_EQ(img.at(0, 0).a, 0) << enum_name(kind);
+  }
+}
+
 TEST_F(Render, ComposeRefusesHugeImages)
 {
   memory::Arena tiny;
