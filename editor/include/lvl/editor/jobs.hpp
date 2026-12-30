@@ -423,6 +423,19 @@ struct AccumulationMasksJob
   void run(jobs::Progress& progress);
 };
 
+/// Writes the mask for the snow on a sprite sheet: an image as big as its atlas, of how much stays at each pixel
+struct SpriteMaskJob
+{
+  const std::uint8_t* amounts = nullptr;
+  int width = 0;
+  int height = 0;
+  Path path;
+  JobMemory* memory = nullptr;
+  Status result;
+
+  void run(jobs::Progress& progress);
+};
+
 /**
  * @brief Draws the tiles that squashing layers without changing the map's look needs
  *
@@ -510,6 +523,7 @@ using JobSlot = std::variant<
   jobs::Background<ExportSectorsJob>,
   jobs::Background<SplitTilesJob>,
   jobs::Background<AccumulationMasksJob>,
+  jobs::Background<SpriteMaskJob>,
   jobs::Background<MergeTilesJob>,
   jobs::Background<GitJob>>;
 

@@ -406,6 +406,7 @@ std::size_t intern_sprite_sheet(Project& project, std::string_view name)
   {
     // The file is about to fill it, so what it held does not linger alongside what the file says
     level::SpriteSheet& sheet = project.sprites[found];
+    sheet.accumulation_mask.clear();
     sheet.sequences.clear();
     sheet.groups.clear();
     sheet.speeds.clear();

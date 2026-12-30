@@ -127,6 +127,32 @@ TEST_F(Accumulated, IsHowLightAMaskIsTimesHowOpaque)
   }
 }
 
+TEST_F(Accumulated, NoneLiesOnWhatIsMostlySeeThrough)
+{
+  const image::Rgba half{255, 255, 255, 128};
+  EXPECT_EQ(accumulation_on({10, 20, 30, 255}, half), 128);
+  EXPECT_EQ(accumulation_on({10, 20, 30, 128}, half), 128);
+  EXPECT_EQ(accumulation_on({10, 20, 30, 127}, half), 0) << "a shadow";
+}
+
+TEST_F(Accumulated, WhatStandsAmongTheObjectsHasNoSayOfTheGround)
+{
+  auto& tiles = set().tiles;
+  tiles[0].semantic = 1;
+  tiles[1].accumulation_mask = 8;
+  tiles[2].accumulation_mask = 9;
+  tiles[2].beneath = true;
+  add({0, 0, -1, 0});
+  add({1, 2, 1, 1});
+  Layer& top = level->layers.back();
+  top.z_sorted = true;
+  EXPECT_TRUE(accumulation_of(*tilesets, *level, 0, "").mask.empty()) << "the mask of what stands is its own";
+  EXPECT_EQ(accumulation_of(*tilesets, *level, 1, "").mask, (TileRef{0, 9})) << "drawn beneath the objects";
+  EXPECT_TRUE(accumulation_of(*tilesets, *level, 2, "").ground) << "whatever is there, there is ground under it";
+  top.z_sorted = false;
+  EXPECT_EQ(accumulation_of(*tilesets, *level, 0, "").mask, (TileRef{0, 8}));
+}
+
 TEST_F(Accumulated, TheTopmostTileThatSaysAnythingCounts)
 {
   auto& tiles = set().tiles;

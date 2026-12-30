@@ -61,6 +61,7 @@ void reserve_memory(App& app)
   memory::push(m.root, m.frame, total / 100 * 3, "frame");
   memory::push(m.root, m.json, total / 100 * 2, "json");
   memory::push(m.root, m.split, total / 100 * 1, "split");
+  memory::push(m.root, m.sprite_mask, total / 100 * 1, "sprite-mask");
   // Sprite atlases, decoded on demand while a sprite window is open (see kResidentSpriteAtlases)
   memory::push(m.root, m.sprites, total / 100 * 5, "sprites");
   // The version history the Version control window shows: names and short lines of text
@@ -84,6 +85,7 @@ void apply_atlases(App& app, AtlasImages& atlases, std::size_t index)
     {
       upload(app.assets.textures[i], atlases.images[i]);
       app.assets.snow_ready[i] = false;
+      app.assets.standing_snow_key[i] = 0;
       level::TileSet& ts = app.project->tilesets[i];
       // The atlas defines the slicing grid
       if (ts.image_width != atlases.images[i].width or ts.image_height != atlases.images[i].height)
@@ -99,6 +101,8 @@ void apply_atlases(App& app, AtlasImages& atlases, std::size_t index)
       release(app.assets.textures[i]);
       release(app.assets.snow[i]);
       app.assets.snow_ready[i] = false;
+      release(app.assets.standing_snow[i]);
+      app.assets.standing_snow_key[i] = 0;
     }
   }
   invalidate_view(app);
@@ -756,6 +760,7 @@ void finish_job(App& app)
         app.reload_atlases_after_job = true;
         LVL_LOG_INFO_FMT("Drew %zu new mask(s) into %s", job.masks.added, job.path.c_str());
       },
+      [&app](jobs::Background<SpriteMaskJob>& bg) { finish_sprite_mask(app, bg.job()); },
       [&app](jobs::Background<MergeTilesJob>& bg) { apply_merge(app, bg.job()); },
       [&app](jobs::Background<GitJob>& bg) {
         auto& job = bg.job();
@@ -1087,6 +1092,14 @@ void apply_import(App& app, FileAction action, std::string_view stored)
       release_sprite_atlases(app);
     }
     break;
+  case FileAction::kSpriteSnowMask:
+    if (app.sprite.sheet < app.project->sprites.size())
+    {
+      app.project->sprites[app.sprite.sheet].accumulation_mask.assign(stored);
+      app.project_modified = true;
+      release_sprite_atlases(app);
+    }
+    break;
   case FileAction::kSeedImage:
     app.generators.seed_image.assign(stored);
     break;
@@ -1121,8 +1134,9 @@ void request_import(App& app, FileAction action, const char* path)
     apply_import(app, action, std::string_view{path});
     return;
   }
-  const project::Folder folder = (action == FileAction::kAtlasImage or action == FileAction::kSpriteAtlas)
-    ? project::Folder::kAtlases
+  const bool atlas =
+    action == FileAction::kAtlasImage or action == FileAction::kSpriteAtlas or action == FileAction::kSpriteSnowMask;
+  const project::Folder folder = atlas     ? project::Folder::kAtlases
     : (action == FileAction::kRegionTrack) ? project::Folder::kAudio
                                            : project::Folder::kImages;
   project::CopyPlan plan;
@@ -1206,7 +1220,7 @@ void adopt_tileset_atlas(App& app, const char* file)
 }
 
 /**
- * @brief Brings the atlas of a just-imported sprite sheet in with it
+ * @brief Finds an image that a just-imported sprite sheet names, and brings it in
  *
  * Exactly the problem <code>adopt_tileset_atlas</code> solves, for the same reason: a gft sprite
  * file stores its atlas relative to the gft run directory ("assets/sprites/red/front_movement.png"),
@@ -1214,22 +1228,16 @@ void adopt_tileset_atlas(App& app, const char* file)
  * looked for nearest first and the first candidate that exists goes through
  * <code>request_import</code> -- inside the tree it is stored relative to the root with nothing
  * asked, outside it raises the same copy-into-the-project prompt. Nothing found leaves the stored
- * path alone, and the red status in the Sprite sheets window is then the right report.
+ * path alone, and what is wrong is then said in red in the Sprite sheets window.
  */
-void adopt_sprite_atlas(App& app, const char* file)
+void adopt_sprite_image(App& app, const char* file, const Path& stored, FileAction action)
 {
-  project::Project& pr = *app.project;
-  if (app.sprite.sheet >= pr.sprites.size())
-  {
-    return;
-  }
-  const Path stored{pr.sprites[app.sprite.sheet].atlas.view()};
   if (stored.empty())
   {
     return;
   }
   Path candidate;
-  if (project::resolve(pr.root.view(), stored.view(), candidate).ok and file::exists(candidate.c_str()))
+  if (project::resolve(app.project->root.view(), stored.view(), candidate).ok and file::exists(candidate.c_str()))
   {
     return;
   }
@@ -1253,10 +1261,38 @@ void adopt_sprite_atlas(App& app, const char* file)
       }
       if (project::join(base, tail, candidate).ok and file::exists(candidate.c_str()))
       {
-        request_import(app, FileAction::kSpriteAtlas, candidate.c_str());
+        request_import(app, action, candidate.c_str());
         return;
       }
     }
+  }
+}
+
+/// Brings the atlas of a just-imported sprite sheet in with it, and then the mask for the snow on it
+void adopt_sprite_atlas(App& app, const char* file)
+{
+  if (app.sprite.sheet >= app.project->sprites.size())
+  {
+    return;
+  }
+  const Path stored = app.project->sprites[app.sprite.sheet].atlas;
+  app.sprite.adopting.assign(file);
+  adopt_sprite_image(app, file, stored, FileAction::kSpriteAtlas);
+}
+
+/// Goes on to the mask once whatever was asked about the atlas is answered, as one thing is asked at a time
+void adopt_sprite_mask(App& app)
+{
+  if (app.sprite.adopting.empty() or !app.pending_import.source.empty())
+  {
+    return;
+  }
+  const Path file = app.sprite.adopting;
+  app.sprite.adopting.clear();
+  if (app.sprite.sheet < app.project->sprites.size())
+  {
+    const Path stored = app.project->sprites[app.sprite.sheet].accumulation_mask;
+    adopt_sprite_image(app, file.c_str(), stored, FileAction::kSpriteSnowMask);
   }
 }
 
@@ -2119,6 +2155,8 @@ void main_menu(App& app)
       ImGui::MenuItem("Tile groups", nullptr, &app.panels.tile_groups);
       ImGui::MenuItem("Split tiles", nullptr, &app.split.open);
       ImGui::MenuItem("Sprite sheets", nullptr, &app.sprite.open);
+      ImGui::MenuItem("Sprite snow masks", nullptr, &app.sprite_mask.open);
+      ImGui::SetItemTooltip("Where on the trees, houses and other things that stand still snow stays");
       ImGui::MenuItem("Object animations", nullptr, &app.animation.open);
       ImGui::MenuItem("Boxes and baselines", nullptr, &app.box.open);
       ImGui::SetItemTooltip("The collision box and baseline of many frames, of many animations, at once");
@@ -7135,6 +7173,158 @@ void smoke(App& app)
     app.undo.clear();
     invalidate_view(app);
     break;
+  case 149: {
+    // A mask for the snow on what a static is drawn from, painted as the window does
+    project::Project& pr = *app.project;
+    const project::SequenceRef bob = project::find_sequence(pr, "smoke_bob");
+    if (!bob.found())
+    {
+      report(app, Status::error("no animation to paint a snow mask for"));
+      break;
+    }
+    app.sprite.sheet = bob.sheet;
+    app.sprite.sequence = bob.sequence;
+    open_sprite_mask(app);
+    SpriteMask& w = app.sprite_mask;
+    // The one frame it repeats, at (16, 16)
+    const auto kept = [&w](int x, int y) {
+      return static_cast<int>(w.amounts[static_cast<std::size_t>(y) * static_cast<std::size_t>(w.width) + x]);
+    };
+    if (w.amounts == nullptr or w.sequence != std::string_view{"smoke_bob"} or w.modified or kept(20, 20) != 0)
+    {
+      report(app, Status::error("a sheet with no snow mask was not taken as one that keeps the snow off"));
+      break;
+    }
+    set_sprite_snow(app, true);
+    if (kept(16, 16) != 255 or kept(31, 31) != 255 or kept(15, 16) != 0 or kept(32, 31) != 0 or !w.modified)
+    {
+      report(app, Status::error("giving an animation snow did not give it to its frames alone"));
+    }
+    w.picking = false;
+    w.brush = 1;
+    w.strength = 0.5F;
+    // At the frame's corner, so that some of the brush is off it
+    paint_sprite_mask(app, 16, 16, true);
+    if (kept(16, 16) != 128 or kept(17, 17) != 128 or kept(18, 16) != 255 or kept(15, 15) != 0)
+    {
+      report(app, Status::error("the brush did not keep to the frame it was used on"));
+    }
+    paint_sprite_mask(app, 0, 0, true);
+    if (kept(0, 0) != 0)
+    {
+      report(app, Status::error("a pixel that is in no frame of the animation was painted"));
+    }
+    // By colour: with no limit to how unlike they are, all of the frame and nothing else, and back again
+    w.picking = true;
+    w.tolerance = 1.0F;
+    w.strength = 1.0F;
+    for (const bool touching : {true, false})
+    {
+      w.contiguous = touching;
+      paint_sprite_mask(app, 20, 20, true);
+      const bool all_off = kept(16, 16) == 0 and kept(31, 31) == 0;
+      paint_sprite_mask(app, 20, 20, false);
+      if (!all_off or kept(16, 16) != 255 or kept(31, 31) != 255 or kept(32, 31) != 0)
+      {
+        report(app, Status::error("picking by colour did not paint the frame, and take the paint away again"));
+      }
+    }
+    w.picking = false;
+    w.tolerance = 0.12F;
+    w.brush = 0;
+    w.strength = 0.5F;
+    paint_sprite_mask(app, 16, 16, true);
+    app.project_modified = false;
+    write_sprite_mask(app);
+    // Drawn under the job as well, which is when a window that ends itself twice aborts
+    ImGui::SetWindowFocus("Sprite snow masks");
+    break;
+  }
+  case 150: {
+    project::Project& pr = *app.project;
+    SpriteMask& w = app.sprite_mask;
+    const std::size_t at = project::find_sprite_sheet(pr, w.sheet.view());
+    const ImGuiWindow* window = ImGui::FindWindowByName("Sprite snow masks");
+    if (window == nullptr or !window->Active)
+    {
+      report(app, Status::error("the Sprite snow masks window is not on screen"));
+    }
+    if (
+      at == project::kNoSpriteSheet or w.modified or !app.project_modified or
+      pr.sprites[at].accumulation_mask != std::string_view{"assets/atlases/smoke_boxes-snow.png"} or
+      !sprite_atlas(app, at)->mask.ok)
+    {
+      report(app, Status::error("the snow mask was not written into the project and given to its sheet"));
+      break;
+    }
+    // Under full snow the static that plays it has some on it, and is drawn with it for a frame
+    const std::size_t tree = project::find_game_object(pr, level::GameObjectKind::kStatic, "smoke_tree_1");
+    app.view.snow = true;
+    app.looks = LookCache{};
+    if (tree == level::kNoGameObject or look_of(app, pr.game_objects[tree]).snow == nullptr)
+    {
+      report(app, Status::error("no snow is shown on a static whose sheet has a mask for it"));
+    }
+    center_view_on_object(app, tree);
+    // A mask of another size is one the game refuses, which is said
+    const Path right = pr.sprites[at].accumulation_mask;
+    pr.sprites[at].accumulation_mask.assign("artifacts/demo.layer.png");
+    release_sprite_atlases(app);
+    if (sprite_atlas(app, at)->mask.ok)
+    {
+      report(app, Status::error("a snow mask that is not as big as its atlas was not noticed"));
+    }
+    pr.sprites[at].accumulation_mask = right;
+    release_sprite_atlases(app);
+    file_action(app, FileAction::kSaveProjectAs, app.project_path.c_str());
+    break;
+  }
+  case 151: {
+    // Read back: the sheet's file names it, and what was painted is what is in it
+    project::Project& pr = *app.project;
+    SpriteMask& w = app.sprite_mask;
+    app.view.snow = false;
+    file_action(app, FileAction::kLoadSpriteSheet, "smoke_project/sprites/smoke_boxes.sprite.json");
+    const std::size_t at = project::find_sprite_sheet(pr, "smoke_boxes");
+    take_sprite_mask(app, "smoke_boxes", "smoke_bob");
+    const auto width = static_cast<std::size_t>(w.width);
+    if (
+      pr.sprites[at].accumulation_mask.empty() or w.amounts == nullptr or w.amounts[16 * width + 16] != 128 or
+      w.amounts[16 * width + 17] != 255 or w.amounts[0] != 0)
+    {
+      report(app, Status::error("the snow mask did not come back as it was painted"));
+      break;
+    }
+    // Written again over its own file. The window is drawn here, while the job is running
+    paint_sprite_mask(app, 17, 16, true);
+    write_sprite_mask(app);
+    if (!busy(app) or !ImGui::FindWindowByName("Sprite snow masks")->Active)
+    {
+      report(app, Status::error("the Sprite snow masks window is not on screen to be drawn while busy"));
+      break;
+    }
+    sprite_mask_window(app);
+    break;
+  }
+  case 152: {
+    project::Project& pr = *app.project;
+    const std::size_t at = project::find_sprite_sheet(pr, "smoke_boxes");
+    if (
+      pr.sprites[at].accumulation_mask != std::string_view{"assets/atlases/smoke_boxes-snow.png"} or
+      file::exists("smoke_project/assets/atlases/smoke_boxes-2-snow.png"))
+    {
+      report(app, Status::error("a snow mask painted on again was not written over the one there was"));
+    }
+    // With no snow left on any of it, the sheet is one without a mask
+    set_sprite_snow(app, false);
+    write_sprite_mask(app);
+    if (!pr.sprites[at].accumulation_mask.empty() or !app.project_modified or app.sprite_mask.modified)
+    {
+      report(app, Status::error("taking all of the snow away did not take the mask from the sheet"));
+    }
+    app.sprite_mask.open = false;
+    break;
+  }
   default:
     // Finish through "Save and quit": the editor exits once the save succeeds
     LVL_LOG_INFO() << "Smoke test complete";
@@ -7443,6 +7633,7 @@ void frame(App& app)
   }
   split_window(app);
   sprite_window(app);
+  sprite_mask_window(app);
   animation_window(app);
   boxes_window(app);
   game_objects_window(app);
@@ -7477,6 +7668,7 @@ void frame(App& app)
   welcome_prompt(app);
   exit_prompt(app);
   import_prompt(app);
+  adopt_sprite_mask(app);
   process_deletes(app);
   job_progress(app);
   error_popup(app);
@@ -7994,6 +8186,9 @@ void file_action(App& app, FileAction action, const char* path)
     break;
   case FileAction::kSpriteAtlas:
     request_import(app, FileAction::kSpriteAtlas, path);
+    break;
+  case FileAction::kSpriteSnowMask:
+    request_import(app, FileAction::kSpriteSnowMask, path);
     break;
   case FileAction::kLoadPaths:
     small_io([&](level::IoContext& ctx) {

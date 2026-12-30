@@ -40,6 +40,7 @@
 #include "internal.hpp"
 #include "lvl/level/accumulation.hpp"
 #include "lvl/project/paths.hpp"
+#include "mask_brush.hpp"
 
 namespace lvl::editor
 {
@@ -59,19 +60,7 @@ std::uint8_t mask_value(const App& app, bool add)
   {
     return add ? kGround : std::uint8_t{0};
   }
-  // What is painted is what takes snow away, and what is held is how much of it is left
-  const float left = 1.0F - std::clamp(app.split.strength, 0.0F, 1.0F);
-  return add ? static_cast<std::uint8_t>(left * 255.0F + 0.5F) : std::uint8_t{255};
-}
-
-/// How far apart two colours are, in [0, 1]: the largest difference over the four channels
-float color_distance(const image::Rgba& a, const image::Rgba& b)
-{
-  const int dr = std::abs(static_cast<int>(a.r) - static_cast<int>(b.r));
-  const int dg = std::abs(static_cast<int>(a.g) - static_cast<int>(b.g));
-  const int db = std::abs(static_cast<int>(a.b) - static_cast<int>(b.b));
-  const int da = std::abs(static_cast<int>(a.a) - static_cast<int>(b.a));
-  return static_cast<float>(std::max({dr, dg, db, da})) / 255.0F;
+  return snow_left(app.split, add);
 }
 
 /// Pixel at (x, y) of tile i of the working set, or a transparent pixel if it is off the atlas
@@ -336,59 +325,15 @@ void pick_similar(App& app, std::size_t tile, int x, int y, bool add)
   };
 
   const TileRect seed_rect = tile_rect(ts.slice, atlas.width, atlas.height, app.split.tiles[tile]);
-  // One byte per pixel of the working set says whether the flood has already been here. The mask
-  // itself cannot serve: erasing floods through pixels whose mask is being cleared
-  const std::size_t bytes = app.split.mask_bytes();
-  if (memory::available(app.memory.frame) < bytes * (1 + 2 * sizeof(std::int32_t)))
+  const int sx = seed_rect.x + x;
+  const int sy = seed_rect.y + y;
+  if (sx < 0 or sy < 0 or sx >= atlas.width or sy >= atlas.height)
   {
-    LVL_LOG_WARN() << "not enough scratch for a contiguous pick; falling back to the whole set";
     return;
   }
-  memory::Scope scope{app.memory.frame};
-  auto* seen = memory::allocate<std::uint8_t>(app.memory.frame, bytes);
-  std::fill_n(seen, bytes, std::uint8_t{0});
-  auto* stack_x = memory::allocate<std::int32_t>(app.memory.frame, bytes);
-  auto* stack_y = memory::allocate<std::int32_t>(app.memory.frame, bytes);
-  std::size_t top = 0;
-
-  const auto push = [&](int ax, int ay) {
-    if (ax < 0 or ay < 0 or ax >= atlas.width or ay >= atlas.height or top >= bytes)
-    {
-      return;
-    }
-    std::uint8_t* m = mask_at(ax, ay);
-    if (m == nullptr)
-    {
-      return;
-    }
-    std::uint8_t& been = seen[static_cast<std::size_t>(m - app.split.mask)];
-    if (been != 0 or color_distance(atlas.at(ax, ay), want) > app.split.tolerance)
-    {
-      return;
-    }
-    been = 1;
-    stack_x[top] = ax;
-    stack_y[top] = ay;
-    ++top;
-  };
-
-  push(seed_rect.x + x, seed_rect.y + y);
-  while (top > 0)
-  {
-    --top;
-    const int ax = stack_x[top];
-    const int ay = stack_y[top];
-    if (std::uint8_t* m = mask_at(ax, ay); m != nullptr)
-    {
-      *m = mask_value(app, add);
-    }
-    // Four-connected: a diagonal touch is a corner, not a continuation, and eight-connected leaks
-    // through the single-pixel gaps this art is full of
-    push(ax + 1, ay);
-    push(ax - 1, ay);
-    push(ax, ay + 1);
-    push(ax, ay - 1);
-  }
+  const std::size_t bytes = app.split.mask_bytes();
+  flood_mask(
+    app.memory.frame, atlas, sx, sy, app.split.tolerance, mask_value(app, add), app.split.mask, bytes, bytes, mask_at);
 }
 
 void paint_split_mask(App& app, std::size_t tile, int x, int y, bool add)
@@ -404,6 +349,47 @@ void paint_split_mask(App& app, std::size_t tile, int x, int y, bool add)
       m[static_cast<std::size_t>(py) * tw + px] = mask_value(app, add);
     }
   }
+}
+
+void mask_brush_controls(MaskBrush& brush, SplitMode mode)
+{
+  ImGui::SetNextItemWidth(120.0F);
+  ImGui::SliderFloat("Zoom", &brush.zoom, 2.0F, 24.0F, "%.0fx");
+  ImGui::SameLine();
+  ImGui::SetNextItemWidth(100.0F);
+  ImGui::SliderInt("Brush", &brush.brush, 0, 8, "%d px");
+  ImGui::SameLine();
+  ImGui::Checkbox("Show the mask", &brush.overlay);
+  ImGui::SetItemTooltip(
+    mode == SplitMode::kGround ? "Tint the pixels painted as ground."
+                               : "Tint the pixels that keep snow off, more strongly the more of it they do.");
+  if (mode == SplitMode::kAccumulation)
+  {
+    float percent = brush.strength * 100.0F;
+    ImGui::SetNextItemWidth(120.0F);
+    if (ImGui::SliderFloat("Mask strength", &percent, 0.0F, 100.0F, "%.0f%%"))
+    {
+      brush.strength = percent / 100.0F;
+    }
+    ImGui::SetItemTooltip("How much of the snow the brush keeps off: all of it at 100%%. With half, it takes\n"
+                          "twice as deep a snow to turn these pixels white, and some of them stay bare.");
+  }
+
+  ImGui::Checkbox("Pick similar colours", &brush.picking);
+  ImGui::SetItemTooltip("Click a pixel to paint the pixels of the same colour rather than with the\n"
+                        "brush. What is one thing in a sheet is mostly a palette of its own, so this\n"
+                        "takes nearly all of it. Right-click to take it back again.");
+  ImGui::SameLine();
+  ImGui::BeginDisabled(!brush.picking);
+  ImGui::SetNextItemWidth(120.0F);
+  ImGui::SliderFloat("Tolerance", &brush.tolerance, 0.0F, 0.6F, "%.2f");
+  ImGui::SameLine();
+  ImGui::Checkbox("Touching only", &brush.contiguous);
+  ImGui::SetItemTooltip("Take only the splash of colour the click lands in, rather than every\n"
+                        "pixel of that colour wherever it is. It flows across the edges of tiles,\n"
+                        "since a thing drawn over several carries on through them, but not into\n"
+                        "any that are not being worked on.");
+  ImGui::EndDisabled();
 }
 
 void split_window(App& app)
@@ -520,43 +506,7 @@ void split_window(App& app)
     return;
   }
 
-  ImGui::SetNextItemWidth(120.0F);
-  ImGui::SliderFloat("Zoom", &app.split.zoom, 2.0F, 24.0F, "%.0fx");
-  ImGui::SameLine();
-  ImGui::SetNextItemWidth(100.0F);
-  ImGui::SliderInt("Brush", &app.split.brush, 0, 8, "%d px");
-  ImGui::SameLine();
-  ImGui::Checkbox("Show the mask", &app.split.overlay);
-  ImGui::SetItemTooltip(
-    app.split.mode == SplitMode::kGround ? "Tint the pixels painted as ground."
-                                         : "Tint the pixels that keep snow off, more strongly the more of it they do.");
-  if (app.split.mode == SplitMode::kAccumulation)
-  {
-    float percent = app.split.strength * 100.0F;
-    ImGui::SetNextItemWidth(120.0F);
-    if (ImGui::SliderFloat("Mask strength", &percent, 0.0F, 100.0F, "%.0f%%"))
-    {
-      app.split.strength = percent / 100.0F;
-    }
-    ImGui::SetItemTooltip("How much of the snow the brush keeps off: all of it at 100%. With half, it takes\n"
-                          "twice as deep a snow to turn these pixels white, and some of them stay bare.");
-  }
-
-  ImGui::Checkbox("Pick similar colours", &app.split.picking);
-  ImGui::SetItemTooltip("Click a pixel to paint the pixels of the same colour rather than with the\n"
-                        "brush. The ground in these sheets is a palette of its own, so this takes\n"
-                        "nearly all of it. Right-click to take it back again.");
-  ImGui::SameLine();
-  ImGui::BeginDisabled(!app.split.picking);
-  ImGui::SetNextItemWidth(120.0F);
-  ImGui::SliderFloat("Tolerance", &app.split.tolerance, 0.0F, 0.6F, "%.2f");
-  ImGui::SameLine();
-  ImGui::Checkbox("Touching only", &app.split.contiguous);
-  ImGui::SetItemTooltip("Take only the splash of colour the click lands in, rather than every\n"
-                        "pixel of that colour wherever it is. It flows across tile edges, since a\n"
-                        "thing drawn over several tiles carries on through them, but not into\n"
-                        "tiles outside the working set.");
-  ImGui::EndDisabled();
+  mask_brush_controls(app.split, app.split.mode);
 
   ImGui::TextDisabled("%zu tile(s)", app.split.count);
 

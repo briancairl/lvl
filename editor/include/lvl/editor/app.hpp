@@ -77,6 +77,8 @@ struct Memory
   memory::Arena json;
   /// The split tool's paint mask, which has to survive between frames while it is painted
   memory::Arena split;
+  /// The mask being painted for the sprites of a sheet, which has to survive between frames as well
+  memory::Arena sprite_mask;
   /// Decoded sprite atlases, kept between frames while a sheet is being edited (see SpriteAssets)
   memory::Arena sprites;
   /// The project's version history as last read, kept between frames (see VersionWindow)
@@ -303,6 +305,27 @@ struct View
   float canvas_h = 0.0F;
 };
 
+/// How a mask is painted over some art: what the Split tiles and Sprite snow masks windows have in common
+struct MaskBrush
+{
+  /// Zoom of what is painted on, in screen pixels per pixel of the art
+  float zoom = 8.0F;
+  /// Brush radius in pixels of the art (0 paints one pixel)
+  int brush = 1;
+  /// How much of the snow is taken away where a mask for it is painted, in [0, 1]
+  float strength = 1.0F;
+  /// How near a colour has to be to the one clicked for "pick similar" to take it, in [0, 1]
+  float tolerance = 0.12F;
+  /// Pick similar colours rather than paint with the brush
+  bool picking = false;
+  /// A pick takes only the splash of colour the click lands in, rather than every pixel of that
+  /// colour in the working set. On by default: matching everywhere also takes the leaf highlights
+  /// that happen to share a colour with the grass
+  bool contiguous = true;
+  /// Draw the mask over the art
+  bool overlay = true;
+};
+
 /// Widest/tallest a tile the split tool will work on, in pixels
 inline constexpr int kMaxSplitTileExtent = 128;
 
@@ -336,7 +359,7 @@ enum class SplitMode : std::uint8_t
  * The same window and brush paint the other thing about a tile that only an eye can say: where on it
  * snow stays (<code>SplitMode</code>).
  */
-struct SplitTiles
+struct SplitTiles : MaskBrush
 {
   bool open = false;
   SplitMode mode = SplitMode::kGround;
@@ -356,29 +379,38 @@ struct SplitTiles
    * in the order <code>tiles</code> lists them.
    */
   std::uint8_t* mask = nullptr;
-  /// Zoom of the working set, in screen pixels per atlas pixel
-  float zoom = 8.0F;
-  /// Brush radius in atlas pixels (0 paints one pixel)
-  int brush = 1;
-  /// How much of the snow is taken away where a mask for it is painted, in [0, 1]
-  float strength = 1.0F;
-  /// Painting takes ground away rather than adding it
-  bool erasing = false;
-  /// How near a colour has to be to the one clicked for "pick similar" to take it, in [0, 1]
-  float tolerance = 0.12F;
-  /// Pick similar colours rather than paint with the brush
-  bool picking = false;
-  /// A pick takes only the splash of colour the click lands in, rather than every pixel of that
-  /// colour in the working set. On by default: matching everywhere also takes the leaf highlights
-  /// that happen to share a colour with the grass
-  bool contiguous = true;
-  /// Draw the mask over the art rather than beside it
-  bool overlay = true;
 
   [[nodiscard]] std::size_t mask_bytes() const
   {
     return count * static_cast<std::size_t>(tile_width) * static_cast<std::size_t>(tile_height);
   }
+};
+
+/**
+ * @brief The Sprite snow masks window: where on the sprites of a sheet snow stays
+ *
+ * What is held is the whole of the sheet's mask, a byte for each pixel of its atlas, and an animation at a
+ * time is painted on. 0 is no snow and 255 all of it, as in the file, so that a sheet with no mask yet is
+ * one with 0 all over: an animation nobody has given any snow is left without.
+ *
+ * The sheet and the animation are held by name, as everything naming one does.
+ */
+struct SpriteMask : MaskBrush
+{
+  bool open = false;
+  Name sheet;
+  Name sequence;
+  /// The project and the atlas it was taken from; it is let go of when they are others
+  Path root;
+  Path atlas;
+  /// The mask the sheet named when it was taken
+  Path mask;
+  int width = 0;
+  int height = 0;
+  /// <code>width * height</code> bytes in Memory::sprite_mask, or null while no sheet is held
+  std::uint8_t* amounts = nullptr;
+  /// What is painted has not been written
+  bool modified = false;
 };
 
 /**
@@ -399,6 +431,8 @@ struct SpriteAtlas
   image::Image image = {};
   Texture texture = {};
   Status status = Status::okay();
+  /// What is wrong with the mask for the snow that the sheet names, if anything is
+  Status mask = Status::okay();
 };
 
 /// Most atlas images whose sprites the map can show at once
@@ -415,6 +449,9 @@ struct SpriteTexture
 {
   /// Empty for a free slot
   Path atlas;
+  /// Empty for the atlas itself, and otherwise the mask that says how much snow lies on what it draws, which
+  /// is then what the texture is of
+  Path mask;
   Texture texture = {};
   /// It would not load; kept so that it is tried, and logged, once
   bool failed = false;
@@ -434,6 +471,8 @@ struct ObjectLook
 {
   /// Null while there is nothing to draw it with
   const Texture* texture = nullptr;
+  /// The most snow that lies on it, laid out like <code>texture</code>; null while it is not shown or has none
+  const Texture* snow = nullptr;
   /// Corners in the texture, already flipped
   ImVec2 uv0;
   ImVec2 uv1;
@@ -545,6 +584,9 @@ struct SpriteWindow
   Name rename;
   /// The motion a repeated frame is given: what one starts out with, and what "Fill" writes
   level::FrameMotion motion;
+  /// The file an imported sheet came from while its mask for the snow is still to be looked for, which waits
+  /// for what is asked about its atlas to be answered
+  Path adopting;
 };
 
 /// What of the box and baseline is being dragged: a set of edges of one or the other
@@ -698,6 +740,10 @@ struct Assets
   /// The atlases read as masks: the snow that each pixel of them stands for. Made when first drawn
   std::array<Texture, kMaxTileSets> snow = {};
   std::array<bool, kMaxTileSets> snow_ready = {};
+  /// The same for the tiles that stand among the objects, at the place of each tile and only where there is any of
+  /// it. Made again when <code>standing_snow_key</code> is not that of the masks the tiles have (0 for not made)
+  std::array<Texture, kMaxTileSets> standing_snow = {};
+  std::array<std::uint64_t, kMaxTileSets> standing_snow_key = {};
   std::array<memory::Vector<image::Rgba>, kMaxTileSets> tile_colors = {};
   /// Status of each atlas load (shown in the tileset panel)
   std::array<Status, kMaxTileSets> status = {};
@@ -1071,6 +1117,8 @@ enum class FileAction : std::uint8_t
   kSaveObjects,
   /// A sprite sheet's atlas image (assets/atlases), imported like a tileset's
   kSpriteAtlas,
+  /// The image that says where on a sheet's sprites snow stays, imported like its atlas
+  kSpriteSnowMask,
   kLoadPaths,
   kSavePaths,
   kExportPng,
@@ -1178,6 +1226,7 @@ struct App
   SplitTiles split;
   /// The Sprite sheets window, and the atlases it has decoded
   SpriteWindow sprite;
+  SpriteMask sprite_mask;
   BoxWindow box;
   std::array<SpriteAtlas, kResidentSpriteAtlases> sprite_atlases = {};
   /// The Object animations window

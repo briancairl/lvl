@@ -27,6 +27,7 @@
 // LVL
 #include "internal.hpp"
 #include "lvl/core/logging.hpp"
+#include "lvl/level/accumulation.hpp"
 #include "lvl/project/game_objects.hpp"
 #include "lvl/project/paths.hpp"
 
@@ -36,6 +37,71 @@ namespace
 {
 
 using namespace level;
+
+/// Reads an image a project names into the jobs arena
+Status load_image(App& app, const Path& path, image::Image& out)
+{
+  Path absolute;
+  const Status s = project::resolve(app.project->root.view(), path.view(), absolute);
+  return s.ok ? image::load(absolute.c_str(), app.memory.jobs, out) : s;
+}
+
+/// The texture of an atlas, or of the snow on it if there is a mask, uploaded once; nullptr while it cannot be
+const Texture* cached_texture(App& app, const Path& atlas, const Path& mask)
+{
+  SpriteTexture* free_slot = nullptr;
+  for (SpriteTexture& slot : app.sprite_textures)
+  {
+    if (slot.atlas == atlas and slot.mask == mask)
+    {
+      return slot.texture.valid() and !slot.failed ? &slot.texture : nullptr;
+    }
+    if (free_slot == nullptr and slot.atlas.empty())
+    {
+      free_slot = &slot;
+    }
+  }
+  // The decode borrows the jobs arena, which a running job has carved up; the next idle frame does it
+  if (free_slot == nullptr or atlas.empty() or busy(app))
+  {
+    return nullptr;
+  }
+  free_slot->atlas = atlas;
+  free_slot->mask = mask;
+  free_slot->failed = true;
+  const Path& named = mask.empty() ? atlas : mask;
+  memory::Scope scope{app.memory.jobs};
+  image::Image image;
+  Status status = load_image(app, atlas, image);
+  if (status.ok and !mask.empty())
+  {
+    image::Image kept;
+    status = load_image(app, mask, kept);
+    if (status.ok and (kept.width != image.width or kept.height != image.height))
+    {
+      status = Status::error("it is not as big as the atlas it is the mask for");
+    }
+    if (status.ok)
+    {
+      std::transform(
+        image.pixels,
+        image.pixels + image.size(),
+        kept.pixels,
+        image.pixels,
+        [](const image::Rgba& art, const image::Rgba& m) { return accumulation_pixel(accumulation_on(art, m)); });
+    }
+  }
+  if (status.ok)
+  {
+    upload(free_slot->texture, image);
+    free_slot->failed = false;
+  }
+  else
+  {
+    LVL_LOG_WARN() << "Sprite atlas '" << named.c_str() << "': " << status.message.c_str();
+  }
+  return free_slot->failed ? nullptr : &free_slot->texture;
+}
 
 /// Works out what <code>look_of</code> keeps
 void find_look(App& app, const GameObject& object, ObjectLook& out)
@@ -71,6 +137,11 @@ void find_look(App& app, const GameObject& object, ObjectLook& out)
   if (out.texture == nullptr)
   {
     return;
+  }
+  // The game lies snow on nothing that moves
+  if (app.view.snow and object.kind == GameObjectKind::kStatic)
+  {
+    out.snow = sprite_snow_texture(app, sheet.atlas, sheet.accumulation_mask);
   }
   const float w = static_cast<float>(out.texture->width);
   const float h = static_cast<float>(out.texture->height);
@@ -131,45 +202,11 @@ std::size_t stand(App& app, GameObject object, float cell_x, float cell_y)
 
 }  // namespace
 
-const Texture* sprite_texture(App& app, const Path& atlas)
+const Texture* sprite_texture(App& app, const Path& atlas) { return cached_texture(app, atlas, Path{}); }
+
+const Texture* sprite_snow_texture(App& app, const Path& atlas, const Path& mask)
 {
-  SpriteTexture* free_slot = nullptr;
-  for (SpriteTexture& slot : app.sprite_textures)
-  {
-    if (slot.atlas == atlas)
-    {
-      return slot.texture.valid() and !slot.failed ? &slot.texture : nullptr;
-    }
-    if (free_slot == nullptr and slot.atlas.empty())
-    {
-      free_slot = &slot;
-    }
-  }
-  // The decode borrows the jobs arena, which a running job has carved up; the next idle frame does it
-  if (free_slot == nullptr or atlas.empty() or busy(app))
-  {
-    return nullptr;
-  }
-  free_slot->atlas = atlas;
-  free_slot->failed = true;
-  Path absolute;
-  Status status = project::resolve(app.project->root.view(), atlas.view(), absolute);
-  if (status.ok)
-  {
-    memory::Scope scope{app.memory.jobs};
-    image::Image image;
-    status = image::load(absolute.c_str(), app.memory.jobs, image);
-    if (status.ok)
-    {
-      upload(free_slot->texture, image);
-      free_slot->failed = false;
-    }
-  }
-  if (!status.ok)
-  {
-    LVL_LOG_WARN() << "Sprite atlas '" << atlas.c_str() << "': " << status.message.c_str();
-  }
-  return free_slot->failed ? nullptr : &free_slot->texture;
+  return mask.empty() ? nullptr : cached_texture(app, atlas, mask);
 }
 
 /// "RangedWeapon1" as "ranged_weapon1": what an object of a type is called until it is given a name
@@ -637,18 +674,25 @@ void draw_game_object(
     const ImVec2 p[4] = {corner(-1, -1), corner(1, -1), corner(1, 1), corner(-1, 1)};
     if (look.texture != nullptr)
     {
-      const ImU32 a = static_cast<ImU32>(static_cast<float>(look.tint >> IM_COL32_A_SHIFT) * alpha);
-      draw->AddImageQuad(
-        texture_id(*look.texture),
-        p[0],
-        p[1],
-        p[2],
-        p[3],
-        look.uv0,
-        ImVec2{look.uv1.x, look.uv0.y},
-        look.uv1,
-        ImVec2{look.uv0.x, look.uv1.y},
-        (look.tint & ~IM_COL32_A_MASK) | (a << IM_COL32_A_SHIFT));
+      const auto quad = [&](const Texture& texture, ImU32 tint) {
+        const auto a = static_cast<ImU32>(static_cast<float>(tint >> IM_COL32_A_SHIFT) * alpha);
+        draw->AddImageQuad(
+          texture_id(texture),
+          p[0],
+          p[1],
+          p[2],
+          p[3],
+          look.uv0,
+          ImVec2{look.uv1.x, look.uv0.y},
+          look.uv1,
+          ImVec2{look.uv0.x, look.uv1.y},
+          (tint & ~IM_COL32_A_MASK) | (a << IM_COL32_A_SHIFT));
+      };
+      quad(*look.texture, look.tint);
+      if (look.snow != nullptr)
+      {
+        quad(*look.snow, kFullSnow);
+      }
     }
     else
     {
@@ -714,6 +758,7 @@ void release_sprite_textures(App& app)
   {
     // The texture itself is kept, to be uploaded over
     slot.atlas.clear();
+    slot.mask.clear();
     slot.failed = false;
   }
   app.looks = LookCache{};

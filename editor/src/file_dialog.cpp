@@ -252,6 +252,8 @@ Setup setup(const App& app, FileAction action)
       .name = "objects.json"};
   case FileAction::kSpriteAtlas:
     return Setup{.title = "Choose sprite atlas", .filters = kImageFilters, .folder = project::Folder::kAtlases};
+  case FileAction::kSpriteSnowMask:
+    return Setup{.title = "Choose snow mask", .filters = kImageFilters, .folder = project::Folder::kAtlases};
   case FileAction::kLoadPaths:
     return Setup{.title = "Import path graphs", .filters = kDataFilters, .folder = project::Folder::kPaths};
   case FileAction::kSavePaths:

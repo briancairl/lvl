@@ -2969,21 +2969,24 @@ void project_panel(App& app)
       sheet.name.c_str(),
       sheet.sequences.size(),
       sheet.atlas.empty() ? "(no atlas)" : sheet.atlas.c_str());
-    const bool outside =
-      !sheet.atlas.empty() and !app.project_path.empty() and !project::is_inside(pr.root.view(), sheet.atlas.view());
-    if (outside)
-    {
+    const auto copy_in = [&](const Path& path, FileAction action, const char* what) {
+      if (path.empty() or app.project_path.empty() or project::is_inside(pr.root.view(), path.view()))
+      {
+        return;
+      }
+      ImGui::PushID(what);
       ImGui::SameLine();
-      ImGui::PushStyleColor(ImGuiCol_Text, ImVec4{0.95F, 0.80F, 0.40F, 1.0F});
-      ImGui::TextUnformatted("outside the project");
-      ImGui::PopStyleColor();
+      ImGui::TextColored(ImVec4{0.95F, 0.80F, 0.40F, 1.0F}, "%s outside the project", what);
       ImGui::SameLine();
       if (ImGui::SmallButton("Copy in"))
       {
         app.sprite.sheet = i;
-        copy_asset_into_project(app, FileAction::kSpriteAtlas, sheet.atlas.view());
+        copy_asset_into_project(app, action, path.view());
       }
-    }
+      ImGui::PopID();
+    };
+    copy_in(sheet.atlas, FileAction::kSpriteAtlas, "atlas");
+    copy_in(sheet.accumulation_mask, FileAction::kSpriteSnowMask, "snow mask");
     ImGui::PopID();
     ImGui::PopID();
   }

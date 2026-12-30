@@ -16,6 +16,7 @@
  * @code
  * {
  *   "atlas": "assets/atlases/red.png",
+ *   "accumulation_mask": "assets/atlases/red-snow.png",   // only if it has one
  *   "sequences": {
  *     "red_walk_down": [
  *       {"type": "grid", "layout": {"rows": 1, "cols": 6},
@@ -483,6 +484,10 @@ Status save_sprite_sheet_json(const char* path, const project::Project& project,
   return write_document(path, ctx, [&](Json& j) {
     j = Json::object();
     json::write(j, "atlas", sheet.atlas);
+    if (!sheet.accumulation_mask.empty())
+    {
+      json::write(j, "accumulation_mask", sheet.accumulation_mask);
+    }
     // The one key lvl adds to gft's format; gft reads only "atlas" and the items of "sequences",
     // so it is invisible to the game (see kSpriteSheetVersion)
     j["version"] = kSpriteSheetVersion;
@@ -532,6 +537,7 @@ Status load_sprite_sheet_json(const char* path, project::Project& project, IoCon
     }
     SpriteSheet& sheet = project.sprites[at];
     r.get(j, "atlas", sheet.atlas);
+    r.get_optional(j, "accumulation_mask", sheet.accumulation_mask);
     // No "version" is version 0 -- one of gft's own sheets, or one a person wrote
     sheet.version = kUnversionedSpriteSheet;
     r.get_optional(j, "version", sheet.version);

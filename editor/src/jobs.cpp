@@ -531,6 +531,25 @@ void AccumulationMasksJob::run(jobs::Progress& progress)
   progress.advance();
 }
 
+void SpriteMaskJob::run(jobs::Progress& progress)
+{
+  progress.reset(1);
+  progress.stage("Writing the mask");
+  const std::size_t count = static_cast<std::size_t>(width) * static_cast<std::size_t>(height);
+  if (memory::available(memory->general) < count * sizeof(image::Rgba) + 64)
+  {
+    result = Status::error("not enough memory to write a mask of %dx%d pixels", width, height);
+    return;
+  }
+  image::Image mask;
+  mask.width = width;
+  mask.height = height;
+  mask.pixels = memory::allocate<image::Rgba>(memory->general, count);
+  std::transform(amounts, amounts + count, mask.pixels, level::accumulation_pixel);
+  result = image::save_png(path.c_str(), mask, memory->general);
+  progress.advance();
+}
+
 void MergeTilesJob::run(jobs::Progress& progress)
 {
   progress.reset(3);

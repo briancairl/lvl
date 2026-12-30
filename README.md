@@ -18,7 +18,8 @@ portal and a spawn marker, the tileset palette and tile metadata with seasonal v
   visible tile of each cell, the top-most, the most opaque or the bottom-most, or drawing new tiles where
   they show through one another so that the map looks the same.
 - **Snow masks**: paint where a tile keeps snow off, so that the ledge of a cliff goes white and its face does
-  not, and see it on the map (View > Full snow)
+  not, or where a sprite does, so that a house has it on its roof and not on its walls, and see it on the map
+  (View > Full snow)
 - **Weather to start with**: humidity, accumulation and moisture layers say how much water there is in the
   air, lying on the ground and soaked into it as the game starts, so that it is raining or snowing in a
   place from the first frame. Where nothing is painted the game's own weather decides.

@@ -1316,6 +1316,7 @@ TEST_F(LevelIo, ASpriteSheetRoundTripsInGftsOwnShape)
   const std::size_t sheet = project::add_sprite_sheet(*pr_a, "red");
   ASSERT_NE(sheet, project::kNoSpriteSheet);
   pr_a->sprites[sheet].atlas = "assets/atlases/red.png";
+  pr_a->sprites[sheet].accumulation_mask = "assets/atlases/red-snow.png";
   // A grid with per-frame speeds and a sorting box, and a single frame beside it: between them they
   // use every field gft's format has
   const FrameGroup groups[] = {
@@ -1345,6 +1346,7 @@ TEST_F(LevelIo, ASpriteSheetRoundTripsInGftsOwnShape)
   // The name is the file's, since gft's format carries none
   EXPECT_EQ(in.name, std::string_view{"sheet"});
   EXPECT_EQ(in.atlas, std::string_view{"assets/atlases/red.png"});
+  EXPECT_EQ(in.accumulation_mask, std::string_view{"assets/atlases/red-snow.png"});
   // The one key lvl adds, and the file really carries it -- which is the whole point of taking the
   // exception, since a shape change has to be migrable rather than guessed at from the content
   EXPECT_EQ(in.version, kSpriteSheetVersion);
@@ -1373,6 +1375,13 @@ TEST_F(LevelIo, ASpriteSheetRoundTripsInGftsOwnShape)
   EXPECT_EQ(again, back);
   EXPECT_EQ(pr_b->sprites.size(), 1U);
   EXPECT_EQ(pr_b->sprites[back].groups.size(), 2U);
+
+  // One with no snow mask says nothing of it, and read over one that had it takes it away
+  pr_a->sprites[sheet].accumulation_mask.clear();
+  ASSERT_TRUE(save_sprite_sheet(path.c_str(), *pr_a, sheet, ctx).ok);
+  EXPECT_EQ(read_text(path).find("accumulation_mask"), std::string::npos);
+  ASSERT_TRUE(load_sprite_sheet(path.c_str(), *pr_b, ctx, again).ok);
+  EXPECT_TRUE(pr_b->sprites[back].accumulation_mask.empty());
 }
 
 TEST_F(LevelIo, OneOfGftsOwnSpriteSheetsReadsUnchanged)
