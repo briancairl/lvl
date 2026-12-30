@@ -360,8 +360,8 @@ struct SplitTiles
   float zoom = 8.0F;
   /// Brush radius in atlas pixels (0 paints one pixel)
   int brush = 1;
-  /// How much of the snow is left where a mask for it is painted, in [0, 1]
-  float amount = 0.0F;
+  /// How much of the snow is taken away where a mask for it is painted, in [0, 1]
+  float strength = 1.0F;
   /// Painting takes ground away rather than adding it
   bool erasing = false;
   /// How near a colour has to be to the one clicked for "pick similar" to take it, in [0, 1]

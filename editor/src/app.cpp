@@ -7033,8 +7033,16 @@ void smoke(App& app)
       report(app, Status::error("the tiles to be masked do not start under all of the snow"));
       break;
     }
+    // Nothing is drawn over what keeps all of the snow, and the more a mask takes away the more there is
+    const auto opacity = [](std::uint8_t kept) {
+      return split_tint(SplitMode::kAccumulation, kept) >> IM_COL32_A_SHIFT;
+    };
+    if (opacity(255) != 0 or opacity(128) == 0 or opacity(0) <= opacity(128))
+    {
+      report(app, Status::error("the mask for the snow is not drawn where it takes snow away"));
+    }
     app.split.brush = 0;
-    app.split.amount = 0.0F;
+    app.split.strength = 1.0F;
     for (int y = app.split.tile_height / 2; y < app.split.tile_height; ++y)
     {
       for (int x = 0; x < app.split.tile_width; ++x)
@@ -7042,7 +7050,7 @@ void smoke(App& app)
         paint_split_mask(app, 1, x, y, true);
       }
     }
-    app.split.amount = 0.5F;
+    app.split.strength = 0.5F;
     paint_split_mask(app, 1, 0, 0, true);
     app.smoke_tile_count = app.project->tilesets[app.tileset].tiles.size();
     app.smoke_atlas_height = app.project->tilesets[app.tileset].image_height;
@@ -7085,7 +7093,7 @@ void smoke(App& app)
     }
     if (step == 145)
     {
-      app.split.amount = 0.25F;
+      app.split.strength = 0.75F;
       paint_split_mask(app, 1, 0, 0, true);
       write_accumulation_masks(app);
       break;

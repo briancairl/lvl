@@ -360,6 +360,9 @@ Status take_split_selection(App& app);
 /// Changes what the tool is for. The tiles it holds stay, and what was painted on them goes
 void set_split_mode(App& app, SplitMode mode);
 
+/// What the split tool draws over a pixel with <code>value</code> in its mask: nothing where nothing is painted
+ImU32 split_tint(SplitMode mode, std::uint8_t value);
+
 /// Opens the tool for painting where on the selected tiles snow stays
 void open_accumulation_masks(App& app);
 

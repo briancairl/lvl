@@ -1797,8 +1797,8 @@ void tilesets_panel(App& app)
   {
     open_accumulation_masks(app);
   }
-  ImGui::SetItemTooltip("Opens the Split tiles window to paint where snow stays on the tiles\n"
-                        "selected here: on the ledge of a cliff, say, and not down its face");
+  ImGui::SetItemTooltip("Opens the Split tiles window to paint where the tiles selected here keep\n"
+                        "snow off: down the face of a cliff, say, and not on its ledge");
   ImGui::SameLine();
   ImGui::TextDisabled("%zu group%s (shift+G: new)", ts.groups.size(), ts.groups.size() == 1 ? "" : "s");
 
@@ -2372,8 +2372,8 @@ void tile_meta_panel(App& app)
   {
     open_accumulation_masks(app);
   }
-  ImGui::SetItemTooltip("Opens the Split tiles window to paint where snow stays on the tiles\n"
-                        "selected in the palette");
+  ImGui::SetItemTooltip("Opens the Split tiles window to paint where the tiles selected in the\n"
+                        "palette keep snow off");
 
   ImGui::SeparatorText("Properties");
   for (std::size_t i = 0; i < ts.properties.size(); ++i)

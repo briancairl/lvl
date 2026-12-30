@@ -23,8 +23,8 @@
  * all of it. The brush is for the rest, which is the handful of pixels where leaf meets grass.
  *
  * Where on a tile snow stays is the other thing only an eye can say, and is painted here in the same way
- * (SplitMode::kAccumulation). There the tiles start under all the snow there can be, or what their masks
- * leave of it, and painting takes it away; nothing of the tiles themselves is changed.
+ * (SplitMode::kAccumulation). What is painted there is what takes the snow away: a tile with nothing on it
+ * keeps all of it, and one painted all over keeps none. Nothing of the tiles themselves is changed.
  */
 
 // C++ Standard Library
@@ -59,8 +59,9 @@ std::uint8_t mask_value(const App& app, bool add)
   {
     return add ? kGround : std::uint8_t{0};
   }
-  const float amount = std::clamp(app.split.amount, 0.0F, 1.0F);
-  return add ? static_cast<std::uint8_t>(amount * 255.0F + 0.5F) : std::uint8_t{255};
+  // What is painted is what takes snow away, and what is held is how much of it is left
+  const float left = 1.0F - std::clamp(app.split.strength, 0.0F, 1.0F);
+  return add ? static_cast<std::uint8_t>(left * 255.0F + 0.5F) : std::uint8_t{255};
 }
 
 /// How far apart two colours are, in [0, 1]: the largest difference over the four channels
@@ -151,6 +152,18 @@ void set_split_mode(App& app, SplitMode mode)
     app.split.mode = mode;
     start_mask(app);
   }
+}
+
+ImU32 split_tint(SplitMode mode, std::uint8_t value)
+{
+  if (mode == SplitMode::kGround)
+  {
+    return (value == 0) ? IM_COL32(0, 0, 0, 0) : IM_COL32(255, 80, 200, 110);
+  }
+  // The other way round from what the mask holds, which is how much of the snow stays. Even a little taken
+  // away starts from something that can be seen
+  const int taken = 255 - static_cast<int>(value);
+  return (taken == 0) ? IM_COL32(0, 0, 0, 0) : IM_COL32(255, 80, 200, 40 + taken * 140 / 255);
 }
 
 void open_accumulation_masks(App& app)
@@ -451,7 +464,7 @@ void split_window(App& app)
   ImGui::SetItemTooltip(
     app.split.mode == SplitMode::kGround
       ? "Unpaint every tile here, keeping the tiles themselves."
-      : "Put all of the snow back on every tile here, keeping the tiles themselves.");
+      : "Unpaint every tile here, which gives all of the snow back, keeping the tiles themselves.");
   ImGui::SameLine();
   if (ImGui::Button("Drop the tiles"))
   {
@@ -466,9 +479,10 @@ void split_window(App& app)
       ? "Say where on a tile snow stays: on the ledge of a cliff and not down its face, less of it under a bush. The "
         "game lies its snow over the ground as deep as the weather has made it, and these masks only take some "
         "away.\n\n"
-        "Select tiles in the palette and take them here. They are shown under all the snow they keep. Left-drag "
-        "paints how much is to stay there, right-drag puts all of it back, and \"Pick similar colours\" does either to "
-        "the pixels of the colour clicked, which is how to clear a rock face in one go.\n\n"
+        "Select tiles in the palette and take them here, then paint where the snow is to be kept off. Where nothing "
+        "is painted all of it stays, and at full strength none does. Left-drag paints, right-drag takes the paint "
+        "away again, and \"Pick similar colours\" does either to the pixels of the colour clicked, which is how to "
+        "mask a rock face in one go.\n\n"
         "Writing them adds the masks to the atlas as tiles of their own, in new rows, so no existing tile moves, "
         "and hides those from the palette. Tiles with the same mask share one. See the result with View > Full snow."
       : "Cut the flat ground out of a tile -- the skirt around a tree's base, a doorstep, a shadow -- into a tile of "
@@ -514,17 +528,18 @@ void split_window(App& app)
   ImGui::SameLine();
   ImGui::Checkbox("Show the mask", &app.split.overlay);
   ImGui::SetItemTooltip(
-    app.split.mode == SplitMode::kGround ? "Tint the pixels painted as ground." : "Draw the snow that stays.");
+    app.split.mode == SplitMode::kGround ? "Tint the pixels painted as ground."
+                                         : "Tint the pixels that keep snow off, more strongly the more of it they do.");
   if (app.split.mode == SplitMode::kAccumulation)
   {
-    float percent = app.split.amount * 100.0F;
+    float percent = app.split.strength * 100.0F;
     ImGui::SetNextItemWidth(120.0F);
-    if (ImGui::SliderFloat("Snow that stays", &percent, 0.0F, 100.0F, "%.0f%%"))
+    if (ImGui::SliderFloat("Mask strength", &percent, 0.0F, 100.0F, "%.0f%%"))
     {
-      app.split.amount = percent / 100.0F;
+      app.split.strength = percent / 100.0F;
     }
-    ImGui::SetItemTooltip("What the brush paints. With half, it takes twice as deep a snow to turn\n"
-                          "these pixels white, and some of them stay bare.");
+    ImGui::SetItemTooltip("How much of the snow the brush keeps off: all of it at 100%. With half, it takes\n"
+                          "twice as deep a snow to turn these pixels white, and some of them stay bare.");
   }
 
   ImGui::Checkbox("Pick similar colours", &app.split.picking);
@@ -588,12 +603,11 @@ void split_window(App& app)
         for (int px = 0; px < tw; ++px)
         {
           const std::uint8_t value = m[static_cast<std::size_t>(py) * tw + px];
-          if (value == 0)
+          const ImU32 color = split_tint(app.split.mode, value);
+          if ((color & IM_COL32_A_MASK) == 0)
           {
             continue;
           }
-          const ImU32 color = (app.split.mode == SplitMode::kGround) ? IM_COL32(255, 80, 200, 110)
-                                                                     : IM_COL32(236, 243, 252, value * 9 / 10);
           const ImVec2 q0{p0.x + px * zoom, p0.y + py * zoom};
           draw->AddRectFilled(q0, ImVec2{q0.x + zoom, q0.y + zoom}, color);
         }
@@ -638,7 +652,7 @@ void split_window(App& app)
   }
   if (app.split.mode == SplitMode::kAccumulation)
   {
-    ImGui::Text("%zu of %zu tile(s) keep less than all of the snow.", masked, app.split.count);
+    ImGui::Text("%zu of %zu tile(s) painted; the others keep all of the snow.", masked, app.split.count);
     ImGui::BeginDisabled(app.job.index() != 0);
     if (ImGui::Button("Write the masks"))
     {
@@ -646,7 +660,7 @@ void split_window(App& app)
     }
     ImGui::EndDisabled();
     ImGui::SetItemTooltip("Write a new atlas with these masks in it as tiles of their own, and point the\n"
-                          "tiles at them. One that keeps all of the snow has its mask taken away.");
+                          "tiles at them. One with nothing painted on it has its mask taken away.");
     ImGui::End();
     return;
   }
