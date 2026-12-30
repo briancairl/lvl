@@ -66,6 +66,10 @@ template <typename S> void serialize(S& s, TileInfo& v)
   {
     s.value2b(v.beneath_tile);
   }
+  if (binary::has_version(s, 2000))
+  {
+    s.value2b(v.accumulation_mask);
+  }
 }
 
 template <typename S> void serialize(S& s, StepTerrain& v)

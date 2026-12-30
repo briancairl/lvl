@@ -316,6 +316,8 @@ TEST_F(LevelModel, ResliceDropsAGroundTileThatIsGone)
   // A tile whose ground was split into one of the rows the split appended
   ts.tiles[3].beneath_tile = 30;
   ts.tiles[4].beneath_tile = 2;
+  ts.tiles[3].accumulation_mask = 31;
+  ts.tiles[4].accumulation_mask = 3;
 
   // The atlas shrinks back, so the appended row is no longer there to point at
   ts.image_height = 16 * 2;
@@ -323,6 +325,8 @@ TEST_F(LevelModel, ResliceDropsAGroundTileThatIsGone)
   ASSERT_EQ(ts.tiles.size(), 16UL);
   EXPECT_EQ(ts.tiles[3].beneath_tile, kNoTileIndex) << "a ground tile the atlas no longer has";
   EXPECT_EQ(ts.tiles[4].beneath_tile, 2) << "one it still has is kept";
+  EXPECT_EQ(ts.tiles[3].accumulation_mask, kNoTileIndex) << "and the same of a mask";
+  EXPECT_EQ(ts.tiles[4].accumulation_mask, 3);
 }
 
 TEST_F(LevelModel, TileGroupsSpanOneCellTable)
@@ -716,6 +720,14 @@ TEST_F(LevelModel, BatchTileEditWritesOnlyTheFieldsItIsGiven)
   EXPECT_EQ(ts.tiles[1].beneath_tile, kNoTileIndex) << "a tile the edit does not name";
   EXPECT_EQ(apply_edit(ts, reweigh, tiles, 3), 2UL);
   EXPECT_EQ(ts.tiles[0].beneath_tile, 5) << "an edit that does not carry it leaves it alone";
+
+  // One mask for the snow on a row of like tiles
+  const TileEdit masked{.set_accumulation_mask = true, .accumulation_mask = 4};
+  EXPECT_EQ(apply_edit(ts, masked, tiles, 3), 2UL);
+  EXPECT_EQ(ts.tiles[2].accumulation_mask, 4);
+  EXPECT_EQ(ts.tiles[1].accumulation_mask, kNoTileIndex) << "a tile the edit does not name";
+  EXPECT_EQ(apply_edit(ts, reweigh, tiles, 3), 2UL);
+  EXPECT_EQ(ts.tiles[0].accumulation_mask, 4) << "an edit that does not carry it leaves it alone";
 
   const TileEdit remove{.clear_property = true, .property_key = "sound"};
   EXPECT_EQ(apply_edit(ts, remove, tiles, 3), 2UL);

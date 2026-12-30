@@ -1777,6 +1777,7 @@ void tilesets_panel(App& app)
   if (ImGui::Button("Split tiles..."))
   {
     app.split.open = true;
+    set_split_mode(app, SplitMode::kGround);
     if (app.selection.count > 0)
     {
       if (const Status s = take_split_selection(app); !s.ok)
@@ -1791,6 +1792,13 @@ void tilesets_panel(App& app)
     ImGui::SetTooltip("Opens the Split tiles window, taking the palette selection: cut the flat\n"
                       "ground out of these tiles so a game can draw it under its characters");
   }
+  ImGui::SameLine();
+  if (ImGui::Button("Snow masks..."))
+  {
+    open_accumulation_masks(app);
+  }
+  ImGui::SetItemTooltip("Opens the Split tiles window to paint where snow stays on the tiles\n"
+                        "selected here: on the ledge of a cliff, say, and not down its face");
   ImGui::SameLine();
   ImGui::TextDisabled("%zu group%s (shift+G: new)", ts.groups.size(), ts.groups.size() == 1 ? "" : "s");
 
@@ -2174,6 +2182,26 @@ void tilesets_panel(App& app)
 namespace
 {
 
+/// Which tile of the tileset masks the snow on another; -1 for none
+bool accumulation_mask_edit(const TileSet& ts, const char* id, TileIndex& mask)
+{
+  ImGui::PushID(id);
+  int index = (mask == kNoTileIndex) ? -1 : static_cast<int>(mask);
+  ImGui::SetNextItemWidth(110.0F);
+  const bool changed = ImGui::InputInt("Snow mask", &index);
+  if (changed)
+  {
+    index = std::min(index, static_cast<int>(ts.tiles.size()) - 1);
+    mask = (index < 0) ? kNoTileIndex : static_cast<TileIndex>(index);
+  }
+  ImGui::SetItemTooltip("The tile of this tileset that says where on this one snow stays: all of it where that is\n"
+                        "white, none where it is black or see-through, and less of it in between. Any number of\n"
+                        "tiles can share one. -1 is none, which keeps all of it.\n"
+                        "Seen with View > Full snow.");
+  ImGui::PopID();
+  return changed;
+}
+
 /// Batch edit: the fields ticked here are applied to every tile selected in the palette
 void batch_edit_section(App& app, TileSet& ts)
 {
@@ -2203,6 +2231,7 @@ void batch_edit_section(App& app, TileSet& ts)
     edit.hidden = info.hidden;
     edit.scatter_weight = info.scatter_weight;
     edit.beneath = info.beneath;
+    edit.accumulation_mask = info.accumulation_mask;
   }
   if (ImGui::IsItemHovered())
   {
@@ -2231,6 +2260,8 @@ void batch_edit_section(App& app, TileSet& ts)
   });
   batch_field(
     "##batch_beneath", edit.set_beneath, [&] { ImGui::Checkbox("Drawn beneath objects##batch", &edit.beneath); });
+  batch_field(
+    "##batch_mask", edit.set_accumulation_mask, [&] { accumulation_mask_edit(ts, "batch", edit.accumulation_mask); });
   // A property is either set to a value or removed by key
   if (batch_field("##batch_property", edit.set_property, [&] {
         ImGui::SetNextItemWidth(110.0F);
@@ -2331,6 +2362,18 @@ void tile_meta_panel(App& app)
     }
     ImGui::SetItemTooltip("Stop drawing that tile under this one. It stays in the atlas.");
   }
+  changed |= accumulation_mask_edit(ts, "tile", info.accumulation_mask);
+  if (info.accumulation_mask != kNoTileIndex)
+  {
+    ImGui::SameLine();
+    tile_image(app, TileRef{static_cast<TileSetId>(app.tileset), info.accumulation_mask}, ImGui::GetFrameHeight());
+  }
+  if (ImGui::Button("Paint snow masks..."))
+  {
+    open_accumulation_masks(app);
+  }
+  ImGui::SetItemTooltip("Opens the Split tiles window to paint where snow stays on the tiles\n"
+                        "selected in the palette");
 
   ImGui::SeparatorText("Properties");
   for (std::size_t i = 0; i < ts.properties.size(); ++i)

@@ -20,6 +20,7 @@
 // LVL
 #include "internal.hpp"
 #include "lvl/core/logging.hpp"
+#include "lvl/level/accumulation.hpp"
 #include "lvl/procgen/autotile.hpp"
 #include "lvl/render/preview.hpp"
 
@@ -445,6 +446,73 @@ const char* describe(const App& app, Cell c)
   return "";
 }
 
+/// The texture of a tileset's atlas read as masks, made the first time; nullptr if it cannot be
+const Texture* snow_texture(App& app, std::size_t tileset)
+{
+  Texture& texture = app.assets.snow[tileset];
+  if (!app.assets.snow_ready[tileset])
+  {
+    const image::Image& atlas = app.assets.images[tileset];
+    const auto count = static_cast<std::size_t>(atlas.width) * static_cast<std::size_t>(atlas.height);
+    if (atlas.empty() or memory::available(app.memory.frame) < count * sizeof(image::Rgba) + 64)
+    {
+      return nullptr;
+    }
+    const memory::Scope scope{app.memory.frame};
+    image::Image snow = atlas;
+    snow.pixels = memory::allocate<image::Rgba>(app.memory.frame, count);
+    std::transform(atlas.pixels, atlas.pixels + count, snow.pixels, [](const image::Rgba& p) {
+      return accumulation_pixel(accumulation_at(p));
+    });
+    upload(texture, snow);
+    app.assets.snow_ready[tileset] = true;
+  }
+  return texture.valid() ? &texture : nullptr;
+}
+
+/// Lays snow over the cells [x0, x1) by [y0, y1), as deep as it can be: all over, or by the mask that counts
+void draw_full_snow(App& app, const Canvas& cv, int x0, int y0, int x1, int y1)
+{
+  constexpr ImU32 kSnow = IM_COL32(236, 243, 252, 235);
+  const Level& lv = *app.level;
+  const View& v = app.view;
+  // The bare cells first, so that the masked ones can go in one draw after them
+  for (const bool masked : {false, true})
+  {
+    for (int y = y0; y < y1; ++y)
+    {
+      for (int x = x0; x < x1; ++x)
+      {
+        const std::size_t cell = static_cast<std::size_t>(y) * static_cast<std::size_t>(lv.settings.extents.width) +
+          static_cast<std::size_t>(x);
+        const Accumulation at = accumulation_of(app.project->tilesets, lv, cell, view_season(app));
+        if (!at.ground or at.mask.empty() == masked)
+        {
+          continue;
+        }
+        const ImVec2 p0 = cv.to_screen(v, static_cast<float>(x), static_cast<float>(y));
+        const ImVec2 p1{p0.x + cv.scale, p0.y + cv.scale};
+        if (!masked)
+        {
+          cv.draw->AddRectFilled(p0, p1, kSnow);
+          continue;
+        }
+        const Texture* tex = snow_texture(app, at.mask.tileset);
+        if (tex == nullptr)
+        {
+          continue;
+        }
+        const TileRect r =
+          tile_rect(app.project->tilesets[at.mask.tileset].slice, tex->width, tex->height, at.mask.tile);
+        const ImVec2 uv0{static_cast<float>(r.x) / tex->width, static_cast<float>(r.y) / tex->height};
+        const ImVec2 uv1{
+          static_cast<float>(r.x + r.width) / tex->width, static_cast<float>(r.y + r.height) / tex->height};
+        cv.draw->AddImage(texture_id(*tex), p0, p1, uv0, uv1, kSnow);
+      }
+    }
+  }
+}
+
 void draw_layers(App& app, const Canvas& cv)
 {
   const project::Project& pr = *app.project;
@@ -473,8 +541,24 @@ void draw_layers(App& app, const Canvas& cv)
     resolve_season(pr.tilesets[t], view_season(app), seasonal[t]);
   }
 
+  // Snow lies over the flat tiles and under those that stand among the objects
+  std::size_t snow_over = lv.layers.size();
+  if (v.snow and detailed)
+  {
+    for (std::size_t i = 0; i < lv.layers.size(); ++i)
+    {
+      const Layer& layer = lv.layers[i];
+      const bool drawn = layer.visible and layer.kind == LayerKind::kTiles;
+      snow_over = (drawn and (snow_over == lv.layers.size() or !layer.z_sorted)) ? i : snow_over;
+    }
+  }
+
   for (std::size_t i = 0; i < lv.layers.size() and i < kMaxLayers; ++i)
   {
+    if (i > 0 and i - 1 == snow_over)
+    {
+      draw_full_snow(app, cv, x0, y0, x1, y1);
+    }
     const Layer& layer = lv.layers[i];
     if (!layer.visible)
     {
@@ -543,6 +627,11 @@ void draw_layers(App& app, const Canvas& cv)
     {
       cv.draw->AddImage(texture_id(tex), map_min, map_max, ImVec2{0, 0}, ImVec2{1, 1}, modulate(tint, layer.opacity));
     }
+  }
+
+  if (snow_over + 1 == lv.layers.size())
+  {
+    draw_full_snow(app, cv, x0, y0, x1, y1);
   }
 
   if (v.grid and cv.scale >= 8.0F)

@@ -27,6 +27,7 @@
 #include "lvl/editor/app.hpp"
 #include "lvl/editor/config.hpp"
 #include "lvl/editor/web.hpp"
+#include "lvl/level/accumulation.hpp"
 #include "lvl/level/io.hpp"
 #include "lvl/procgen/autotile.hpp"
 #include "lvl/procgen/wfc.hpp"
@@ -82,6 +83,7 @@ void apply_atlases(App& app, AtlasImages& atlases, std::size_t index)
     if (present and !atlases.images[i].empty())
     {
       upload(app.assets.textures[i], atlases.images[i]);
+      app.assets.snow_ready[i] = false;
       level::TileSet& ts = app.project->tilesets[i];
       // The atlas defines the slicing grid
       if (ts.image_width != atlases.images[i].width or ts.image_height != atlases.images[i].height)
@@ -95,6 +97,8 @@ void apply_atlases(App& app, AtlasImages& atlases, std::size_t index)
     else
     {
       release(app.assets.textures[i]);
+      release(app.assets.snow[i]);
+      app.assets.snow_ready[i] = false;
     }
   }
   invalidate_view(app);
@@ -728,6 +732,29 @@ void finish_job(App& app)
         // because starting a job needs the slot this one still holds
         app.reload_atlases_after_job = true;
         LVL_LOG_INFO_FMT("Split the ground out of %zu tile(s) into %s", job.split_count, job.path.c_str());
+      },
+      [&app](jobs::Background<AccumulationMasksJob>& bg) {
+        auto& job = bg.job();
+        if (!job.result.ok)
+        {
+          report(app, job.result);
+          return;
+        }
+        if (app.split.tileset >= app.project->tilesets.size())
+        {
+          report(app, Status::error("the tileset was removed while masks were being drawn for it"));
+          return;
+        }
+        level::TileSet& ts = app.project->tilesets[app.split.tileset];
+        level::apply_accumulation_masks(ts, app.split.tiles.data(), app.split.count, job.masks);
+        if (!project::relativize(app.project->root.view(), job.path.view(), ts.image).ok)
+        {
+          ts.image.assign(job.path.view());
+        }
+        // What is painted stays, so that it can be looked at on the map and gone back to
+        app.project_modified = true;
+        app.reload_atlases_after_job = true;
+        LVL_LOG_INFO_FMT("Drew %zu new mask(s) into %s", job.masks.added, job.path.c_str());
       },
       [&app](jobs::Background<MergeTilesJob>& bg) { apply_merge(app, bg.job()); },
       [&app](jobs::Background<GitJob>& bg) {
@@ -2054,6 +2081,11 @@ void main_menu(App& app)
       ImGui::SetItemTooltip(
         "Run the tile cycles of layers that animate (Layers > Animate), and flicker the lights that do.\n"
         "Off, every cell shows frame 0, which is what it holds, and every light is steady.");
+      ImGui::MenuItem("Full snow", nullptr, &app.view.snow);
+      ImGui::SetItemTooltip(
+        "The ground under as much snow as its tiles let stay (Tile metadata > Snow mask).\n"
+        "The game draws this much where the snow is deepest, and less of it, in patches, elsewhere.\n"
+        "It leaves water bare, and draws what is z-sorted over the snow.");
       if (ImGui::BeginMenu("Ground parts"))
       {
         // The ground split out of a tile is drawn under it, so a correct split looks like nothing
@@ -6984,6 +7016,117 @@ void smoke(App& app)
     invalidate_view(app);
     break;
   }
+  case 144: {
+    // Masks for the snow on two tiles, painted as the window does: one keeps all of it, and the other
+    // none on its lower half and half of it at one pixel
+    level::Level& lv = *app.level;
+    app.selection.retarget(app.tileset);
+    app.selection.clear();
+    app.selection.set(0, true);
+    app.selection.set(1, true);
+    open_accumulation_masks(app);
+    const std::size_t bytes = app.split.mask_bytes();
+    if (
+      app.split.count != 2 or app.split.mode != SplitMode::kAccumulation or
+      std::count(app.split.mask, app.split.mask + bytes, std::uint8_t{255}) != static_cast<std::ptrdiff_t>(bytes))
+    {
+      report(app, Status::error("the tiles to be masked do not start under all of the snow"));
+      break;
+    }
+    app.split.brush = 0;
+    app.split.amount = 0.0F;
+    for (int y = app.split.tile_height / 2; y < app.split.tile_height; ++y)
+    {
+      for (int x = 0; x < app.split.tile_width; ++x)
+      {
+        paint_split_mask(app, 1, x, y, true);
+      }
+    }
+    app.split.amount = 0.5F;
+    paint_split_mask(app, 1, 0, 0, true);
+    app.smoke_tile_count = app.project->tilesets[app.tileset].tiles.size();
+    app.smoke_atlas_height = app.project->tilesets[app.tileset].image_height;
+    // Something on the map for the preview to lie on
+    const auto id = static_cast<level::TileSetId>(app.tileset);
+    app.layer = level::add_layer(lv, level::LayerKind::kTiles, "smoke snow");
+    auto& cells = level::plane<level::TileGrid>(lv.layers[app.layer]);
+    for (std::size_t i = 0; i < cells.values.size(); ++i)
+    {
+      cells.values[i] = level::TileRef{id, static_cast<level::TileIndex>(i % 2)};
+    }
+    app.view.snow = true;
+    app.view.x = 0.0F;
+    app.view.y = 0.0F;
+    app.view.cell_pixels = 32.0F;
+    write_accumulation_masks(app);
+    break;
+  }
+  case 145:
+  case 146: {
+    // Drawn into the atlas and named by the one tile, and the second time over the mask it had
+    const level::TileSet& ts = app.project->tilesets[app.tileset];
+    const image::Image& atlas = app.assets.images[app.tileset];
+    const level::TileIndex mask = ts.tiles[1].accumulation_mask;
+    if (
+      !app.assets.status[app.tileset].ok or mask != app.smoke_tile_count or !ts.tiles[mask].hidden or
+      ts.tiles[0].accumulation_mask != level::kNoTileIndex or
+      ts.image_height != app.smoke_atlas_height + ts.slice.tile_height + ts.slice.spacing_y)
+    {
+      report(app, Status::error("the mask was not drawn once, in a new row, for the tile that has one"));
+      break;
+    }
+    const std::uint8_t corner = (step == 145) ? 128 : 64;
+    const level::TileRect r = level::tile_rect(ts.slice, atlas.width, atlas.height, mask);
+    if (
+      level::accumulation_at(atlas.at(r.x, r.y)) != corner or level::accumulation_at(atlas.at(r.x + 1, r.y)) != 255 or
+      level::accumulation_at(atlas.at(r.x, r.y + r.height - 1)) != 0)
+    {
+      report(app, Status::error("the mask in the atlas is not what was painted"));
+    }
+    if (step == 145)
+    {
+      app.split.amount = 0.25F;
+      paint_split_mask(app, 1, 0, 0, true);
+      write_accumulation_masks(app);
+      break;
+    }
+    break;
+  }
+  case 147: {
+    // A frame later, since an atlas is put in place after the map is drawn
+    if (!app.assets.snow_ready[app.tileset])
+    {
+      report(app, Status::error("the map was not drawn under full snow"));
+    }
+    file_action(app, FileAction::kSaveProjectAs, app.project_path.c_str());
+    if (app.project_modified)
+    {
+      report(app, Status::error("the project with the masks could not be written"));
+    }
+    // Taking them again finds what was painted
+    if (const Status s = take_split_selection(app); !s.ok or app.split.mask[app.split.mask_bytes() / 2] != 64)
+    {
+      report(app, Status::error("taking a tile with a mask did not bring its mask"));
+    }
+    // And with all of the snow put back there is none
+    clear_split_mask(app);
+    write_accumulation_masks(app);
+    break;
+  }
+  case 148:
+    if (app.project->tilesets[app.tileset].tiles[1].accumulation_mask != level::kNoTileIndex)
+    {
+      report(app, Status::error("putting all of the snow back did not take the mask away"));
+    }
+    set_split_mode(app, SplitMode::kGround);
+    clear_split(app);
+    app.split.open = false;
+    app.view.snow = false;
+    level::remove_layer(*app.level, app.layer);
+    app.layer = 0;
+    app.undo.clear();
+    invalidate_view(app);
+    break;
   default:
     // Finish through "Save and quit": the editor exits once the save succeeds
     LVL_LOG_INFO() << "Smoke test complete";
@@ -7198,6 +7341,10 @@ void shutdown(App& app)
     },
     app.job);
   app.job.emplace<std::monostate>();
+  for (auto& t : app.assets.snow)
+  {
+    release(t);
+  }
   for (auto& t : app.assets.textures)
   {
     release(t);

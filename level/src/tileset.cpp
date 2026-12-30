@@ -89,10 +89,11 @@ void reslice(TileSet& tileset)
   {
     cell = (cell >= count) ? kNoTileIndex : cell;
   }
-  // The same for a tile's split-out ground part, which is an index into this same tileset
+  // The same for a tile's split-out ground part and its mask, which are indices into this same tileset
   for (TileInfo& info : tileset.tiles)
   {
     info.beneath_tile = (info.beneath_tile >= count) ? kNoTileIndex : info.beneath_tile;
+    info.accumulation_mask = (info.accumulation_mask >= count) ? kNoTileIndex : info.accumulation_mask;
   }
 }
 
@@ -672,6 +673,7 @@ std::size_t apply_edit(TileSet& tileset, const TileEdit& edit, const TileIndex* 
     info.scatter_weight = edit.set_scatter_weight ? edit.scatter_weight : info.scatter_weight;
     info.beneath = edit.set_beneath ? edit.beneath : info.beneath;
     info.beneath_tile = edit.set_beneath_tile ? edit.beneath_tile : info.beneath_tile;
+    info.accumulation_mask = edit.set_accumulation_mask ? edit.accumulation_mask : info.accumulation_mask;
     if (edit.set_property and !edit.property_key.empty())
     {
       set_property(tileset, tile, edit.property_key.view(), edit.property_value.view());

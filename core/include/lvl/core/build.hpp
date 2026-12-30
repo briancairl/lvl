@@ -17,6 +17,10 @@ namespace lvl
  * rather than beside the other objects, because the block is positional and putting them where they
  * belong by kind would move every byte after them -- so a 0.4 file simply has none.
  *
+ * 0.20 lets a tile name a mask for the snow that lies on it: another tile of its tileset, as light as the
+ * snow there is deep. It is appended to the tile block in binary, so a 0.19 file's tiles have none and
+ * keep all of it, as they did; in JSON it is an optional "accumulation_mask" key.
+ *
  * 0.19 lets a level say how much water the game's weather starts with: three kinds of layer, one for what
  * is in the air, one for what lies on the ground and one for what has soaked into it. A layer's kind is a
  * name in JSON and a number in binary, and these are the next three, so no file changed that has none of
@@ -110,7 +114,7 @@ namespace lvl
  * happening quietly. Every 0.1 file still loads: it carries them, as they all did.
  */
 inline constexpr int kVersionMajor = 0;
-inline constexpr int kVersionMinor = 19;
+inline constexpr int kVersionMinor = 20;
 inline constexpr int kVersionPatch = 0;
 
 /// Packed version number: <code>major * 10000 + minor * 100 + patch</code>

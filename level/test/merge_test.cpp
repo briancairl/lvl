@@ -19,6 +19,7 @@
 
 // LVL
 #include "lvl/core/image.hpp"
+#include "lvl/level/accumulation.hpp"
 #include "lvl/level/level.hpp"
 #include "lvl/level/merge.hpp"
 
@@ -373,6 +374,50 @@ TEST_F(Merge, WhatTheTilesSayOfACellStaysTheSame)
   const auto look = draw_all();
   squash();
   EXPECT_EQ(derive(1), before);
+  expect_close(look, draw_all());
+}
+
+TEST_F(Merge, TheSnowOnACellStaysTheSame)
+{
+  // A second tileset, whose masks have to be brought along
+  atlases.push_back(make_atlas(kSide));
+  tilesets->push_back(make_tileset(atlases[1], kSide, "other"));
+  auto& tiles = tilesets->front().tiles;
+  auto& others = tilesets->back().tiles;
+  tiles[kGrass].accumulation_mask = kShade;
+  tiles[kSnow].accumulation_mask = kPinhole;
+  tiles[kSpare].semantic = 1;
+  others[kHalf].accumulation_mask = kTree;
+  // Its own; under what says nothing, seen and not; covered by ground; another tileset's; and a season's
+  add("ground", {kGrass, kGrass, kSnow, kGrass, kSpare, kGrass, kGrass});
+  add("detail", {-1, kHalf, kWater, kSpare, -1, -1, kHalf});
+  add("other", {-1, -1, -1, -1, kHalf, kHalf, kBlank}, 1);
+
+  const auto snow = [this] {
+    std::vector<std::vector<int>> out;
+    for (std::size_t x = 0; x < 7; ++x)
+    {
+      for (const char* season : {"", "winter"})
+      {
+        const TileRef mask = accumulation_of(*tilesets, *level, x, season).mask;
+        std::vector<int>& v = out.emplace_back(kSide * kSide, 255);
+        for (int i = 0; i < kSide * kSide and !mask.empty(); ++i)
+        {
+          const image::Image& img = atlases[mask.tileset];
+          const TileRect r = tile_rect((*tilesets)[mask.tileset].slice, img.width, img.height, mask.tile);
+          v[static_cast<std::size_t>(i)] = accumulation_at(img.at(r.x + i % kSide, r.y + i / kSide));
+        }
+      }
+    }
+    return out;
+  };
+  const auto before = snow();
+  EXPECT_NE(before[0], before[1]) << "a mask that changes with the season";
+  EXPECT_EQ(before[6], std::vector<int>(kSide * kSide, 255)) << "covered";
+  const auto look = draw_all();
+  squash();
+  EXPECT_GT(drawn, 0UL);
+  EXPECT_EQ(snow(), before);
   expect_close(look, draw_all());
 }
 
