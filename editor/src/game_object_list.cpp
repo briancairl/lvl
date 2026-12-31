@@ -109,7 +109,11 @@ ImGuiID group_id(GameObjectKind kind, const Text& group)
   return ImGui::GetID(format<96>("group%d/%s", static_cast<int>(kind), group.c_str()));
 }
 
-ImGuiID carrier_id(const GameObject& object) { return ImGui::GetID(format<96>("carrier/%s", object.name.c_str())); }
+ImGuiID carrier_id(const GameObject& object)
+{
+  // An object and a static may have the same name
+  return ImGui::GetID(format<96>("carrier%d/%s", static_cast<int>(object.kind), object.name.c_str()));
+}
 
 bool is_open(ImGuiID id, bool by_default) { return ImGui::GetStateStorage()->GetInt(id, by_default ? 1 : 0) != 0; }
 /// @}
@@ -674,7 +678,7 @@ void draw_object(App& app, const Row& row, const Name& here, TreeEdit& edit)
     ImGui::TextUnformatted(object.name.c_str());
     ImGui::EndDragDropSource();
   }
-  if (object.kind == GameObjectKind::kObject)
+  if (object.kind != GameObjectKind::kLight)
   {
     equip_drop_target(app, row, edit);
   }
@@ -792,7 +796,10 @@ void place_section(App& app)
   {
     next = make_game_object(next.kind);
   }
-  game_object_type_combo("Type", next.kind, next.type);
+  if (game_object_type_combo("Type", next.kind, next.type))
+  {
+    next.action = starting_action(next.kind, next.type.view());
+  }
   game_object_animations_combo(app, "Animations", next.kind, next.animations);
   if (next.kind == GameObjectKind::kLight)
   {
@@ -811,7 +818,7 @@ void place_section(App& app)
   ImGui::SetItemTooltip("So does Escape, or a right click on the map");
 }
 
-/// "Give it something...": what there is that it could carry, and new things to carry
+/// "Give it something...": what there is that it could carry or hold, and new things for it to
 void give_combo(App& app, std::size_t index)
 {
   project::Project& pr = *app.project;
@@ -875,12 +882,29 @@ void equipment_section(App& app, std::size_t index)
 {
   project::Project& pr = *app.project;
   const std::size_t slots = project::equipment_slots(pr, index);
-  info_header(
-    "Equipment",
-    "What it carries, and what those carry. Drag a row onto another to hand it over, onto the top edge of one to "
-    "put it in front, or out of the list to put it down.\n\n"
-    "A thing is carried by one object at a time and is wherever its carrier is. How many an object can carry "
-    "follows from its type, and what it carries may unlock more.");
+  const bool is_static = pr.game_objects[index].kind == GameObjectKind::kStatic;
+  if (is_static)
+  {
+    info_header(
+      "Items",
+      "What is in it, and what those carry. Drag a row onto another to hand it over, onto the top edge of one to "
+      "put it in front, or out of the list to take it out.\n\n"
+      "A Cache drops all of it when the player interacts with it, and a Chest opens a menu to take from and put in.");
+    if (const std::string_view type = pr.game_objects[index].type.view();
+        pr.game_objects[index].equipment_count > 0 and type != "Cache" and type != "Chest")
+    {
+      ImGui::TextColored(kBad, "Nothing gets these out of a %s: make it a Cache or a Chest", type.data());
+    }
+  }
+  else
+  {
+    info_header(
+      "Equipment",
+      "What it carries, and what those carry. Drag a row onto another to hand it over, onto the top edge of one to "
+      "put it in front, or out of the list to put it down.\n\n"
+      "A thing is carried by one object at a time and is wherever its carrier is. How many an object can carry "
+      "follows from its type, and what it carries may unlock more.");
+  }
   if (slots == 0 and pr.game_objects[index].equipment_count == 0)
   {
     ImGui::TextDisabled("%s carries nothing", pr.game_objects[index].type.c_str());

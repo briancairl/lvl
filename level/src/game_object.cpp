@@ -30,6 +30,11 @@ std::size_t equipment_base_slots(std::string_view type)
 
 std::size_t equipment_bonus_slots(std::string_view type) { return (type == "Player" or type == "NonPlayer") ? 4 : 0; }
 
+Text starting_action(GameObjectKind kind, std::string_view type)
+{
+  return (kind == GameObjectKind::kStatic and type == "Chest") ? Text{"Inactive"} : Text{};
+}
+
 bool known_type(GameObjectKind kind, std::string_view type)
 {
   switch (kind)
@@ -71,6 +76,7 @@ GameObject make_game_object(GameObjectKind kind, std::string_view type)
     break;
   case GameObjectKind::kStatic:
     out.type = type_of(kStaticTypeNames, type, 0);
+    out.action = starting_action(kind, out.type.view());
     break;
   case GameObjectKind::kLight:
     out.light = LightData{};

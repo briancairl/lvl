@@ -44,6 +44,9 @@ inline constexpr std::size_t kMaxGameObjects = 16384;
 /// Most things one object may carry: gft's largest base capacity plus its largest bonus, and room to spare
 inline constexpr std::size_t kMaxEquipment = 16;
 
+/// How many things a static holds, whatever its type (gft's kStaticItemCapacity)
+inline constexpr std::size_t kStaticItemSlots = 4;
+
 inline constexpr std::size_t kNoGameObject = static_cast<std::size_t>(-1);
 
 /**
@@ -64,7 +67,7 @@ enum class GameObjectKind : std::uint8_t
 {
   /// Something that moves, is carried or acts: a character, a weapon, an item
   kObject,
-  /// Something fixed in place: a tree, a door, a cache
+  /// Something fixed in place: a tree, a door, a chest
   kStatic,
   /// A light with nothing holding it
   kLight,
@@ -75,7 +78,10 @@ inline constexpr std::array<std::string_view, 6> kObjectTypeNames =
   {"Player", "NonPlayer", "RangedWeapon1", "RangedWeapon1Ammo", "MeleeWeapon1", "Item"};
 
 /// gft's StaticTypeCode names, without its "Invalid"
-inline constexpr std::array<std::string_view, 3> kStaticTypeNames = {"Basic", "Portal", "Cache"};
+///
+/// Any of them may hold things, and two give them up: a "Cache" drops all it has when it is interacted
+/// with, as a tree does when shaken, and a "Chest" opens a menu to take from and put in.
+inline constexpr std::array<std::string_view, 4> kStaticTypeNames = {"Basic", "Portal", "Cache", "Chest"};
 
 /// gft's data::Health
 struct HealthData
@@ -157,6 +163,7 @@ struct StatusData
  * Which fields mean anything follows from the kind; gft reads <code>equipment</code>, the
  * <code>health</code>..<code>light</code> blocks and <code>velocity</code> on an object, <code>action</code>,
  * <code>description</code> and <code>status_applied</code> on a static, and nothing but the light on a light.
+ * What a static holds is in <code>equipment</code> too, and is "items" in the file as gft has it.
  *
  * <b>Its text is shared.</b> A project may hold ten thousand trees, and they say the same few things:
  * so each string but the two that tell objects apart is a <code>Text</code>, kept once by the project
@@ -200,7 +207,7 @@ struct GameObject
   /// The light an object gives off; always set on a kLight
   std::optional<LightData> light;
 
-  /// What it carries, by name, in slot order; the first <code>equipment_count</code> are used
+  /// What it carries or, for a static, holds, by name, in slot order; the first <code>equipment_count</code> are used
   std::array<Text, kMaxEquipment> equipment = {};
   std::uint8_t equipment_count = 0;
 
@@ -223,6 +230,10 @@ using GameObjects = memory::Vector<GameObject>;
 
 /// The most slots <code>bonus_equipment_slots</code> can add to that (gft's getObjectEquipmentMaxBonusSlots)
 [[nodiscard]] std::size_t equipment_bonus_slots(std::string_view type);
+
+/// The <code>action</code> something new of <code>type</code> starts with: a chest is shut, and the rest have
+/// gft's default (empty)
+[[nodiscard]] Text starting_action(GameObjectKind kind, std::string_view type);
 
 /// True when <code>type</code> is one gft knows for that kind (a light has none, and needs none)
 [[nodiscard]] bool known_type(GameObjectKind kind, std::string_view type);

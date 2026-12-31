@@ -89,7 +89,7 @@ void index_carrying(Project& project)
   for (std::size_t i = 0; i < project.game_objects.size(); ++i)
   {
     const GameObject& object = project.game_objects[i];
-    for (std::size_t s = 0; object.kind == GameObjectKind::kObject and s < object.equipment_count; ++s)
+    for (std::size_t s = 0; s < object.equipment_count; ++s)
     {
       const std::size_t child = find_game_object(project, GameObjectKind::kObject, object.equipment[s].view());
       if (child == kNoGameObject)
@@ -149,6 +149,23 @@ std::size_t bonus_slots(const Project& project, std::size_t index)
   return bonus_slots(project, index, budget);
 }
 
+/// The slots <code>object</code> has with <code>bonus</code> of them unlocked, which only a character has any use for
+std::size_t slots_with(const GameObject& object, std::size_t bonus)
+{
+  switch (object.kind)
+  {
+  case GameObjectKind::kObject:
+    break;
+  case GameObjectKind::kStatic:
+    return level::kStaticItemSlots;
+  case GameObjectKind::kLight:
+    return 0;
+  }
+  const std::string_view type = object.type.view();
+  return std::min(
+    level::equipment_base_slots(type) + std::min(level::equipment_bonus_slots(type), bonus), level::kMaxEquipment);
+}
+
 /// Copies where <code>from</code> stands onto <code>to</code>
 void place_at(GameObject& to, const GameObject& from)
 {
@@ -197,7 +214,7 @@ template <typename Fn> std::size_t remove_where(Project& project, Fn&& doomed)
   // Both of these ask where things are, so they come before anything has moved
   for (std::size_t i = 0; i < objects.size(); ++i)
   {
-    if (objects[i].kind != GameObjectKind::kObject or !doomed(i) or objects[i].equipment_count == 0)
+    if (!doomed(i) or objects[i].equipment_count == 0)
     {
       continue;
     }
@@ -383,7 +400,7 @@ std::size_t add_game_object(Project& project, const GameObject& object, bool ind
   index.carrier.push_back(kNobody);
   index.carriers.push_back(0);
   // Nothing to work out for one that carries nothing, unless it is what some slot has been naming
-  if (index_carrying and added.kind == GameObjectKind::kObject and (added.equipment_count > 0 or index.dangling > 0))
+  if (index_carrying and (added.equipment_count > 0 or (added.kind == GameObjectKind::kObject and index.dangling > 0)))
   {
     project::index_carrying(project);
   }
@@ -438,7 +455,8 @@ std::size_t duplicate_game_object(Project& project, std::size_t index)
     index_game_objects(project);
     return kNoGameObject;
   }
-  if (at.kind == GameObjectKind::kObject)
+  if (const GameObject& copy = project.game_objects[out];
+      copy.kind == GameObjectKind::kObject or copy.equipment_count > 0)
   {
     // The copies were joined up after they were added
     index_carrying(project);
@@ -542,14 +560,7 @@ std::size_t root_of(const Project& project, std::size_t index)
 std::size_t equipment_slots(const Project& project, std::size_t index)
 {
   LVL_ASSERT_LT(index, project.game_objects.size());
-  const GameObject& object = project.game_objects[index];
-  if (object.kind != GameObjectKind::kObject)
-  {
-    return 0;
-  }
-  const std::size_t slots = level::equipment_base_slots(object.type.view()) +
-    std::min(level::equipment_bonus_slots(object.type.view()), bonus_slots(project, index));
-  return std::min(slots, level::kMaxEquipment);
+  return slots_with(project.game_objects[index], bonus_slots(project, index));
 }
 
 Status can_equip(const Project& project, std::size_t carrier, std::size_t child)
@@ -560,9 +571,9 @@ Status can_equip(const Project& project, std::size_t carrier, std::size_t child)
   }
   const GameObject& to = project.game_objects[carrier];
   const GameObject& thing = project.game_objects[child];
-  if (to.kind != GameObjectKind::kObject or thing.kind != GameObjectKind::kObject)
+  if (to.kind == GameObjectKind::kLight or thing.kind != GameObjectKind::kObject)
   {
-    return Status::error("only objects carry things, and only objects are carried");
+    return Status::error("only objects are carried, by another object or in a static");
   }
   if (const std::string_view type = thing.type.view(); type == "Player" or type == "NonPlayer")
   {
@@ -582,10 +593,7 @@ Status can_equip(const Project& project, std::size_t carrier, std::size_t child)
     return Status::okay();
   }
   // What the child itself unlocks counts: a pack that adds two slots needs only the one it takes
-  const std::size_t base = level::equipment_base_slots(to.type.view());
-  const std::size_t bonus = bonus_slots(project, carrier) + bonus_slots(project, child);
-  const std::size_t slots =
-    std::min(base + std::min(level::equipment_bonus_slots(to.type.view()), bonus), std::size_t{level::kMaxEquipment});
+  const std::size_t slots = slots_with(to, bonus_slots(project, carrier) + bonus_slots(project, child));
   if (to.equipment_count >= slots)
   {
     return (slots == 0) ? Status::error("'%s' (%s) carries nothing", to.name.c_str(), to.type.c_str())
@@ -728,7 +736,7 @@ FixedString<192> check_game_object(const Project& project, std::size_t index, st
   }
   if (const unsigned carriers = project.game_object_index.carriers[index]; carriers > 1)
   {
-    out.assign(format<192>("%u objects carry it, and only one can.", carriers));
+    out.assign(format<192>("%u things have it, and only one can.", carriers));
     return out;
   }
   for (std::size_t i = 0; i < object.equipment_count; ++i)
