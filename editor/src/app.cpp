@@ -6492,6 +6492,18 @@ void smoke(App& app)
       report(app, Status::error("text being typed for an object was not kept"));
     }
     rename_group(app, level::GameObjectKind::kStatic, "smoke woods", "smoke_grove", false);
+    // Something put in it is in it, and no longer on the map; the properties window lists it from here on
+    app.game_object.prototype = level::make_game_object(level::GameObjectKind::kObject, "Item");
+    app.game_object.prototype.name = "smoke_coin";
+    const std::size_t coin = place_game_object(app, 12.0F, 6.0F);
+    pr.game_objects[clone].type = "Chest";
+    if (
+      coin == level::kNoGameObject or !equip_game_object(app, clone, coin, level::kMaxEquipment) or
+      project::root_of(pr, coin) != clone or game_object_at(app, 12.0F, 6.0F) == coin or
+      !game_object_problem(app, clone).empty())
+    {
+      report(app, Status::error("a static was not given something to hold"));
+    }
     // Selected from elsewhere, its folder is to open and its row to come into view
     app.game_object.all_levels = false;
     app.game_object.open = true;

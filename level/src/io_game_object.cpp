@@ -14,7 +14,7 @@
  *     "player": {"type": "Player", "world": "forest", "animations": "red",
  *                "position": {"linear": {"x": 144, "y": 72}, "angular": 0}, "equipment": ["lamp"], ...}
  *   },
- *   "statics": {"door_0": {"type": "Portal", "action": "Inactive", ...}},
+ *   "statics": {"chest_0": {"type": "Chest", "action": "Inactive", "items": ["potion"], ...}},
  *   "light_emitters": {"torch": {"world": "forest", "position": {"x": 38, "y": 40}, "radius": 48, "intensity": 1}}
  * }
  * @endcode
@@ -82,8 +82,8 @@ constexpr std::array<std::string_view, 16> kStaticKeys = {
   "action",
   "description",
   "status_applied",
+  "items",
   "group",
-  "",
   "",
   "",
   "",
@@ -232,6 +232,31 @@ bool is_known(GameObjectKind kind, std::string_view key, const Json& value)
     !(key == "animations" and value.is_object());
 }
 
+/// The names under <code>key</code> of what an object carries or a static holds
+///
+/// More than it has slots for is kept, and is for check_game_object to say.
+void load_carried(json::Reader& r, const Json& j, const char* key, project::Project& project, GameObject& out)
+{
+  const auto list = j.find(key);
+  if (!r.ok() or list == j.end() or list->is_null() or !r.array(*list, key))
+  {
+    return;
+  }
+  for (const Json& element : *list)
+  {
+    Text child;
+    if (!convert_text(r, element, key, Name::kMaxLength, project, child))
+    {
+      return;
+    }
+    if (!insert_equipment(out, child))
+    {
+      r.fail("more than %zu things in '%s'", kMaxEquipment, key);
+      return;
+    }
+  }
+}
+
 void load_object_blocks(json::Reader& r, const Json& j, project::Project& project, GameObject& out)
 {
   with_block(r, j, "velocity", [&](const Json& b) {
@@ -275,26 +300,7 @@ void load_object_blocks(json::Reader& r, const Json& j, project::Project& projec
     r.get_optional(b, "move_speed", v.move_speed);
     r.get_optional(b, "fast_speed", v.fast_speed);
   });
-  if (const auto list = j.find("equipment"); r.ok() and list != j.end() and !list->is_null())
-  {
-    if (!r.array(*list, "equipment"))
-    {
-      return;
-    }
-    for (const Json& element : *list)
-    {
-      Text child;
-      if (!convert_text(r, element, "equipment", Name::kMaxLength, project, child))
-      {
-        return;
-      }
-      if (!insert_equipment(out, child))
-      {
-        r.fail("more than %zu things in 'equipment'", kMaxEquipment);
-        return;
-      }
-    }
-  }
+  load_carried(r, j, "equipment", project, out);
 }
 
 void load_static_blocks(json::Reader& r, const Json& j, project::Project& project, GameObject& out)
@@ -306,6 +312,7 @@ void load_static_blocks(json::Reader& r, const Json& j, project::Project& projec
     get_count(r, b, "chargeup", v.chargeup);
     with_block(r, b, "effects", [&](const Json& e) { load_amounts(r, e, kStatusNames, v.effects); });
   });
+  load_carried(r, j, "items", project, out);
 }
 
 /// Keeps what the file says of this one that lvl does not read, as compact JSON
@@ -620,6 +627,21 @@ void save_light(Json& j, const LightData& light)
   }
 }
 
+/// What an object carries or a static holds, left out where that is nothing
+void save_carried(Json& j, std::string_view key, const GameObject& object)
+{
+  if (object.equipment_count == 0)
+  {
+    return;
+  }
+  Json list = Json::array();
+  for (std::size_t i = 0; i < object.equipment_count; ++i)
+  {
+    list.push_back(Json(JsonString{object.equipment[i].view()}));
+  }
+  j[JsonString{key}] = std::move(list);
+}
+
 void save_object_blocks(Json& j, const GameObject& object)
 {
   if (object.velocity.has_value())
@@ -672,15 +694,7 @@ void save_object_blocks(Json& j, const GameObject& object)
     json::write(b, "fast_speed", object.speed->fast_speed);
     j["speed_profile"] = std::move(b);
   }
-  if (object.equipment_count > 0)
-  {
-    Json list = Json::array();
-    for (std::size_t i = 0; i < object.equipment_count; ++i)
-    {
-      list.push_back(Json(JsonString{object.equipment[i].view()}));
-    }
-    j["equipment"] = std::move(list);
-  }
+  save_carried(j, "equipment", object);
 }
 
 void save_game_object(Json& j, const project::Project& project, std::size_t index)
@@ -727,6 +741,7 @@ void save_game_object(Json& j, const project::Project& project, std::size_t inde
     b["effects"] = amounts(kStatusNames, object.status_applied->effects);
     j["status_applied"] = std::move(b);
   }
+  save_carried(j, "items", object);
 }
 
 }  // namespace

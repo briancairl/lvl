@@ -589,7 +589,18 @@ void game_object_fields(App& app, std::size_t index)
   else
   {
     changed |= ImGui::SliderAngle("Rotation", &object.angle, -180.0F, 180.0F);
-    changed |= game_object_type_combo("Type", object.kind, object.type);
+    if (game_object_type_combo("Type", object.kind, object.type))
+    {
+      // Only where nothing has been said of it: how it starts may be on purpose
+      object.action = object.action.empty() ? starting_action(object.kind, object.type.view()) : object.action;
+      changed = true;
+    }
+    if (object.kind == GameObjectKind::kStatic)
+    {
+      ImGui::SetItemTooltip("Basic and Portal only open and shut. A Cache drops all that is in it when the player\n"
+                            "interacts with it, as a shaken tree does. A Chest opens for things to be taken from it\n"
+                            "and put in.");
+    }
     changed |= game_object_animations_combo(app, "Animations", object.kind, object.animations);
     animation_buttons(app, index);
     if (object.kind == GameObjectKind::kStatic)
@@ -606,22 +617,15 @@ void game_object_fields(App& app, std::size_t index)
       ImGui::SetItemTooltip("The name or type of a marker to start at instead of the position above.\n"
                             "Empty starts it where it is placed.");
     }
-    if (object.kind == GameObjectKind::kObject)
+    equipment_section(app, index);
+    // Handing things about, or renaming, may have moved the list this one is in
+    if (index >= pr.game_objects.size())
     {
-      equipment_section(app, index);
-      // Handing things about, or renaming, may have moved the list this one is in
-      if (index >= pr.game_objects.size())
-      {
-        return;
-      }
-      ImGui::SeparatorText("Properties");
-      changed |= object_blocks(pr.game_objects[index]);
+      return;
     }
-    else
-    {
-      ImGui::SeparatorText("Properties");
-      changed |= static_blocks(app, index);
-    }
+    ImGui::SeparatorText("Properties");
+    changed |= (pr.game_objects[index].kind == GameObjectKind::kObject) ? object_blocks(pr.game_objects[index])
+                                                                        : static_blocks(app, index);
   }
   text_field(app, "Group", index, &GameObject::group, kMaxObjectWord);
   ImGui::SetItemTooltip("The folder it is listed in here. It means nothing to the game.");

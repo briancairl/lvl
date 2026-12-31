@@ -165,12 +165,12 @@ TEST(GameObjects, CarryingIsATree)
   EXPECT_EQ(project::root_of(p, arrows), player);
   EXPECT_EQ(project::root_of(p, player), player);
 
-  // Nothing carries itself, a character, or a tree; an item has no slots
+  // Nothing carries itself, a character, or a tree; an item has no slots, and nor has a light
   EXPECT_FALSE(project::equip(p, arrows, bow).ok);
   EXPECT_FALSE(project::equip(p, bow, bow).ok);
   EXPECT_FALSE(project::equip(p, player, npc).ok);
   EXPECT_FALSE(project::equip(p, player, tree).ok);
-  EXPECT_FALSE(project::equip(p, tree, lamp).ok);
+  EXPECT_FALSE(project::equip(p, add(p, GameObjectKind::kLight, "torch", "", "forest"), lamp).ok);
   EXPECT_FALSE(project::equip(p, lamp, arrows).ok);
 
   // Handed on, it leaves whoever had it
@@ -534,6 +534,139 @@ TEST(GameObjects, SharesTheTextTheyHaveInCommon)
   }
   EXPECT_EQ(project::intern_text(p, "oak").c_str(), first.c_str());
   EXPECT_EQ(p.texts.count, 2001U);
+}
+
+TEST(GameObjects, StaticsHoldThings)
+{
+  Fixture f;
+  project::Project p{f.project_arena};
+  const std::size_t player = add(p, GameObjectKind::kObject, "player", "Player", "forest");
+  const std::size_t npc = add(p, GameObjectKind::kObject, "npc", "NonPlayer", "forest");
+  // Of the same name as an object, which is another table's
+  const std::size_t chest = add(p, GameObjectKind::kStatic, "player", "Chest", "cave");
+  const std::size_t tree = add(p, GameObjectKind::kStatic, "tree", "Cache", "forest");
+  p.game_objects[chest].x = 40.0F;
+  for (const char* name : {"a", "b", "c", "d", "e"})
+  {
+    add(p, GameObjectKind::kObject, name, "MeleeWeapon1", "forest");
+  }
+
+  // Four, whatever is in them, and whatever kind of static it is
+  EXPECT_EQ(project::equipment_slots(p, chest), level::kStaticItemSlots);
+  EXPECT_EQ(project::equipment_slots(p, add(p, GameObjectKind::kStatic, "rock", "Basic")), level::kStaticItemSlots);
+  p.game_objects[find(p, "a")].attributes = level::AttributeData{.bonus_equipment_slots = 2};
+  for (const char* name : {"a", "b", "c", "d"})
+  {
+    ASSERT_TRUE(project::equip(p, chest, find(p, name)).ok) << name;
+  }
+  EXPECT_FALSE(project::equip(p, chest, find(p, "e")).ok);
+  // Nor a character, nor another static, nor by something that is carried itself
+  EXPECT_FALSE(project::equip(p, tree, npc).ok);
+  EXPECT_FALSE(project::equip(p, tree, chest).ok);
+  EXPECT_FALSE(project::equip(p, find(p, "e"), tree).ok);
+
+  // What is in it is where it is, as is what that carries
+  ASSERT_TRUE(project::equip(p, find(p, "a"), find(p, "e")).ok);
+  EXPECT_EQ(project::carrier_of(p, find(p, "a")), chest);
+  EXPECT_EQ(project::root_of(p, find(p, "e")), chest);
+  EXPECT_EQ(project::carrier_of(p, chest), kNoGameObject);
+
+  // From one to another, to somebody, and out
+  ASSERT_TRUE(project::equip(p, tree, find(p, "b")).ok);
+  ASSERT_TRUE(project::equip(p, player, find(p, "c")).ok);
+  EXPECT_EQ(p.game_objects[chest].equipment_count, 2);
+  EXPECT_EQ(project::carrier_of(p, find(p, "b")), tree);
+  project::unequip(p, find(p, "d"));
+  EXPECT_EQ(p.game_objects[find(p, "d")].level.view(), "cave");
+  EXPECT_FLOAT_EQ(p.game_objects[find(p, "d")].x, 40.0F);
+  EXPECT_TRUE(project::check_game_object(p, find(p, "a"), "cave").empty());
+
+  // Two that have the same thing are said to, whatever kind they are
+  level::insert_equipment(p.game_objects[tree], "c");
+  project::index_game_objects(p);
+  EXPECT_NE(project::check_game_object(p, find(p, "c"), "forest").view().find("2 things"), std::string_view::npos);
+  project::clear_equipment_slot(p, tree, 1);
+
+  // The names in it follow a rename, and a copy of it has copies of what is in it
+  ASSERT_TRUE(project::rename_game_object(p, find(p, "a"), "axe").ok);
+  EXPECT_EQ(p.game_objects[chest].equipment[0].view(), "axe");
+  const std::size_t copy = project::duplicate_game_object(p, chest);
+  ASSERT_NE(copy, kNoGameObject);
+  EXPECT_EQ(p.game_objects[copy].name.view(), "player_1");
+  ASSERT_EQ(p.game_objects[copy].equipment_count, 1);
+  EXPECT_EQ(p.game_objects[copy].equipment[0].view(), "axe_1");
+  EXPECT_EQ(project::carrier_of(p, find(p, "axe_1")), copy);
+  EXPECT_EQ(project::root_of(p, find(p, "e_1")), copy);
+  // And a copy of one thing in it is in nothing, and stands where it does
+  const std::size_t loose = project::duplicate_game_object(p, find(p, "axe"));
+  ASSERT_NE(loose, kNoGameObject);
+  EXPECT_EQ(project::carrier_of(p, loose), kNoGameObject);
+  EXPECT_EQ(project::carrier_of(p, find(p, p.game_objects[loose].equipment[0].view())), loose);
+  EXPECT_EQ(p.game_objects[loose].level.view(), "cave");
+
+  // Without it, what was in it is left where it stood
+  project::remove_game_object(p, chest);
+  EXPECT_EQ(project::carrier_of(p, find(p, "axe")), kNoGameObject);
+  EXPECT_EQ(p.game_objects[find(p, "axe")].level.view(), "cave");
+  EXPECT_FLOAT_EQ(p.game_objects[find(p, "axe")].x, 40.0F);
+  // Without what is in it, the slot is free
+  project::remove_game_object(p, find(p, "axe_1"));
+  EXPECT_EQ(p.game_objects[project::find_game_object(p, GameObjectKind::kStatic, "player_1")].equipment_count, 0);
+}
+
+TEST(GameObjects, WhatStaticsHoldIsReadAndWritten)
+{
+  const std::string root = temp_dir("lvl-game-objects-items");
+  const std::string file = root + "/objects.json";
+  Fixture f;
+  project::Project p{f.project_arena};
+  const std::size_t chest = add(p, GameObjectKind::kStatic, "chest", "Chest", "cave");
+  // Shut to begin with, where the rest are as the game has them
+  EXPECT_EQ(p.game_objects[chest].action.view(), "Inactive");
+  EXPECT_TRUE(p.game_objects[add(p, GameObjectKind::kStatic, "tree", "Cache", "forest")].action.empty());
+  add(p, GameObjectKind::kObject, "potion", "Item", "forest");
+  add(p, GameObjectKind::kObject, "bow", "RangedWeapon1", "forest");
+  ASSERT_TRUE(project::equip(p, chest, find(p, "potion")).ok);
+  ASSERT_TRUE(project::equip(p, chest, find(p, "bow"), 0).ok);
+  ASSERT_TRUE(level::save_game_objects(file.c_str(), p, f.ctx).ok);
+  const std::string written = read_text(file);
+  EXPECT_NE(written.find("\"items\""), std::string::npos) << written;
+  EXPECT_EQ(written.find("\"equipment\""), std::string::npos) << written;
+  // What is in it goes by where it is
+  EXPECT_EQ(written.find("\"forest\""), written.rfind("\"forest\"")) << written;
+
+  {
+    Fixture g;
+    project::Project q{g.project_arena};
+    project::GameObjectImport in;
+    const Status s = level::load_game_objects(file.c_str(), q, g.ctx, in);
+    ASSERT_TRUE(s.ok) << s.message;
+    const std::size_t at = project::find_game_object(q, GameObjectKind::kStatic, "chest");
+    ASSERT_NE(at, kNoGameObject);
+    ASSERT_EQ(q.game_objects[at].equipment_count, 2);
+    EXPECT_EQ(q.game_objects[at].equipment[0].view(), "bow");
+    EXPECT_EQ(q.game_objects[at].equipment[1].view(), "potion");
+    EXPECT_TRUE(q.game_objects[at].extra.empty());
+    EXPECT_EQ(project::carrier_of(q, find(q, "potion")), at);
+    ASSERT_TRUE(level::save_game_objects(file.c_str(), q, g.ctx).ok);
+    EXPECT_EQ(read_text(file), written);
+
+    // More than it has room for, or what is not there, is kept and said
+    write_text(
+      file, R"({"statics": {"heap": {"type": "Cache", "world": "cave", "items": ["1", "2", "3", "4", "5"]}}})");
+    ASSERT_TRUE(level::load_game_objects(file.c_str(), q, g.ctx, in).ok);
+    const std::size_t heap = project::find_game_object(q, GameObjectKind::kStatic, "heap");
+    ASSERT_EQ(q.game_objects[heap].equipment_count, 5);
+    EXPECT_NE(project::check_game_object(q, heap, "cave").view().find("no object"), std::string_view::npos);
+    for (const char* name : {"1", "2", "3", "4", "5"})
+    {
+      add(q, GameObjectKind::kObject, name, "Item", "cave");
+    }
+    EXPECT_NE(project::check_game_object(q, heap, "cave").view().find("slots for 4"), std::string_view::npos);
+    // Anything but a list is not something to guess at
+    write_text(file, R"({"statics": {"heap": {"type": "Cache", "world": "cave", "items": "potion"}}})");
+    EXPECT_FALSE(level::load_game_objects(file.c_str(), q, g.ctx, in).ok);
+  }
 }
 
 TEST(GameObjects, SomethingMissingIsCarriedOnceItIsThere)

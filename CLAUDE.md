@@ -1661,6 +1661,12 @@ object is wherever its root carrier is, so it is not drawn on the map, and is wr
 carrier's level. Put down, it is left where the carrier stands. Deleting a carrier leaves what it
 carried in its place.
 
+**A static holds things the same way**, four at most whatever its type (`kStaticItemSlots`). It is the same
+tree, index and `GameObject::equipment`, so all of the above goes for it, and only the key differs: gft has a
+static's as `"items"`. Two types give them up in the game: a `Cache` drops them all when it is interacted with,
+as a tree does when shaken, and a `Chest` opens a menu to take from and put in, so a new one starts
+`Inactive`, which is shut (`starting_action`). In any other they stay for good, which the properties say.
+
 **Its picture is the first frame of what it does standing still** (`project::rest_sprite`: gft's Idle
 facing Down for an object, and for a static the state it starts in, Active unless it says), through `level::sequence_frame` like every other
 consumer of a sheet, and centred on the position as gft draws it. Atlases are decoded as they are
@@ -1685,7 +1691,7 @@ In the editor:
   nothing refers to one, and an object is found by its name whatever it is filed in.
 - **On the map** the Select tool picks and drags them, and Delete removes one. They draw back to front as the game sorts them.
 - **The Object properties window** shows the fields of the selected one: every block gft reads, with
-  a checkbox for the ones that may be absent, and the **equipment tree**.
+  a checkbox for the ones that may be absent, and the **equipment tree**, which for a static is its items.
 
 **A static's animations are edited where it is**: its properties list the five activity states with a
 sequence each, since that is all a static's set says, and "All" plays one in every state, as scenery does.
@@ -2619,7 +2625,8 @@ one check to mark required:
   each, slots ordered and limited by type and bonus), renaming and removing followed through, what
   `check_game_object` reports, the resting sprite, gft's own config read and written back with
   nothing lost, a wrong file leaving the project alone, a project with none gaining no file, many removed
-  at once with the index still right, a light's flicker written only where there is one, and a forest of
+  at once with the index still right, statics holding things (four, never a character, copied and removed as
+  equipment is, and read and written as `"items"`), a light's flicker written only where there is one, and a forest of
   thousands written, read back and looked up.
 - `//project`: a material's sounds surviving the manifest, one that says only its file getting the defaults for its
   event, and events, volumes and pitches the game could not play refused; the sector size and each level's index surviving the manifest, and neither key written

@@ -10,8 +10,8 @@
  * holds does. Renaming one therefore rewrites whatever names it, and one that names nothing is kept
  * and reported (<code>check_game_object</code>) rather than cleared.
  *
- * <b>Carrying is a tree.</b> An object's <code>equipment</code> names what it carries, an object is
- * carried by at most one other, and only objects carry or are carried. Where something carried is
+ * <b>Carrying is a tree.</b> An object's <code>equipment</code> names what it carries and a static's what
+ * is in it, only objects are carried, and each by at most one other thing. Where something carried is
  * -- which level, which spot -- is its carrier's business all the way up, so
  * <code>root_of</code> is what to ask before drawing or listing one.
  */
@@ -106,16 +106,17 @@ Status rename_game_object(Project& project, std::size_t index, std::string_view 
 /// Reassigns every game object of level <code>from</code> to level <code>to</code>; returns how many
 std::size_t rename_object_level(Project& project, std::string_view from, std::string_view to);
 
-/// The object carrying game object <code>index</code>, or <code>level::kNoGameObject</code>
+/// The object or static that has game object <code>index</code>, or <code>level::kNoGameObject</code>
 [[nodiscard]] std::size_t carrier_of(const Project& project, std::size_t index);
 
 /// The object at the top of the tree <code>index</code> is carried in: itself, if nothing carries it
 [[nodiscard]] std::size_t root_of(const Project& project, std::size_t index);
 
 /**
- * @brief How many equipment slots object <code>index</code> has to fill
+ * @brief How many slots game object <code>index</code> has to fill
  *
- * What its type has, plus what its attributes and those of everything it carries unlock, up to what
+ * A static has the same few whatever it is (<code>level::kStaticItemSlots</code>). For an object it is
+ * what its type has, plus what its attributes and those of everything it carries unlock, up to what
  * its type allows -- gft's getObjectEquipmentUnlockedCapacity.
  */
 [[nodiscard]] std::size_t equipment_slots(const Project& project, std::size_t index);
