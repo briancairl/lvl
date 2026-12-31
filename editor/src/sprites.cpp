@@ -191,6 +191,33 @@ void draw_rect_on_atlas(App& app, SpriteSheet& sheet, const ImVec2& origin)
   }
 }
 
+/// Scrolls the atlas, drawn from <code>origin</code>, to the selected frame when that is another than it was
+void show_selected_frame(SpriteWindow& w, const SpriteSheet& sheet, const ImVec2& origin)
+{
+  if (w.sequence >= sheet.sequences.size())
+  {
+    return;
+  }
+  const SpriteSequence& sequence = sheet.sequences[w.sequence];
+  // The one selected and not the one playing, which would have the atlas jump about
+  SpriteFrame frame;
+  if (
+    (w.shown_sheet == sheet.name and w.shown_sequence == sequence.name and w.shown_frame == w.frame) or
+    !sequence_frame(sheet, sequence, w.frame, frame))
+  {
+    return;
+  }
+  const PixelRect& r = frame.rect;
+  const ImVec2 from{origin.x + static_cast<float>(r.x) * w.zoom, origin.y + static_cast<float>(r.y) * w.zoom};
+  const ImVec2 to{from.x + static_cast<float>(r.w) * w.zoom, from.y + static_cast<float>(r.h) * w.zoom};
+  if (scroll_into_view(from, to))
+  {
+    w.shown_sheet = sheet.name;
+    w.shown_sequence = sequence.name;
+    w.shown_frame = w.frame;
+  }
+}
+
 /// Whether the mask for the snow that a sheet names, if any, is there and is one the game would take
 Status check_mask(App& app, const SpriteSheet& sheet)
 {
@@ -1079,7 +1106,11 @@ void sprite_window(App& app)
     w.redrawing.clear();
   }
   const float atlas_height = std::max(160.0F, ImGui::GetContentRegionAvail().y * 0.45F);
-  ImGui::BeginChild("##atlas", ImVec2{0, atlas_height}, ImGuiChildFlags_Borders | ImGuiChildFlags_ResizeY);
+  ImGui::BeginChild(
+    "##atlas",
+    ImVec2{0, atlas_height},
+    ImGuiChildFlags_Borders | ImGuiChildFlags_ResizeY,
+    ImGuiWindowFlags_HorizontalScrollbar);
   if (atlas != nullptr and atlas->texture.valid())
   {
     const float iw = static_cast<float>(atlas->texture.width) * w.zoom;
@@ -1149,6 +1180,7 @@ void sprite_window(App& app)
       }
     }
     draw_rect_on_atlas(app, sheet, p0);
+    show_selected_frame(w, sheet, p0);
   }
   else
   {
@@ -1220,6 +1252,8 @@ void sprite_window(App& app)
     {
       w.sequence = i;
       w.frame = 0;
+      // Even if it was selected already, since the atlas may have been scrolled away from it
+      w.shown_sequence.clear();
     }
     // The row's own menu is where a sequence is renamed: it is the row being named, and the prompt
     // it opens is drawn below, at the window's level, since a modal cannot open inside a menu

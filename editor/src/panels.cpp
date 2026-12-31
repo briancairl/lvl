@@ -107,6 +107,20 @@ bool tile_uv(const App& app, TileRef tile, ImTextureID& texture, ImVec2& uv0, Im
   return true;
 }
 
+bool scroll_into_view(const ImVec2& from, const ImVec2& to)
+{
+  ImGuiWindow* const window = ImGui::GetCurrentWindow();
+  if (window->SkipItems)
+  {
+    return false;
+  }
+  ImGui::ScrollToRect(
+    window,
+    ImRect{from, to},
+    ImGuiScrollFlags_KeepVisibleCenterX | ImGuiScrollFlags_KeepVisibleCenterY | ImGuiScrollFlags_NoScrollParent);
+  return true;
+}
+
 void tile_image(const App& app, TileRef tile, float size)
 {
   ImTextureID texture{};
@@ -2150,6 +2164,8 @@ void tilesets_panel(App& app)
                 app.tool = Tool::kPaint;
               }
             }
+            // It is under the mouse, so moving the palette would only move it away from there
+            app.palette_shown = TileRef{static_cast<TileSetId>(app.tileset), app.tile};
             drag_start = -1;
             drag_alt = false;
           }
@@ -2168,6 +2184,22 @@ void tilesets_panel(App& app)
           a.x + (app.paint.stamp_width * (ts.slice.tile_width + ts.slice.spacing_x) - ts.slice.spacing_x) * zoom,
           a.y + (app.paint.stamp_height * (ts.slice.tile_height + ts.slice.spacing_y) - ts.slice.spacing_y) * zoom};
         draw->AddRect(a, b, IM_COL32(255, 230, 60, 255), 0, 0, 2.0F);
+      }
+      const TileRef chosen{static_cast<TileSetId>(app.tileset), app.tile};
+      if (app.tile < ts.tiles.size())
+      {
+        const TileRect r = tile_rect(ts.slice, tex.width, tex.height, app.tile);
+        const ImVec2 a{origin.x + r.x * zoom, origin.y + r.y * zoom};
+        const ImVec2 b{a.x + r.width * zoom, a.y + r.height * zoom};
+        // Tile metadata can be on a tile that is neither what paints nor selected, by its number
+        if (chosen != app.paint.tile and !app.selection.has(app.tileset, app.tile))
+        {
+          draw->AddRect(a, b, IM_COL32_WHITE, 0, 0, 2.0F);
+        }
+        if (chosen != app.palette_shown and scroll_into_view(a, b))
+        {
+          app.palette_shown = chosen;
+        }
       }
       ImGui::EndChild();
     }

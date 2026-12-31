@@ -561,6 +561,11 @@ struct SpriteWindow
   std::size_t sequence = 0;
   /// Which of that sequence's frames is selected (for the aabb and sorting it draws)
   std::size_t frame = 0;
+  /// The frame the atlas was last scrolled to, by the names of its sheet and sequence, so that it is done once
+  /// when another is selected and can be scrolled away from
+  Name shown_sheet;
+  Name shown_sequence;
+  std::size_t shown_frame = 0;
   /// Zoom of the atlas view, in screen pixels per atlas pixel
   float zoom = 1.0F;
   /// Box every sequence's frames on the atlas, each in a colour of its own
@@ -1238,6 +1243,9 @@ struct App
   std::size_t tileset = 0;
   /// Tile selected in the tileset panel (for metadata editing)
   level::TileIndex tile = 0;
+  /// The tile the palette was last scrolled to, so that it is done once when another is selected and can be
+  /// scrolled away from; empty to have it done again
+  level::TileRef palette_shown = level::kEmptyTile;
   /// Tiles selected in the palette (batch metadata edits, WFC rules from the palette layout)
   TileSelection selection;
   /// What the batch metadata edit applies to the selected tiles
