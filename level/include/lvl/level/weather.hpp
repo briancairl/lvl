@@ -112,6 +112,9 @@ struct WeatherEffect
   /// Gaps left between repeats, in pixels, so a sparse effect need not be a sparse sheet
   int spacing_x = 0;
   int spacing_y = 0;
+  /// Whether it is snow: where that falls and it is colder than Season::snow_below it lies on the ground. Anything
+  /// else goes straight into it
+  bool snow = false;
   /// Project-relative path of the audio played for as long as it falls; empty leaves it to the game
   Path sound;
   /// How loud that is, in [0, 1], as a region's tracks are
@@ -119,6 +122,13 @@ struct WeatherEffect
 };
 
 using WeatherEffects = memory::Vector<WeatherEffect>;
+
+/**
+ * @brief Whether an effect is called something with "snow" in it, however that is written
+ *
+ * It is what a new one starts as, and what one is taken for in a project from before 0.25, which could not say.
+ */
+bool is_named_for_snow(std::string_view name);
 
 /// What standing in a tier's weather does, in gft's own five channels
 struct WeatherStatuses

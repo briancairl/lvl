@@ -165,6 +165,10 @@ void save_weather(Json& j, const Project& project)
         o["spacing_x"] = Json(e.spacing_x);
         o["spacing_y"] = Json(e.spacing_y);
       }
+      if (e.snow)
+      {
+        json::write(o, "snow", e.snow);
+      }
       if (!e.sound.empty())
       {
         // As gft has it in its own overlays, one of which an effect becomes
@@ -226,13 +230,16 @@ void save_weather(Json& j, const Project& project)
   j["weather_patterns"] = std::move(patterns);
 }
 
-/// Reads one weather effect; every field but the name is optional
-bool load_weather_effect(json::Reader& r, const Json& o, level::WeatherEffect& e)
+/// Reads one weather effect; every field but the name is optional. One that is snow says so, if it could: see
+/// level::is_named_for_snow
+bool load_weather_effect(json::Reader& r, const Json& o, int version, level::WeatherEffect& e)
 {
   if (!r.object(o, "weather effect") or !r.get(o, "name", e.name))
   {
     return false;
   }
+  e.snow = version < 2500 and level::is_named_for_snow(e.name.view());
+  r.get_optional(o, "snow", e.snow);
   r.get_optional(o, "sequence", e.sequence);
   if (const auto it = o.find("layer"); it != o.end() and !r.convert(*it, e.layer, "weather effect layer"))
   {
@@ -295,7 +302,7 @@ bool load_weather_tier(json::Reader& r, const Json& o, level::WeatherTier& t)
  * that builds it in the editor rather than by the file's say-so: a file cannot hand one pattern
  * another's tiers.
  */
-bool load_weather(json::Reader& r, const Json& j, Project& project)
+bool load_weather(json::Reader& r, const Json& j, int version, Project& project)
 {
   project.weather_effects.clear();
   project.weather_patterns.clear();
@@ -305,7 +312,7 @@ bool load_weather(json::Reader& r, const Json& j, Project& project)
     for (const Json& o : *effects)
     {
       level::WeatherEffect e;
-      if (!load_weather_effect(r, o, e))
+      if (!load_weather_effect(r, o, version, e))
       {
         return false;
       }
@@ -868,7 +875,9 @@ Status load_project(const char* path, Project& project, level::IoContext& ctx)
       if (r.ok())
       {
         r.get_optional(j, "objects", project.game_objects_file);
-        load_weather(r, j, project);
+        int version = 0;
+        r.get(j, "version", version);
+        load_weather(r, j, version, project);
       }
       if (r.ok())
       {

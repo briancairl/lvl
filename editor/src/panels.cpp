@@ -427,7 +427,7 @@ const MoisturePaint& moisture_paint(LayerKind kind)
       {"Shower", 1.25F, "Falls at once, and is soon over"},
       {"Downpour", 2.0F, "Falls at once, and for longer"}}}};
   static constexpr MoisturePaint kAccumulation{
-    "Water lying on the ground as the game starts, which is snow where it is cold.\n1 is a full cover.",
+    "Snow lying on the ground as the game starts, however warm it is: it melts from there.\n1 is a full cover.",
     {{{"Bare", 0.001F, "None at all"},
       {"Dusting", 0.25F, "Snow in patches"},
       {"Covered", 1.0F, "Snow all over"},
@@ -2701,7 +2701,24 @@ void catalogs_panel(App& app)
         changed |= ImGui::DragFloat("Precipitation (mm/day)", &s.precipitation, 0.05F, 0.0F, 100.0F);
         changed |= ImGui::SliderFloat("Humidity", &s.humidity, 0.0F, 1.0F);
         changed |= ImGui::DragFloat("Wind (m/s)", &s.wind, 0.1F, 0.0F, 60.0F);
-        changed |= ImGui::DragFloat("Snow below (C)", &s.snow_below, 0.1F, -30.0F, 10.0F);
+        if (ImGui::DragFloat("Snow below (C)", &s.snow_below, 0.1F, -30.0F, 30.0F))
+        {
+          // It is no use for snow to have melted by the time that it is warm enough for none to lie
+          s.thaw_above = std::max(s.thaw_above, s.snow_below);
+          changed = true;
+        }
+        ImGui::SetItemTooltip(
+          "The snow that falls while it is colder than this lies on the ground. It takes a weather effect\n"
+          "that is snow, not the cold alone. The temperature above is the mean of the season, and each day\n"
+          "goes some degrees above and below that.");
+        if (ImGui::DragFloat("Thaw above (C)", &s.thaw_above, 0.1F, -30.0F, 40.0F))
+        {
+          s.thaw_above = std::max(s.thaw_above, s.snow_below);
+          changed = true;
+        }
+        ImGui::SetItemTooltip(
+          "Snow on the ground melts into it as fast as it can while it is this warm, which is a couple of\n"
+          "hours of the game's. Colder than that it is slower, down to hardly at all below the above.");
         if (color_edit("Tint", s.tint))
         {
           changed = true;

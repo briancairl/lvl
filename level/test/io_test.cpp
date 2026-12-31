@@ -71,8 +71,13 @@ protected:
     // A fresh project starts with one "default" season; this level wants its own two
     project.seasons.clear();
     project.seasons.push_back(Season{.name = "summer"});
-    project.seasons.push_back(
-      Season{.name = "winter", .duration_days = 45, .temperature = -5.0F, .tint = {200, 220, 255, 255}});
+    project.seasons.push_back(Season{
+      .name = "winter",
+      .duration_days = 45,
+      .temperature = -5.0F,
+      .snow_below = 1.5F,
+      .thaw_above = 8.0F,
+      .tint = {200, 220, 255, 255}});
     const SemanticId road = project::intern_semantic(project, "road");
     project.semantics[road].color = {120, 100, 80, 255};
     const MaterialId snow = project::intern_material(project, "snow");
@@ -340,6 +345,8 @@ protected:
     EXPECT_EQ(pa.seasons[1].name, pb.seasons[1].name);
     EXPECT_FLOAT_EQ(pa.seasons[1].temperature, pb.seasons[1].temperature);
     EXPECT_EQ(pa.seasons[1].tint, pb.seasons[1].tint);
+    EXPECT_FLOAT_EQ(pa.seasons[1].snow_below, pb.seasons[1].snow_below);
+    EXPECT_FLOAT_EQ(pa.seasons[1].thaw_above, pb.seasons[1].thaw_above);
 
     ASSERT_EQ(pa.tilesets.size(), pb.tilesets.size());
     const TileSet& ta = pa.tilesets[0];
@@ -813,6 +820,19 @@ TEST_F(LevelIo, ALevelLeavesItsWeatherGridToTheGameUnlessItSaysOtherwise)
   EXPECT_FALSE(load_level(bin.c_str(), *pr_b, loaded, ctx).ok);
 }
 
+/// What the one season of a level is made to thaw at, for drop_season_thaw to know it by
+constexpr float kOddThaw = 7.6543F;
+
+/// Takes that out of the bytes of a level, as an editor of before 0.25 wrote them
+void drop_season_thaw(std::string& bytes)
+{
+  const std::string thaw{reinterpret_cast<const char*>(&kOddThaw), sizeof(kOddThaw)};
+  const std::size_t at = bytes.find(thaw);
+  ASSERT_NE(at, std::string::npos);
+  bytes.erase(at, sizeof(kOddThaw));
+  ASSERT_EQ(bytes.find(thaw), std::string::npos);
+}
+
 /**
  * @brief Takes the sounds from the <code>from</code>th on out of <code>material</code>, whose name is at
  * <code>at</code> in a binary file
@@ -842,6 +862,8 @@ TEST_F(LevelIo, ABinaryLevelFromBeforeTheWeatherGridStillReads)
   constexpr std::uint64_t kSeed = 0x1122334455667788;
   create_default(original, Settings{.name = "old", .extents = {5, 4}, .seed = kSeed, .weather_cell = 7});
   const auto path = temp("old.lvlb");
+  ASSERT_EQ(pr_a->seasons.size(), 1UL);
+  pr_a->seasons[0].thaw_above = kOddThaw;
   ASSERT_TRUE(save_level(path.c_str(), *pr_a, original, ctx).ok);
   char* text = nullptr;
   std::size_t size = 0;
@@ -857,6 +879,7 @@ TEST_F(LevelIo, ABinaryLevelFromBeforeTheWeatherGridStillReads)
   bytes.erase(at + sizeof(kSeed), sizeof(std::int32_t));
   // Nor had its materials any sounds, of which it has only "none", after the semantic type of that name
   drop_material_sounds(bytes, bytes.find("none", bytes.find("none") + 1), Material{.name = "none"});
+  drop_season_thaw(bytes);
   const std::uint32_t older = 1400;
   std::memcpy(bytes.data() + 4, &older, sizeof(older));
   std::ofstream{path, std::ios::binary}.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
@@ -865,6 +888,8 @@ TEST_F(LevelIo, ABinaryLevelFromBeforeTheWeatherGridStillReads)
   loaded.settings.weather_cell = 9;
   const auto status = load_level(path.c_str(), *pr_b, loaded, ctx);
   ASSERT_TRUE(status.ok) << status;
+  ASSERT_EQ(pr_b->seasons.size(), 1UL);
+  EXPECT_FLOAT_EQ(pr_b->seasons[0].thaw_above, Season{}.thaw_above);
   EXPECT_EQ(loaded.settings.seed, kSeed);
   EXPECT_EQ(loaded.settings.weather_cell, 0);
   EXPECT_EQ(loaded.layers.size(), original.layers.size());
@@ -890,6 +915,8 @@ TEST_F(LevelIo, ABinaryLevelFromBeforePortalsHadDoorsStillReads)
   }
   create_marker(original.registry, "after", "spawn", {4, 3});
   const auto path = temp("old_portals.lvlb");
+  ASSERT_EQ(pr_a->seasons.size(), 1UL);
+  pr_a->seasons[0].thaw_above = kOddThaw;
   ASSERT_TRUE(save_level(path.c_str(), *pr_a, original, ctx).ok);
   char* text = nullptr;
   std::size_t size = 0;
@@ -906,6 +933,7 @@ TEST_F(LevelIo, ABinaryLevelFromBeforePortalsHadDoorsStillReads)
     at += std::string_view{"beyond"}.size() + 2;
     bytes.erase(at, sizeof(Position) + sizeof(std::uint16_t) + std::string_view{"shut"}.size());
   }
+  drop_season_thaw(bytes);
   const std::uint32_t older = 2300;
   std::memcpy(bytes.data() + 4, &older, sizeof(older));
   std::ofstream{path, std::ios::binary}.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
@@ -913,6 +941,8 @@ TEST_F(LevelIo, ABinaryLevelFromBeforePortalsHadDoorsStillReads)
   Level loaded{doc_b};
   const auto status = load_level(path.c_str(), *pr_b, loaded, ctx);
   ASSERT_TRUE(status.ok) << status;
+  ASSERT_EQ(pr_b->seasons.size(), 1UL);
+  EXPECT_FLOAT_EQ(pr_b->seasons[0].thaw_above, Season{}.thaw_above);
   for (const char* name : {"first_door", "second_door"})
   {
     const Entity door = find_portal(loaded.registry, name);

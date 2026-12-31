@@ -221,6 +221,7 @@ bool load(json::Reader& r, const Json& j, Season& v)
   r.get_optional(j, "humidity", v.humidity);
   r.get_optional(j, "wind", v.wind);
   r.get_optional(j, "snow_below", v.snow_below);
+  r.get_optional(j, "thaw_above", v.thaw_above);
   r.get_optional(j, "tint", v.tint);
   return r.ok();
 }
@@ -235,6 +236,7 @@ void save(Json& j, const Season& v)
   json::write(j, "humidity", v.humidity);
   json::write(j, "wind", v.wind);
   json::write(j, "snow_below", v.snow_below);
+  json::write(j, "thaw_above", v.thaw_above);
   json::write(j, "tint", v.tint);
 }
 

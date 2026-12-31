@@ -16,7 +16,7 @@
  * | kWater     | float         | water depth (rivers/lakes; watershed output)    |
  * | kLevel     | uint16        | discrete height level (terraces; see step_tiles) |
  * | kHumidity  | float         | water in the air as the game starts             |
- * | kAccumulation | float      | water lying on the ground then, or snow         |
+ * | kAccumulation | float      | snow lying on the ground then                   |
  * | kMoisture  | float         | water soaked into the ground then               |
  *
  * The last three are what the game's weather starts out with, one for each of the places it keeps
@@ -50,7 +50,7 @@ enum class LayerKind : std::uint8_t
   kLevel,
   /// Water in the air as the game starts, 1 being all it can hold: what is over that falls at once
   kHumidity,
-  /// Water lying on top of the ground as the game starts, 1 being a full cover of snow where it is cold
+  /// Snow lying on the ground as the game starts, 1 being a full cover of it. It melts where it is warm
   kAccumulation,
   /// Water soaked into the ground as the game starts, 1 being as wet as a body of water
   kMoisture,
