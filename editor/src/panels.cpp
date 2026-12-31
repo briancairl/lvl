@@ -2482,6 +2482,128 @@ bool weather_cell_edit(Settings& settings)
 
 }  // namespace
 
+AudioRequest audio_file_field(App& app, const Path& path, const char* none)
+{
+  const project::Project& pr = *app.project;
+  AudioRequest request = AudioRequest::kNone;
+  if (path.empty())
+  {
+    return ImGui::Button(format<96>("%s##pick", none)) ? AudioRequest::kChoose : AudioRequest::kNone;
+  }
+  Path absolute;
+  const bool missing = !project::resolve(pr.root.view(), path.view(), absolute).ok or !file::exists(absolute.c_str());
+  if (missing)
+  {
+    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4{0.95F, 0.45F, 0.40F, 1.0F});
+  }
+  const std::string_view name = project::file_name(path.view());
+  if (ImGui::Button(format<160>("%.*s##pick", static_cast<int>(name.size()), name.data())))
+  {
+    request = AudioRequest::kChoose;
+  }
+  if (missing)
+  {
+    ImGui::PopStyleColor();
+  }
+  ImGui::SetItemTooltip("%s%s", path.c_str(), missing ? "\nThere is no such file." : "");
+  ImGui::SameLine();
+  if (ImGui::SmallButton("x##clear"))
+  {
+    request = AudioRequest::kClear;
+  }
+  ImGui::SetItemTooltip("Take the sound away");
+  if (!missing and !app.project_path.empty() and !project::is_inside(pr.root.view(), path.view()))
+  {
+    ImGui::SameLine();
+    if (ImGui::SmallButton("Copy in"))
+    {
+      request = AudioRequest::kCopyIn;
+    }
+    ImGui::SetItemTooltip("It is outside the project, which will not have it if its folder is moved");
+  }
+  return request;
+}
+
+bool material_sounds(App& app, MaterialId id)
+{
+  // What each MaterialEvent is, in the order they are declared
+  struct Row
+  {
+    const char* label;
+    const char* tooltip;
+  };
+  constexpr std::array<Row, kMaterialEventCount> kRows = {{
+    {"Hard hit", "Something runs into it at speed"},
+    {"Soft hit", "Something runs into it slowly"},
+    {"Sudden stop", "Something moving fast on it comes to a stop"},
+    {"Walking", "Something is walking over it"},
+    {"Running", "Something is running over it"},
+  }};
+  Material& material = app.project->materials[id];
+  const auto set = std::count_if(
+    material.sounds.begin(), material.sounds.end(), [](const MaterialSound& s) { return !s.sound.empty(); });
+  if (!ImGui::TreeNode("sounds", "Sounds (%d of %d)", static_cast<int>(set), static_cast<int>(kMaterialEventCount)))
+  {
+    return false;
+  }
+  bool changed = false;
+  if (ImGui::BeginTable("sounds", 2, ImGuiTableFlags_SizingFixedFit))
+  {
+    for (std::size_t i = 0; i < kMaterialEventCount; ++i)
+    {
+      const auto event = static_cast<MaterialEvent>(i);
+      MaterialSound& sound = material.sounds[i];
+      ImGui::PushID(static_cast<int>(i));
+      ImGui::TableNextRow();
+      ImGui::TableNextColumn();
+      ImGui::AlignTextToFramePadding();
+      ImGui::TextUnformatted(kRows[i].label);
+      ImGui::SetItemTooltip("%s", kRows[i].tooltip);
+      ImGui::TableNextColumn();
+      switch (audio_file_field(app, sound.sound, "(the game's)..."))
+      {
+      case AudioRequest::kNone:
+        break;
+      case AudioRequest::kChoose:
+        app.sound_material = id;
+        app.sound_event = event;
+        open_file_dialog(app, FileAction::kMaterialSound);
+        break;
+      case AudioRequest::kCopyIn:
+        app.sound_material = id;
+        app.sound_event = event;
+        copy_asset_into_project(app, FileAction::kMaterialSound, sound.sound.view());
+        break;
+      case AudioRequest::kClear:
+        set_material_sound(material, event, {});
+        changed = true;
+        break;
+      }
+      if (!sound.sound.empty())
+      {
+        // Under the file rather than beside it, where a panel as narrow as this one usually is would cut them off
+        ImGui::SetNextItemWidth(70.0F);
+        changed |=
+          ImGui::SliderFloat("##volume", &sound.volume, 0.0F, kMaxSoundVolume, "%.0f%%", ImGuiSliderFlags_AlwaysClamp);
+        ImGui::SetItemTooltip("How loud it is");
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(60.0F);
+        changed |= ImGui::DragFloat("##pitch", &sound.pitch, 0.01F, 0.1F, 4.0F, "x%.2f", ImGuiSliderFlags_AlwaysClamp);
+        ImGui::SetItemTooltip("Pitch: 1 is as recorded, and higher is both quicker and higher");
+        ImGui::SameLine();
+        changed |= ImGui::Checkbox("Loop", &sound.loop);
+        ImGui::SetItemTooltip("Play it over and over until what is making it stops, as footsteps are");
+      }
+      ImGui::PopID();
+    }
+    ImGui::EndTable();
+  }
+  ImGui::TreePop();
+  // The materials are the project's, so leaving through Save has to write it
+  app.project_modified |= changed;
+  return changed;
+}
+
 void catalogs_panel(App& app)
 {
   if (!ImGui::Begin("Catalogs & seasons", &app.panels.catalogs))
@@ -2647,7 +2769,7 @@ void catalogs_panel(App& app)
     ImGui::PopID();
   };
   catalog_editor("Semantic types", pr.semantics, DeleteKind::kSemantic, [](SemanticType&) {});
-  catalog_editor("Materials", pr.materials, DeleteKind::kMaterial, [&changed](Material& m) {
+  catalog_editor("Materials", pr.materials, DeleteKind::kMaterial, [&app, &pr, &changed](Material& m) {
     ImGui::SameLine();
     ImGui::SetNextItemWidth(60.0F);
     changed |= ImGui::DragFloat("friction", &m.friction, 0.01F, 0.0F, 4.0F);
@@ -2656,7 +2778,10 @@ void catalogs_panel(App& app)
     changed |= ImGui::DragFloat("speed", &m.speed, 0.01F, 0.0F, 4.0F);
     ImGui::SameLine();
     ImGui::SetNextItemWidth(90.0F);
-    changed |= input_text("sound", m.sound);
+    changed |= input_text("known as", m.sound);
+    ImGui::SetItemTooltip("The game's own material that this one is, if it goes by another name there. What this\n"
+                          "one has no sound of its own for sounds as that one does.");
+    changed |= material_sounds(app, static_cast<MaterialId>(&m - pr.materials.data()));
   });
 
   // Compaction is the only thing that renumbers the catalogs, which is why it is a deliberate act

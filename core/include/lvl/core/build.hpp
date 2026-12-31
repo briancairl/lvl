@@ -17,6 +17,11 @@ namespace lvl
  * rather than beside the other objects, because the block is positional and putting them where they
  * belong by kind would move every byte after them -- so a 0.4 file simply has none.
  *
+ * 0.21 gives a material its sounds: what it sounds like to run into it, to stop on it and to walk and run
+ * over it, each an audio file with a volume, a pitch and whether it loops. They are appended to the material
+ * in binary, so a 0.20 file's materials have none and leave it to the game, as they did; in JSON they are an
+ * optional "audio" key.
+ *
  * 0.20 lets a tile name a mask for the snow that lies on it: another tile of its tileset, as light as the
  * snow there is deep. It is appended to the tile block in binary, so a 0.19 file's tiles have none and
  * keep all of it, as they did; in JSON it is an optional "accumulation_mask" key.
@@ -114,7 +119,7 @@ namespace lvl
  * happening quietly. Every 0.1 file still loads: it carries them, as they all did.
  */
 inline constexpr int kVersionMajor = 0;
-inline constexpr int kVersionMinor = 20;
+inline constexpr int kVersionMinor = 21;
 inline constexpr int kVersionPatch = 0;
 
 /// Packed version number: <code>major * 10000 + minor * 100 + patch</code>

@@ -10,11 +10,13 @@
 
 // C++ Standard Library
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <string_view>
 
 // LVL
+#include "lvl/core/binary.hpp"
 #include "lvl/core/fixed_string.hpp"
 #include "lvl/core/image.hpp"
 #include "lvl/core/json.hpp"
@@ -123,6 +125,39 @@ struct SemanticType
   bool retired = false;
 };
 
+/// What can happen on a material that it has a sound for, in gft's own names (see EnumNames below)
+enum class MaterialEvent : std::uint8_t
+{
+  /// Something ran into it at speed
+  kCollisionHard,
+  /// Something ran into it slowly
+  kCollisionSoft,
+  /// Something moving fast on it came to a stop
+  kStoppingHard,
+  /// Something is walking over it
+  kWalking,
+  /// Something is running over it
+  kRunning,
+};
+
+inline constexpr std::size_t kMaterialEventCount = 5;
+
+/// The loudest a material's sound can be, which is how gft counts it: 0 to 100
+inline constexpr float kMaxSoundVolume = 100.0F;
+
+/// The sound that one MaterialEvent makes on a material
+struct MaterialSound
+{
+  /// Project-relative path of the audio file; empty leaves the event to the game
+  Path sound;
+  /// 0 to kMaxSoundVolume
+  float volume = kMaxSoundVolume;
+  /// How fast it is played: 1 is as recorded, and higher is both quicker and higher
+  float pitch = 1.0F;
+  /// Played over and over until what is making it stops, as footsteps are
+  bool loop = false;
+};
+
 /// An entry of the material catalog ("dirt", "stone", "snow", ...)
 struct Material
 {
@@ -132,11 +167,32 @@ struct Material
   float friction = 1.0F;
   /// Movement speed multiplier
   float speed = 1.0F;
-  /// Footstep / impact sound key for the game
+  /// The game's own material that this one is, where it goes by another name there
   Name sound;
   /// Removed, but its id is still reserved; see SemanticType::retired
   bool retired = false;
+  /// What it sounds like, one for each MaterialEvent
+  std::array<MaterialSound, kMaterialEventCount> sounds = {};
 };
+
+/// What <code>event</code> sounds like on <code>material</code>
+inline MaterialSound& sound_of(Material& material, MaterialEvent event)
+{
+  return material.sounds[static_cast<std::size_t>(event)];
+}
+inline const MaterialSound& sound_of(const Material& material, MaterialEvent event)
+{
+  return material.sounds[static_cast<std::size_t>(event)];
+}
+
+/**
+ * @brief Gives an event of a material the audio file <code>path</code>, or with an empty one none
+ *
+ * One that had no sound starts from the defaults for that event: footsteps loop, since the game starts them
+ * once and stops them when the walking stops, and an impact is played once. Changing the file of one that
+ * had a sound keeps how loud and how fast it was set to be.
+ */
+void set_material_sound(Material& material, MaterialEvent event, std::string_view path);
 
 /**
  * @brief One season of a project's year, and its climate
@@ -192,6 +248,14 @@ template <typename S> void serialize(S& s, SemanticType& v)
   s.object(v.color);
 }
 
+template <typename S> void serialize(S& s, MaterialSound& v)
+{
+  s.object(v.sound);
+  s.value4b(v.volume);
+  s.value4b(v.pitch);
+  s.value1b(v.loop);
+}
+
 template <typename S> void serialize(S& s, Material& v)
 {
   s.object(v.name);
@@ -199,6 +263,13 @@ template <typename S> void serialize(S& s, Material& v)
   s.value4b(v.friction);
   s.value4b(v.speed);
   s.object(v.sound);
+  if (binary::has_version(s, 2100))
+  {
+    for (MaterialSound& sound : v.sounds)
+    {
+      s.object(sound);
+    }
+  }
 }
 
 template <typename S> void serialize(S& s, Season& v)
@@ -219,4 +290,10 @@ template <> struct lvl::EnumNames<lvl::level::Direction>
 {
   static constexpr std::array<std::string_view, 8> kNames =
     {"north", "east", "south", "west", "north_east", "south_east", "south_west", "north_west"};
+};
+
+template <> struct lvl::EnumNames<lvl::level::MaterialEvent>
+{
+  static constexpr std::array<std::string_view, lvl::level::kMaterialEventCount> kNames =
+    {"CollisionHard", "CollisionSoft", "StoppingHard", "Walking", "Running"};
 };

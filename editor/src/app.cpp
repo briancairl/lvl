@@ -1114,6 +1114,14 @@ void apply_import(App& app, FileAction action, std::string_view stored)
     }
     app.track_target = level::kNullEntity;
     break;
+  case FileAction::kMaterialSound:
+    if (app.sound_material != level::kNoMaterial and app.sound_material < app.project->materials.size())
+    {
+      level::set_material_sound(app.project->materials[app.sound_material], app.sound_event, stored);
+      app.project_modified = true;
+    }
+    app.sound_material = level::kNoMaterial;
+    break;
   default:
     break;
   }
@@ -1136,9 +1144,10 @@ void request_import(App& app, FileAction action, const char* path)
   }
   const bool atlas =
     action == FileAction::kAtlasImage or action == FileAction::kSpriteAtlas or action == FileAction::kSpriteSnowMask;
-  const project::Folder folder = atlas     ? project::Folder::kAtlases
-    : (action == FileAction::kRegionTrack) ? project::Folder::kAudio
-                                           : project::Folder::kImages;
+  const bool audio = action == FileAction::kRegionTrack or action == FileAction::kMaterialSound;
+  const project::Folder folder = atlas ? project::Folder::kAtlases
+    : audio                            ? project::Folder::kAudio
+                                       : project::Folder::kImages;
   project::CopyPlan plan;
   if (const Status s = project::plan_copy(pr.root.view(), folder, std::string_view{path}, app.memory.frame, plan);
       !s.ok)
@@ -2264,6 +2273,13 @@ std::size_t smoke_opaque_pixels(const App& app, level::TileIndex tile)
 
 /// The first scripted step after the version control ones, which a machine without git skips to
 constexpr int kSmokeAfterVersionControl = 108;
+
+/// The id of the "Sounds" node of material <code>id</code> in the catalogs panel, whose window's is <code>window</code>
+ImGuiID material_sounds_id(ImGuiID window, level::MaterialId id)
+{
+  const int row = id;
+  return ImHashStr("sounds", 0, ImHashData(&row, sizeof(row), ImHashStr("Materials", 0, window)));
+}
 
 /// One scripted action per idle frame (see App::smoke); closes the editor when done
 void smoke(App& app)
@@ -7325,6 +7341,81 @@ void smoke(App& app)
     app.sprite_mask.open = false;
     break;
   }
+  case 153: {
+    // A sound for walking over a material, chosen from outside the project: it is asked about, copied in and
+    // stored as the project's own
+    project::Project& pr = *app.project;
+    const level::MaterialId material = project::intern_material(pr, "smoke_gravel");
+    if (const Status s = file::write("smoke_step.ogg", "not really a sound", 18); !s.ok)
+    {
+      report(app, s);
+      break;
+    }
+    app.project_modified = false;
+    app.sound_material = material;
+    app.sound_event = level::MaterialEvent::kWalking;
+    file_action(app, FileAction::kMaterialSound, "smoke_step.ogg");
+    const PendingImport pending = app.pending_import;
+    app.pending_import = PendingImport{};
+    if (
+      pending.action != FileAction::kMaterialSound or
+      pending.plan.destination != std::string_view{"assets/audio/smoke_step.ogg"})
+    {
+      report(app, Status::error("a material's sound from outside the project was not going to be copied into it"));
+      break;
+    }
+    report(app, project::apply_copy(pr.root.view(), pending.plan, pending.source.view(), app.memory.frame));
+    apply_import(app, pending.action, pending.plan.destination.view());
+    const level::MaterialSound& walking = level::sound_of(pr.materials[material], level::MaterialEvent::kWalking);
+    if (
+      walking.sound != std::string_view{"assets/audio/smoke_step.ogg"} or !walking.loop or !app.project_modified or
+      app.sound_material != level::kNoMaterial)
+    {
+      report(app, Status::error("the sound chosen for walking over a material was not given to it"));
+    }
+    // Its row of the catalogs panel, opened down to the sounds, to be drawn in the next frame
+    app.panels.catalogs = true;
+    if (ImGuiWindow* win = ImGui::FindWindowByName("Catalogs & seasons"); win != nullptr)
+    {
+      ImGui::SetWindowFocus("Catalogs & seasons");
+      win->StateStorage.SetInt(win->GetID("Materials"), 1);
+      win->StateStorage.SetInt(material_sounds_id(win->ID, material), 1);
+    }
+    break;
+  }
+  case 154:
+    // One frame for the dock to bring the panel to the front
+    break;
+  case 155: {
+    const ImGuiWindow* win = ImGui::FindWindowByName("Catalogs & seasons");
+    const level::MaterialId material = project::intern_material(*app.project, "smoke_gravel");
+    const ImGuiTable* table =
+      (win == nullptr) ? nullptr : ImGui::TableFindByID(ImHashStr("sounds", 0, material_sounds_id(win->ID, material)));
+    if (table == nullptr or table->LastFrameActive != ImGui::GetFrameCount())
+    {
+      report(app, Status::error("the sounds of a material are not drawn in the catalogs panel"));
+    }
+    file_action(app, FileAction::kSaveProjectAs, "smoke_project/project.json");
+    break;
+  }
+  case 156: {
+    memory::Scope scope{app.memory.frame};
+    char* text = nullptr;
+    std::size_t size = 0;
+    if (const Status read = file::read("smoke_project/project.json", app.memory.frame, text, size); !read.ok)
+    {
+      report(app, read);
+      break;
+    }
+    const std::string_view manifest{text, size};
+    if (
+      manifest.find("\"Walking\"") == std::string_view::npos or
+      manifest.find("\"assets/audio/smoke_step.ogg\"") == std::string_view::npos)
+    {
+      report(app, Status::error("the manifest does not say what walking over the material sounds like"));
+    }
+    break;
+  }
   default:
     // Finish through "Save and quit": the editor exits once the save succeeds
     LVL_LOG_INFO() << "Smoke test complete";
@@ -8212,6 +8303,7 @@ void file_action(App& app, FileAction action, const char* path)
   case FileAction::kAtlasImage:
   case FileAction::kSeedImage:
   case FileAction::kRegionTrack:
+  case FileAction::kMaterialSound:
     // Everything a project needs should live inside its folder, so a file from outside asks first
     // (see import_prompt). One already inside, or with no project to be inside of, is taken as is.
     request_import(app, action, path);

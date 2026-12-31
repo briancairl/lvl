@@ -77,6 +77,11 @@ protected:
     project.semantics[road].color = {120, 100, 80, 255};
     const MaterialId snow = project::intern_material(project, "snow");
     project.materials[snow].friction = 0.3F;
+    // Two of the things a material has a sound for, and the rest left to the game
+    set_material_sound(project.materials[snow], MaterialEvent::kWalking, "assets/audio/crunch.ogg");
+    sound_of(project.materials[snow], MaterialEvent::kWalking).pitch = 0.9F;
+    set_material_sound(project.materials[snow], MaterialEvent::kCollisionSoft, "assets/audio/thud.ogg");
+    sound_of(project.materials[snow], MaterialEvent::kCollisionSoft).volume = 25.0F;
     const MaterialId grass = project::intern_material(project, "grass");
 
     const TileSetId id = project::add_tileset(project, "forest");
@@ -312,6 +317,13 @@ protected:
     {
       EXPECT_EQ(pa.materials[i].name, pb.materials[i].name);
       EXPECT_FLOAT_EQ(pa.materials[i].friction, pb.materials[i].friction);
+      for (std::size_t e = 0; e < kMaterialEventCount; ++e)
+      {
+        EXPECT_EQ(pa.materials[i].sounds[e].sound, pb.materials[i].sounds[e].sound);
+        EXPECT_FLOAT_EQ(pa.materials[i].sounds[e].volume, pb.materials[i].sounds[e].volume);
+        EXPECT_FLOAT_EQ(pa.materials[i].sounds[e].pitch, pb.materials[i].sounds[e].pitch);
+        EXPECT_EQ(pa.materials[i].sounds[e].loop, pb.materials[i].sounds[e].loop);
+      }
     }
     EXPECT_EQ(pa.semantics[1].color, pb.semantics[1].color);
     ASSERT_EQ(pa.seasons.size(), pb.seasons.size());
@@ -783,6 +795,23 @@ TEST_F(LevelIo, ALevelLeavesItsWeatherGridToTheGameUnlessItSaysOtherwise)
   EXPECT_FALSE(load_level(bin.c_str(), *pr_b, loaded, ctx).ok);
 }
 
+/// Takes the sounds out of <code>material</code>, whose name is at <code>at</code> in a binary file: they are the
+/// last of it, and were not there before 0.21
+void drop_material_sounds(std::string& bytes, std::size_t at, const Material& material)
+{
+  ASSERT_LT(at, bytes.size());
+  const auto text = [](const auto& s) { return sizeof(std::uint16_t) + s.size(); };
+  std::size_t size = 0;
+  for (const MaterialSound& sound : material.sounds)
+  {
+    size += text(sound.sound) + sizeof(sound.volume) + sizeof(sound.pitch) + 1;
+  }
+  bytes.erase(
+    at + material.name.size() + sizeof(Color) + sizeof(material.friction) + sizeof(material.speed) +
+      text(material.sound),
+    size);
+}
+
 TEST_F(LevelIo, ABinaryLevelFromBeforeTheWeatherGridStillReads)
 {
   Level original{doc_a};
@@ -802,6 +831,8 @@ TEST_F(LevelIo, ABinaryLevelFromBeforeTheWeatherGridStillReads)
   const std::size_t at = bytes.find(seed);
   ASSERT_NE(at, std::string::npos);
   bytes.erase(at + sizeof(kSeed), sizeof(std::int32_t));
+  // Nor had its materials any sounds, of which it has only "none", after the semantic type of that name
+  drop_material_sounds(bytes, bytes.find("none", bytes.find("none") + 1), Material{.name = "none"});
   const std::uint32_t older = 1400;
   std::memcpy(bytes.data() + 4, &older, sizeof(older));
   std::ofstream{path, std::ios::binary}.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
@@ -868,6 +899,44 @@ TEST_F(LevelIo, StandaloneTilesetMovesBetweenLevels)
     EXPECT_EQ(ts.groups[1].folder, std::string_view{"nature/trees"});
     EXPECT_EQ(group_cell(ts, ts.groups[1], 1, 0), 5);
     EXPECT_EQ(group_cell(ts, ts.groups[1], 0, 0), kNoTileIndex);
+  }
+}
+
+TEST_F(LevelIo, ABinaryTilesetFromBeforeMaterialsHadSoundsStillReads)
+{
+  project::reset(*pr_a);
+  project::intern_material(*pr_a, "after");
+  Material& stone = pr_a->materials[project::intern_material(*pr_a, "stone")];
+  stone.sound = "game_stone";
+  set_material_sound(stone, MaterialEvent::kCollisionHard, "assets/audio/clack.ogg");
+  ASSERT_EQ(project::add_tileset(*pr_a, "old"), 0);
+  const auto path = temp("old.tileset.lvlb");
+  ASSERT_TRUE(save_tileset(path.c_str(), *pr_a, 0, ctx).ok);
+  char* text = nullptr;
+  std::size_t size = 0;
+  ASSERT_TRUE(file::read(path.c_str(), workers[0].scratch, text, size).ok);
+  std::string bytes{text, size};
+  memory::clear(workers[0].scratch);
+
+  // "none", which every catalog starts with, is the second of that name: the semantic types come first
+  drop_material_sounds(bytes, bytes.find("none", bytes.find("none") + 1), Material{.name = "none"});
+  drop_material_sounds(bytes, bytes.find("stone"), stone);
+  drop_material_sounds(bytes, bytes.find("after"), Material{.name = "after"});
+  const std::uint32_t older = 2000;
+  std::memcpy(bytes.data() + 4, &older, sizeof(older));
+  std::ofstream{path, std::ios::binary}.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+
+  project::reset(*pr_b);
+  TileSetId id = kNoTileSet;
+  const auto status = load_tileset(path.c_str(), *pr_b, ctx, id);
+  ASSERT_TRUE(status.ok) << status;
+  EXPECT_EQ(pr_b->tilesets[id].name, std::string_view{"old"});
+  ASSERT_EQ(pr_b->materials.size(), 3UL);
+  EXPECT_EQ(pr_b->materials[2].sound, std::string_view{"game_stone"});
+  EXPECT_EQ(pr_b->materials[1].name, std::string_view{"after"});
+  for (const MaterialSound& sound : pr_b->materials[2].sounds)
+  {
+    EXPECT_TRUE(sound.sound.empty());
   }
 }
 

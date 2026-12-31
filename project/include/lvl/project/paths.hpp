@@ -19,7 +19,7 @@
  *     assets/
  *       atlases/               tileset atlas images, copied in on import
  *       images/                heightmap seed images and layer image imports
- *       audio/                 ambient tracks a region names, copied in on import
+ *       audio/                 the tracks and sounds regions and materials name, copied in on import
  *     artifacts/               PNG exports: the full map, the mini-preview, layer images
  *     sectors/                 levels cut into sectors for the game to stream, a folder per level
  * </pre>

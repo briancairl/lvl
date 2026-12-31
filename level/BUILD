@@ -47,6 +47,7 @@ cc_library(
     copts = LVL_COPTS,
     strip_include_prefix = "include",
     deps = [
+        "//core:binary",
         "//core:image",
         "//core:json",
         "//core:logging",

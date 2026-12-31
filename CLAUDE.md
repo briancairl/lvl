@@ -236,8 +236,8 @@ saves, a suggested name and overwrite confirmation. The places pane has three gr
 **Each action says which of the project's folders its files belong in** (`Setup::folder`), so the
 table in `file_dialog.cpp` is where "where does this kind of file live?" is answered: a level opens
 in `levels/`, an atlas in `assets/atlases/`, a seed image in `assets/images/`, a tileset in
-`tilesets/`, rules in `rules/`, a scatter profile in `scatter/`, game objects in `objects/`, path graphs in `paths/`, a region's ambient track in
-`assets/audio/`, every PNG
+`tilesets/`, rules in `rules/`, a scatter profile in `scatter/`, game objects in `objects/`, path graphs in `paths/`, a region's ambient track and a
+material's sound in `assets/audio/`, every PNG
 export in `artifacts/`. The
 folder is created on demand, so one the user deleted does not make the dialog open nowhere. Saving a
 level offers `levels/` even when the open level's file is somewhere else, because a save into the
@@ -272,7 +272,7 @@ shoreline/                 the project root; its name is the project's default n
   assets/
     atlases/               tileset atlas images, copied in on import
     images/                heightmap seed images and layer image imports
-    audio/                 ambient tracks a region names, copied in on import
+    audio/                 the tracks and sounds that regions and materials name, copied in on import
   artifacts/               PNG exports: the full map, the mini-preview, layer images
   sectors/                 levels cut up for the game to stream, one folder each (made from levels/)
 ```
@@ -1718,6 +1718,23 @@ out the same way to look as the viewport does. The map shows it under View > Ani
 
 An animation's `frame_tint` is eight hex digits, **0xRRGGBBAA**, as gft reads it.
 
+### What a material sounds like
+
+A material has a sound for each of five things that happen on it (`level::MaterialEvent`): something running into
+it hard or softly, something stopping suddenly on it, and something walking or running over it. Each is a
+`MaterialSound`: a file, a volume from 0 to 100, a pitch, and whether it loops.
+
+- **They are gft's names and gft's fields**, in an `"audio"` object on the material keyed by event, as gft's own
+  `materials.json` has them. gft has other sounds by material too (doors, weapons), which stay the game's.
+- **An event with no sound is left to the game**, which goes by the material it has under `Material::sound` ("known
+  as" in the panel) or else by the material's name. No sounds is no key.
+- `set_material_sound` is how a file is given to one, so that footsteps start out looping: the game starts them
+  once, and stops them when the walking stops.
+- They are written wherever the material is, and in binary are behind `binary::has_version(s, 2100)`. A file that
+  names a material the project has does not change its sounds, as with the rest of the entry.
+- In the editor they are under each material in Catalogs & seasons (`material_sounds`). A file goes into
+  `assets/audio` through the import prompt, as a region's track does, and one that is not there is red.
+
 ### Full-screen weather
 
 Rain, snow, and the splashes they make where they land: **a sprite sequence tiled across the whole
@@ -2566,6 +2583,7 @@ one check to mark required:
   when one between them is deleted); a season's own pattern beating the region's and going with the
   region when it is destroyed, a season named twice replacing its row rather than adding a second,
   and a region with none of its own having none.
+  A material's sounds travel through both formats, and a binary tileset from before it had any still reads.
   Regions round-trip in both formats with their biome, acoustics and ambient tracks (one naming a
   season, one naming none, and a region with no tracks at all), and a region deleted between two
   others still leaves each remaining region exactly its own tracks.
@@ -2581,7 +2599,8 @@ one check to mark required:
   nothing lost, a wrong file leaving the project alone, a project with none gaining no file, many removed
   at once with the index still right, a light's flicker written only where there is one, and a forest of
   thousands written, read back and looked up.
-- `//project`: the sector size and each level's index surviving the manifest, and neither key written
+- `//project`: a material's sounds surviving the manifest, one that says only its file getting the defaults for its
+  event, and events, volumes and pitches the game could not play refused; the sector size and each level's index surviving the manifest, and neither key written
   for a project not using them; weather effects and patterns added and found by name (a second of one name refused),
   their tiers spanning one packed table across several patterns (adding to the first moving the
   second's span, removal compacting it, and spans that do not pack it all dropped), the heaviest tier
@@ -2855,6 +2874,8 @@ a layer written to the project's artifacts folder as a PNG; an atlas chosen from
   written into the project, shown on the static under full snow, one of another size noticed, read back as painted,
   written over with the window drawn under the job, and gone from the sheet once there is no snow left in it (steps
   149-152);
+  a sound for walking over a material chosen from outside the project, copied in, looping, drawn under the material
+  in the catalogs panel and in the manifest (steps 153-156);
   then "Save and quit"
   ends the session, writing an edit that only the project held. It requires no
   errors logged; the final frame and exports are kept as test outputs. The script gives the

@@ -1102,6 +1102,8 @@ enum class FileAction : std::uint8_t
   kSeedImage,
   /// An ambient track for a region (assets/audio), imported like an atlas
   kRegionTrack,
+  /// What one event sounds like on a material (assets/audio), imported the same way
+  kMaterialSound,
   kLoadWfc,
   kSaveWfc,
   kLoadScatter,
@@ -1285,6 +1287,9 @@ struct App
    * Remembered rather than passed along, because both outlive the frame whose row was clicked.
    */
   level::Entity track_target = level::kNullEntity;
+  /// The material and the event whose sound they will fill, remembered for the same reason; kNoMaterial for none
+  level::MaterialId sound_material = level::kNoMaterial;
+  level::MaterialEvent sound_event = level::MaterialEvent::kCollisionHard;
   /// The region the Region tool's next rectangle redraws; kNullEntity makes a new region instead
   level::Entity region_redraw = level::kNullEntity;
   /**
