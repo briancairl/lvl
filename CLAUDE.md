@@ -1571,6 +1571,21 @@ otherwise visible only by running the game. Below it: the sequence list with a `
 row, the per-group fields, and playback at an editor fps, labelled as an approximation of gft's tick
 rather than a promise of it.
 
+**Frames are cut by drawing them.** Dragging over the atlas draws a rectangle, on whole pixels of it, and
+`take_drawn_rect` is where every one ends up:
+
+- **By itself it is what the next sequence is cut from**, all of its frames together: "rows" and "cols" beside the
+  name say what it is cut into and are drawn over it as they change, the name field takes the keyboard, and Enter (or
+  Cut) makes the sequence (`cut_sequence`). With nothing drawn the whole atlas is cut, as it always was. A click or
+  Escape takes the rectangle away.
+- **"Draw" beside a frame group's numbers has the next rectangle be that group's** (`redraw_frame_group`), for the one
+  rectangle, as the Region tool redraws a region. A grid is drawn as a whole and keeps its rows and columns. A
+  collision box that was all of the frame stays all of it; any other keeps its numbers. The group is held by its
+  sequence's name, so selecting another forgets it.
+
+`level::lattice_frame` is the size the frames come to: the nearest whole pixels, so that one drawn a pixel off still
+gives the frames that were meant, and never past the edge of the atlas.
+
 **The Object animations window** (View > Object animations) is the half nothing could edit before: a
 grid of 15 action rows x 8 direction columns, each cell a **combo over the sequences the project's
 sheets define** rather than a text box -- the same bargain the portal destination fields made, and
@@ -2509,7 +2524,8 @@ one check to mark required:
 - `//core`: logging (incl. no interleaving across threads, death tests on `cond:`), memory, JSON/binary
   serialization and file errors (including a file written before a field existed still reading, via
   the header version in the serializer's context), JSON zero-heap check, jobs/random, images.
-- `//level`: a light's flicker staying between the amount it is given and none, smooth from frame to frame
+- `//level`: a rectangle dragged over an atlas either way round and partly off it, and the whole frames it is cut into,
+  drawn a pixel off and against the atlas's edge; a light's flicker staying between the amount it is given and none, smooth from frame to frame
   even after a week, and two lights flickering apart; one box and baseline written over several sequences (from the centre whatever the
   frame's size, only the fields set, part of a grid cut out of it and joined again once it agrees,
   every way of picking frames out of an awkward grid leaving its frames and speeds as they were, and
@@ -2907,6 +2923,9 @@ a layer written to the project's artifacts folder as a PNG; an atlas chosen from
   in the catalogs panel and in the manifest, and one for a weather effect chosen the same way (steps 153-159);
   a material added by the catalogs panel's own button, and one deleted, each a change to the project and not only to
   the level, and to the level alone where there is no project folder (steps 160-163);
+  a sequence cut by dragging over the atlas in the Sprite sheets window and typing its name, its frame group then
+  drawn somewhere else, and a click taking a drawn rectangle away, all of it by real mouse and key events (steps
+  164-178; `smoke_drag_on_atlas` has the whole drag in ImGui's queue at once, ahead of the real cursor);
   then "Save and quit"
   ends the session, writing an edit that only the project held. It requires no
   errors logged; the final frame and exports are kept as test outputs. The script gives the

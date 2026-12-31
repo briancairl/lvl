@@ -32,6 +32,35 @@ bool migrate_sprite_sheet(SpriteSheet& sheet)
   return false;
 }
 
+PixelRect dragged_rect(int from_x, int from_y, int to_x, int to_y, int atlas_width, int atlas_height)
+{
+  const int left = std::max(std::min(from_x, to_x), 0);
+  const int top = std::max(std::min(from_y, to_y), 0);
+  const int right = std::min(std::max(from_x, to_x) + 1, atlas_width);
+  const int bottom = std::min(std::max(from_y, to_y) + 1, atlas_height);
+  return (right > left and bottom > top) ? PixelRect{left, top, right - left, bottom - top} : PixelRect{};
+}
+
+PixelRect lattice_frame(const PixelRect& area, int rows, int cols, int atlas_width, int atlas_height)
+{
+  if (area.empty() or area.x < 0 or area.y < 0 or rows < 1 or cols < 1)
+  {
+    return PixelRect{};
+  }
+  const auto step = [](int size, int count, int room) {
+    int nearest = size / count;
+    const int over = (size % count) * 2;
+    if (over > count or (over == count and nearest % 2 != 0))
+    {
+      ++nearest;
+    }
+    return std::min(std::max(nearest, 1), room / count);
+  };
+  const PixelRect frame{
+    area.x, area.y, step(area.w, cols, atlas_width - area.x), step(area.h, rows, atlas_height - area.y)};
+  return frame.empty() ? PixelRect{} : frame;
+}
+
 std::size_t frame_count(const FrameGroup& group)
 {
   if (group.layout == FrameLayout::kSingle)
