@@ -8457,6 +8457,134 @@ void smoke(App& app)
   case 265:
   case 266:
     break;
+  case 267:
+    // Another scene, which a rule has play while there is danger, when the speaker also fades out. Both are made with
+    // the buttons for it.
+    ImGui::SetWindowFocus("Songs");
+    app.song.show_game = true;
+    break;
+  case 268:
+    if (ImGuiWindow* const win = ImGui::FindWindowByName("Songs"); win != nullptr)
+    {
+      ImGui::ActivateItemByID(ImHashStr("+", 0, win->GetID("scenes")));
+    }
+    break;
+  case 269:
+  case 270:
+    break;
+  case 271: {
+    const SongWindow& w = app.song;
+    if (w.song.scene_count != 2 or w.scene != 1)
+    {
+      report(app, Status::error("the button for another scene did not add one"));
+    }
+    for (ImGuiWindow* const child : ImGui::GetCurrentContext()->Windows)
+    {
+      if (child->Active and std::strstr(child->Name, "##game_") != nullptr)
+      {
+        ImGui::ActivateItemByID(child->GetID("Add a rule"));
+      }
+    }
+    break;
+  }
+  case 272:
+    break;
+  case 273: {
+    SongWindow& w = app.song;
+    const auto elements = w.song.all_elements();
+    const auto speaker = static_cast<std::size_t>(
+      std::ranges::find(elements, sound::ElementType::kSpeaker, &sound::Element::type) - elements.begin());
+    if (speaker == elements.size())
+    {
+      report(app, Status::error("the song has no speaker"));
+      break;
+    }
+    follow_signal(app, speaker, sound::speaker::kGain, sound::GameSignal::kDanger);
+    const sound::Modulation* const m = sound::find_modulation(w.song, speaker, sound::speaker::kGain);
+    if (
+      w.song.scene_rule_count != 1 or w.song.scene_rules[0].scene != w.song.scene_count - 1 or m == nullptr or
+      m->from != w.song.elements[speaker].params[sound::speaker::kGain] or m->to != 0.0F)
+    {
+      report(app, Status::error("the song does not follow the danger there is"));
+    }
+    w.scene = 0;
+    w.cursor = 0;
+    select_element(app, speaker);
+    break;
+  }
+  case 274:
+  case 275:
+    break;
+  case 276:
+    if (!app.song.game_shown)
+    {
+      report(app, Status::error("the Game tab is not on screen"));
+    }
+    toggle_song(app);
+    if (smoke_listen(app) < 0.01F)
+    {
+      report(app, Status::error("the song is not heard while there is no danger"));
+    }
+    app.song.signals[static_cast<std::size_t>(sound::GameSignal::kDanger)] = 1.0F;
+    break;
+  case 277:
+  case 279: {
+    // It is told in the frame after, and changes scene at the next bar, which is less than three seconds
+    const bool follows = step == 277;
+    const std::size_t scene = follows ? app.song.song.scene_count - 1 : 0;
+    const std::size_t next = audio::song_position(*app.sound.output).queued;
+    static_cast<void>(smoke_listen(app));
+    static_cast<void>(smoke_listen(app));
+    static_cast<void>(smoke_listen(app));
+    const float peak = smoke_listen(app);
+    const audio::SongPosition at = audio::song_position(*app.sound.output);
+    if (!at.playing or next != scene or at.scene != scene or at.ruled != follows or peak > 0.001F)
+    {
+      report(
+        app,
+        Status::error(
+          "with danger the song is at scene %zu and as loud as %.3f, %s its rules",
+          at.scene,
+          peak,
+          follows ? "by" : "but for"));
+    }
+    app.song.follow_rules = false;
+    break;
+  }
+  case 278:
+    break;
+  case 280: {
+    SongWindow& w = app.song;
+    toggle_song(app);
+    w.follow_rules = true;
+    w.signals = sound::default_game_signals();
+    // What writes notes of its own, whose fields are drawn in turn
+    for (const auto type :
+         {sound::ElementType::kRandomWalk, sound::ElementType::kEuclidean, sound::ElementType::kDrone})
+    {
+      if (audio::add_lane(w.song, type, sound::ElementType::kOscillator) == sound::kNoElement)
+      {
+        report(app, Status::error("there was no room for a '%s'", sound::describe(type).label));
+      }
+    }
+    const std::size_t arpeggiator = sound::add_element(w.song, sound::ElementType::kArpeggiator);
+    if (arpeggiator == sound::kNoElement)
+    {
+      report(app, Status::error("there was no room for an arpeggiator"));
+      break;
+    }
+    follow_signal(app, arpeggiator, sound::arpeggiator::kOctaves, sound::GameSignal::kSpeed);
+    song_changed(app, "Add elements");
+    select_element(app, arpeggiator);
+    break;
+  }
+  case 281:
+  case 282:
+  case 283:
+    select_element(app, app.song.song.element_count - 1 - 2 * static_cast<std::size_t>(step - 280));
+    break;
+  case 284:
+    break;
   default:
     // Finish through "Save and quit": the editor exits once the save succeeds
     LVL_LOG_INFO() << "Smoke test complete";

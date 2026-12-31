@@ -4,8 +4,8 @@
  * @file songs.hpp
  *
  * What the parts of the Songs window share: the window itself is songs.cpp, the notes are piano_roll.cpp, the wires
- * song_graph.cpp, and everything about playing any of it sound.cpp. What the rest of the editor needs of them is in
- * internal.hpp.
+ * song_graph.cpp, what it does about the game song_game.cpp, and everything about playing any of it sound.cpp. What the
+ * rest of the editor needs of them is in internal.hpp.
  */
 #pragma once
 
@@ -50,6 +50,24 @@ void show_clip(App& app);
 
 /// Everything under the "Wiring" tab
 void song_graph(App& app);
+
+/// Everything under the "Game" tab
+void song_game(App& app);
+
+/// A parameter's name, as it is shown
+[[nodiscard]] FixedString<32> param_label(sound::ElementType type, std::size_t param);
+
+/// A slider over all that a parameter may be; true if it was moved
+bool param_slider(const char* label, const sound::ParamDesc& param, float& value);
+
+/// The button before a parameter that says what it follows, and its pop-up. True if it follows anything.
+bool follow_button(App& app, std::size_t element, std::size_t param);
+
+/// Has a parameter follow a signal, from the value that it has or as far as it followed another
+void follow_signal(App& app, std::size_t element, std::size_t param, sound::GameSignal signal);
+
+/// Adds a rule for the scene shown
+void add_scene_rule(App& app);
 
 /// The colour of a kind of element
 [[nodiscard]] ImU32 element_color(sound::ElementType type);

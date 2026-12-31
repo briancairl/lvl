@@ -510,7 +510,7 @@ void scene_row(App& app)
       ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
     }
     const char* const mark = !at.playing ? ""
-      : s == at.scene                    ? " (playing)"
+      : s == at.scene                    ? (at.ruled ? " (playing by a rule)" : " (playing)")
       : s == at.queued and s != at.scene ? " (next)"
                                          : "";
     if (ImGui::Button(format<96>("%s%s###scene", song.scenes[s].c_str(), mark)))
@@ -525,6 +525,10 @@ void scene_row(App& app)
     if (selected)
     {
       ImGui::PopStyleColor();
+    }
+    if (at.playing and at.ruled)
+    {
+      ImGui::SetItemTooltip("One of the song's rules says which scene plays, whichever is shown.\nSee the Game tab.");
     }
     if (ImGui::BeginPopupContextItem())
     {
@@ -601,9 +605,20 @@ void add_menu(App& app)
     Lane{"Piano roll and soundfont", ElementType::kPianoRoll, ElementType::kSoundfont},
     Lane{"Sequencer and oscillator", ElementType::kSequencer, ElementType::kOscillator},
     Lane{"Sequencer and soundfont", ElementType::kSequencer, ElementType::kSoundfont},
-    Lane{"Drums", ElementType::kDrums, ElementType::kOscillator}};
+    Lane{"Drums", ElementType::kDrums, ElementType::kOscillator},
+    Lane{"Random walk and oscillator", ElementType::kRandomWalk, ElementType::kOscillator},
+    Lane{"Random walk and soundfont", ElementType::kRandomWalk, ElementType::kSoundfont},
+    Lane{"Euclidean rhythm and oscillator", ElementType::kEuclidean, ElementType::kOscillator},
+    Lane{"Euclidean rhythm and soundfont", ElementType::kEuclidean, ElementType::kSoundfont},
+    Lane{"Drone and oscillator", ElementType::kDrone, ElementType::kOscillator},
+    Lane{"Drone and soundfont", ElementType::kDrone, ElementType::kSoundfont}};
   for (const Lane& lane : kLanes)
   {
+    if (lane.source == ElementType::kRandomWalk and lane.instrument == ElementType::kOscillator)
+    {
+      ImGui::Separator();
+      ImGui::TextDisabled("Writes its own notes, in the song's key");
+    }
     if (ImGui::MenuItem(lane.label))
     {
       const std::size_t added = audio::add_lane(w.song, lane.source, lane.instrument);
@@ -726,6 +741,52 @@ void element_list(App& app)
   }
   case ElementType::kPianoRoll: {
     constexpr std::array kHelp{"Semitones up or down", "How hard its notes are struck, against what each says"};
+    return kHelp[param];
+  }
+  case ElementType::kRandomWalk: {
+    constexpr std::array kHelp{
+      "Beats from one note to the next",
+      "The octave that the lowest of its notes are in",
+      "How many notes of the key it wanders over",
+      "How many of those it goes up or down at most from one note to the next",
+      "How likely it is to play each time, rather than leave a gap",
+      "How much of the time until the next a note lasts for",
+      "How hard its notes are struck",
+      "Notes after which it plays the same ones over again. 0 is never.",
+      "Another number is another tune. The same is always the same one."};
+    return kHelp[param];
+  }
+  case ElementType::kEuclidean: {
+    constexpr std::array kHelp{
+      "Steps in a beat",
+      "Steps before it starts over",
+      "How many of those play, as evenly apart as can be",
+      "Steps later that the first of them is",
+      "The octave of its note",
+      "Which note of the key it is, from the root up",
+      "How much of a step a note lasts for",
+      "How hard its notes are struck"};
+    return kHelp[param];
+  }
+  case ElementType::kDrone: {
+    constexpr std::array kHelp{
+      "Beats before it plays its notes again, or others",
+      "The octave of the lowest of them",
+      "How many it holds at once",
+      "How many notes of the key they are apart",
+      "How many notes of the key the lowest of them may be above the root, each time another. 0 is always the root.",
+      "How hard its notes are struck",
+      "Another number is another way for it to drift"};
+    return kHelp[param];
+  }
+  case ElementType::kArpeggiator: {
+    constexpr std::array kHelp{
+      "Notes in a beat",
+      "The order it goes through what it is given",
+      "Over how many octaves it repeats that",
+      "How much of the time until the next a note lasts for",
+      "How hard its notes are struck, against those it is given",
+      "Another number is another order, where it is random"};
     return kHelp[param];
   }
   case ElementType::kDrums: {
@@ -869,7 +930,11 @@ void element_fields(App& app)
   {
     ImGui::TextColored(kWarning, "With nothing wired to it, it drones.");
   }
-  const float width = ImGui::GetContentRegionAvail().x * 0.6F;
+  if (element.type == ElementType::kArpeggiator and !audio::has_input(song, w.element))
+  {
+    ImGui::TextColored(kWarning, "Silent: it plays the notes that are wired to it.");
+  }
+  const float width = (ImGui::GetContentRegionAvail().x - ImGui::GetFrameHeight()) * 0.6F;
   for (std::size_t i = 0; i < desc.params.size(); ++i)
   {
     const sound::ParamDesc& param = desc.params[i];
@@ -882,10 +947,23 @@ void element_fields(App& app)
         hear_note(app, w.element, 60, 100, sound::kTicksPerBeat);
       }
     }
-    FixedString<32> label{std::string_view{param.name}};
-    std::ranges::replace(label.data, '_', ' ');
+    const FixedString<32> label = param_label(element.type, i);
     ImGui::PushID(static_cast<int>(i));
+    const bool follows = follow_button(app, w.element, i);
+    ImGui::SameLine(0.0F, 2.0F);
     ImGui::SetNextItemWidth(width);
+    if (follows)
+    {
+      // What it comes to as things are, which is not for its slider to say
+      const sound::Modulation& m = *sound::find_modulation(song, w.element, i);
+      float now = std::lerp(m.from, m.to, w.signals[static_cast<std::size_t>(m.signal)]);
+      ImGui::BeginDisabled();
+      param_slider(label.c_str(), param, now);
+      ImGui::EndDisabled();
+      ImGui::SetItemTooltip("%s\nIt follows %s: press \"~\".", param_help(element.type, i), describe(m.signal).label);
+      ImGui::PopID();
+      continue;
+    }
     bool changed = false;
     if (element.type == ElementType::kOscillator and i == sound::oscillator::kShape)
     {
@@ -893,29 +971,15 @@ void element_fields(App& app)
       changed = ImGui::Combo(label.c_str(), &shape, "Sine\0Triangle\0Saw\0Square\0Noise\0");
       value = static_cast<float>(shape);
     }
-    else if (param.step == 1.0F)
+    else if (element.type == ElementType::kArpeggiator and i == sound::arpeggiator::kOrder)
     {
-      int whole = static_cast<int>(value);
-      changed = ImGui::SliderInt(
-        label.c_str(),
-        &whole,
-        static_cast<int>(param.min),
-        static_cast<int>(param.max),
-        "%d",
-        ImGuiSliderFlags_AlwaysClamp);
-      value = static_cast<float>(whole);
+      int order = static_cast<int>(value);
+      changed = ImGui::Combo(label.c_str(), &order, "Up\0Down\0Up and down\0Random\0");
+      value = static_cast<float>(order);
     }
     else
     {
-      // Times are worth more care near nothing
-      const bool time = param.min > 0.0F and param.max / param.min > 100.0F;
-      changed = ImGui::SliderFloat(
-        label.c_str(),
-        &value,
-        param.min,
-        param.max,
-        time ? "%.3f" : "%.2f",
-        ImGuiSliderFlags_AlwaysClamp | (time ? ImGuiSliderFlags_Logarithmic : ImGuiSliderFlags_None));
+      changed = param_slider(label.c_str(), param, value);
     }
     if (ImGui::IsItemClicked(ImGuiMouseButton_Right))
     {
@@ -1211,6 +1275,7 @@ void songs_window(App& app)
   }
   w.focused = false;
   w.notes_shown = false;
+  w.game_shown = false;
   if (!w.open)
   {
     return;
@@ -1284,6 +1349,11 @@ void songs_window(App& app)
       if (ImGui::BeginTabItem("Wiring", nullptr, flags(w.show_wires)))
       {
         song_graph(app);
+        ImGui::EndTabItem();
+      }
+      if (ImGui::BeginTabItem("Game", nullptr, flags(w.show_game)))
+      {
+        song_game(app);
         ImGui::EndTabItem();
       }
       ImGui::EndTabBar();

@@ -24,6 +24,7 @@
 // LVL
 #include "lvl/core/memory.hpp"
 #include "lvl/core/status.hpp"
+#include "lvl/sound/game_signal.hpp"
 #include "lvl/sound/song.hpp"
 #include "lvl/sound/soundfont.hpp"
 
@@ -83,8 +84,12 @@ Status change_song(Output& out, const sound::Song& song, const sound::Soundfont*
 
 void stop_song(Output& out);
 void seek_song(Output& out, double tick);
-/// At the next bar
+/// At the next bar, unless one of the song's rules has it go somewhere else
 void queue_scene(Output& out, std::size_t scene);
+
+/// Has the song go by this instead of a game, from now on and whenever one is played, and by its rules for its scenes
+/// or not
+void set_game(Output& out, const sound::GameSignals& signals, bool follow_rules);
 
 struct SongPosition
 {
@@ -94,6 +99,8 @@ struct SongPosition
   std::size_t scene = 0;
   /// Where it goes at the next bar, the same as <code>scene</code> if nowhere
   std::size_t queued = 0;
+  /// Whether it was a rule of the song's that chose the scene, the last time that a bar began
+  bool ruled = false;
 };
 [[nodiscard]] SongPosition song_position(const Output& out);
 
