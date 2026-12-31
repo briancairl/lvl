@@ -2597,7 +2597,13 @@ movement, not on a held press.
 **A right click on the map goes back to the Select tool from any other** (`put_tool_down`, `viewport.cpp`), and
 drops what was half done with it (a region waiting to be redrawn, an edge with one end). The exceptions: with Alt it
 is the layer peek's (below), on a path node the Node tool deletes that, and while the left button is held it does
-nothing. The click only changes the tool; the object menu is for the next one.
+nothing. The click only changes the tool; a menu is for the next one.
+
+**With the Select tool a right click offers the others**, in a menu at the cursor (`kToolMenu`, `tool_menu_items`).
+Only those that can do something with the selected layer are in it (`tool_suits_layer`): what writes cells needs a
+layer that is not locked, Auto one of tiles, and Pick any at all, while the tools for objects, paths and regions have
+nothing to do with layers and always are. On a game object it is that object's menu that opens, with the tools under
+"Tool". The toolbar still has them all, from the same table (`kTools`).
 
 ### Which layer is on top
 
@@ -3080,6 +3086,8 @@ a layer written to the project's artifacts folder as a PNG; an atlas chosen from
   a scene added by its button, a rule by its own that has it play while there is danger, and a speaker that fades out
   with it, both heard as the danger is turned up and the scene going back once the rules are not gone by, the elements
   that write notes of their own drawn with their fields, and all of it in the song's file (steps 277-294);
+  the tools that suit each layer, locked or not, and none selected, and the menu a right click with Select opens at the
+  cursor, from which Paint is chosen with the keyboard (steps 295-304);
   then "Save and quit"
   ends the session, writing an edit that only the project held and one that only the song did. It requires no
   errors logged; the final frame and exports are kept as test outputs. The script gives the

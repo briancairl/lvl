@@ -8653,6 +8653,84 @@ void smoke(App& app)
     break;
   case 294:
     break;
+  case 295:
+    // The Songs window would be over the map
+    app.song.open = false;
+    ImGui::SetWindowFocus("Viewport");
+    break;
+  case 296: {
+    // With the Select tool a right click offers the others: those that suit the selected layer
+    level::Level& lv = *app.level;
+    app.tool = Tool::kSelect;
+    bool suited = true;
+    std::size_t tiles = lv.layers.size();
+    for (std::size_t i = 0; i < lv.layers.size(); ++i)
+    {
+      app.layer = i;
+      const bool on_tiles = lv.layers[i].kind == level::LayerKind::kTiles;
+      tiles = (on_tiles and tiles == lv.layers.size()) ? i : tiles;
+      const bool locked = std::exchange(lv.layers[i].locked, false);
+      suited = suited and tool_suits_layer(app, Tool::kPaint) and tool_suits_layer(app, Tool::kAutoTile) == on_tiles;
+      lv.layers[i].locked = true;
+      suited = suited and !tool_suits_layer(app, Tool::kPaint) and !tool_suits_layer(app, Tool::kAutoTile) and
+        tool_suits_layer(app, Tool::kPick) and tool_suits_layer(app, Tool::kPortal);
+      lv.layers[i].locked = locked;
+    }
+    app.layer = lv.layers.size();
+    suited = suited and !tool_suits_layer(app, Tool::kPick) and tool_suits_layer(app, Tool::kPortal);
+    if (!suited or tiles == lv.layers.size())
+    {
+      report(app, Status::error("the tools offered are not those that suit the selected layer"));
+      break;
+    }
+    app.layer = tiles;
+    lv.layers[tiles].locked = false;
+    // So that whatever stands there does not have its own menu opened
+    app.view.objects = false;
+    smoke_right_click_map(app);
+    break;
+  }
+  case 297:
+    // A frame for the menu to find its size
+    break;
+  case 298: {
+    const ImGuiContext& g = *ImGui::GetCurrentContext();
+    const ImGuiWindow* const menu = g.OpenPopupStack.empty() ? nullptr : g.OpenPopupStack.back().Window;
+    const ImVec2 at{app.view.canvas_x + app.view.canvas_w * 0.5F, app.view.canvas_y + app.view.canvas_h * 0.5F};
+    if (menu == nullptr or !menu->Active)
+    {
+      report(app, Status::error("a right click with the Select tool did not open the menu of tools"));
+      break;
+    }
+    ImRect around = menu->Rect();
+    around.Expand(8.0F);
+    if (!around.Contains(at))
+    {
+      report(app, Status::error("the menu of tools is not where the map was clicked"));
+    }
+    // It opens on the first of them, which is Pan, and Paint is the next one down
+    ImGui::GetIO().AddKeyEvent(ImGuiKey_DownArrow, true);
+    ImGui::GetIO().AddKeyEvent(ImGuiKey_DownArrow, false);
+    ImGui::GetIO().AddKeyEvent(ImGuiKey_Enter, true);
+    ImGui::GetIO().AddKeyEvent(ImGuiKey_Enter, false);
+    break;
+  }
+  case 299:
+  case 300:
+  case 301:
+  case 302:
+  case 303:
+    // Each press and release takes a frame
+    break;
+  case 304:
+    if (app.tool != Tool::kPaint or ImGui::IsPopupOpen(0U, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel))
+    {
+      report(app, Status::error("choosing Paint in the menu of tools did not take it up and close the menu"));
+    }
+    app.tool = Tool::kSelect;
+    app.view.objects = true;
+    app.song.open = true;
+    break;
   default:
     // Finish through "Save and quit": the editor exits once the save succeeds
     LVL_LOG_INFO() << "Smoke test complete";
