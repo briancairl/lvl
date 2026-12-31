@@ -590,6 +590,14 @@ void equipment_section(App& app, std::size_t index);
 inline constexpr const char* kMapMenu = "game_object_menu";
 void game_object_map_menu(App& app);
 
+/// The menu a right click on the map opens with the Select tool, where there is no game object
+inline constexpr const char* kToolMenu = "tool_menu";
+/// What is in it: every other tool that can do something with the selected layer
+void tool_menu_items(App& app);
+/// Whether <code>tool</code> can: those that write cells need one that is not locked, and Auto one of tiles. The
+/// ones that have nothing to do with layers always can
+bool tool_suits_layer(const App& app, Tool tool);
+
 /// Combos of the types gft has for a kind, and of the project's animation sets a kind can play; each
 /// keeps what it is given that is neither, in red
 bool game_object_type_combo(const char* label, level::GameObjectKind kind, Text& type);
