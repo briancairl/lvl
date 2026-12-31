@@ -29,7 +29,8 @@ portal and a spawn marker, the tileset palette and tile metadata with seasonal v
 - **Navigation**: pan with the middle mouse, Space+drag, the pan tool or the arrow/WASD keys; zoom
   with the wheel around the cursor; `F` fits the map.
 - **Editing tools**: brush (radius, or multi-tile stamps), erase, flood fill, rectangle, eyedropper,
-  and scalar brushes (set/raise/lower/smooth/flatten) for heights. Layer edits have undo/redo.
+  and scalar brushes (set/raise/lower/smooth/flatten) for heights. A right click on the map goes back to
+  the Select tool. Layer edits have undo/redo.
 - **Tile slicer**: cut atlas images into tiles (tile size, margin, spacing, grid limits) and pick
   tiles or stamps from a palette.
 - **Sounds**: what each material sounds like to run into, stop on, walk over and run over, what a door made of it

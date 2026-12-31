@@ -2456,6 +2456,22 @@ sound::Note smoke_only_note(App& app, const char* after)
   return notes[0];
 }
 
+/// The middle of what the viewport shows, in cells
+ImVec2 smoke_map_middle(const App& app)
+{
+  const View& v = app.view;
+  return ImVec2{v.x + v.canvas_w * 0.5F / v.cell_pixels, v.y + v.canvas_h * 0.5F / v.cell_pixels};
+}
+
+/// Clicks the right button in the middle of the viewport: pressed in the next frame, let go of in the one after
+void smoke_right_click_map(const App& app)
+{
+  const View& v = app.view;
+  ImGui::GetIO().AddMousePosEvent(v.canvas_x + v.canvas_w * 0.5F, v.canvas_y + v.canvas_h * 0.5F);
+  ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Right, true);
+  ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Right, false);
+}
+
 /// One scripted action per idle frame (see App::smoke); closes the editor when done
 void smoke(App& app)
 {
@@ -8024,6 +8040,58 @@ void smoke(App& app)
   case 201:
     break;
   case 203:
+    // A right click on the map puts any tool down
+    app.tool = Tool::kPaint;
+    app.modified = false;
+    ImGui::SetWindowFocus("Viewport");
+    smoke_right_click_map(app);
+    break;
+  case 204: {
+    if (app.tool != Tool::kSelect or app.modified)
+    {
+      report(app, Status::error("a right click on the map did not go from Paint back to Select, or painted"));
+    }
+    // But on a path node it is the Node tool's own, which deletes that
+    const ImVec2 at = smoke_map_middle(app);
+    app.entity = level::create_path_node(app.level->registry, 0, level::Position{at.x, at.y});
+    app.tool = Tool::kPathNode;
+    break;
+  }
+  case 205:
+  case 207:
+    // The click before has been let go of by now
+    smoke_right_click_map(app);
+    break;
+  case 206:
+    if (app.tool != Tool::kPathNode or app.entity != level::kNullEntity)
+    {
+      report(app, Status::error("a right click on a path node did not delete it and keep the Node tool"));
+    }
+    break;
+  case 208:
+    if (app.tool != Tool::kSelect)
+    {
+      report(app, Status::error("a right click beside the path nodes did not put the Node tool down"));
+    }
+    // Nor while something is being dragged
+    app.tool = Tool::kPan;
+    break;
+  case 209:
+    ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+    break;
+  case 210:
+    smoke_right_click_map(app);
+    break;
+  case 211:
+    if (app.tool != Tool::kPan or !ImGui::IsMouseDown(ImGuiMouseButton_Left))
+    {
+      report(app, Status::error("a right click in the middle of a drag changed the tool"));
+    }
+    ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+    break;
+  case 212:
+    break;
+  case 213:
     // A song, from an empty window to a file that something names, with the mouse and the keys
     app.view.fit = true;
     request_song(app, SongRequest::kNewSong);
@@ -8033,10 +8101,10 @@ void smoke(App& app)
     }
     ImGui::SetWindowFocus("Songs");
     break;
-  case 204:
-  case 205:
+  case 214:
+  case 215:
     break;
-  case 206:
+  case 216:
     if (!app.song.focused or !app.song.notes_shown)
     {
       report(app, Status::error("the Songs window does not show the notes of the new song"));
@@ -8044,11 +8112,11 @@ void smoke(App& app)
     app.modified = false;
     smoke_drag_on_roll(app, 10.0F, 60, 480.0F, 60);
     break;
-  case 207:
-  case 208:
+  case 217:
+  case 218:
     // The press and the release each take a frame
     break;
-  case 209: {
+  case 219: {
     const sound::Note n = smoke_only_note(app, "drawing one");
     if (n.start != 0 or n.length != 480 or n.pitch != 60 or !song_modified(app) or app.song.pick.count() != 1)
     {
@@ -8064,10 +8132,10 @@ void smoke(App& app)
     smoke_drag_on_roll(app, 240.0F, 60, 730.0F, 64);
     break;
   }
-  case 210:
-  case 211:
+  case 220:
+  case 221:
     break;
-  case 212: {
+  case 222: {
     const sound::Note n = smoke_only_note(app, "moving it");
     if (n.start != 480 or n.length != 480 or n.pitch != 64)
     {
@@ -8077,10 +8145,10 @@ void smoke(App& app)
     smoke_drag_on_roll(app, 955.0F, 64, 715.0F, 64);
     break;
   }
-  case 213:
-  case 214:
+  case 223:
+  case 224:
     break;
-  case 215: {
+  case 225: {
     const sound::Note n = smoke_only_note(app, "making it shorter");
     if (n.start != 480 or n.length != 240)
     {
@@ -8089,11 +8157,11 @@ void smoke(App& app)
     smoke_press(ImGuiKey_D, true);
     break;
   }
-  case 216:
-  case 217:
-  case 218:
+  case 226:
+  case 227:
+  case 228:
     break;
-  case 219: {
+  case 229: {
     const auto notes = sound::notes_of(app.song.song, app.song.scene, app.song.notes);
     if (notes.size() != 2 or notes[1].start != 720 or app.song.pick.count() != 1 or !app.song.pick.test(1))
     {
@@ -8102,11 +8170,11 @@ void smoke(App& app)
     smoke_press(ImGuiKey_Z, true);
     break;
   }
-  case 220:
-  case 221:
-  case 222:
+  case 230:
+  case 231:
+  case 232:
     break;
-  case 223:
+  case 233:
     // The song's step alone, and nothing of the level's
     if (const sound::Note n = smoke_only_note(app, "undoing"); n.start != 480 or app.modified)
     {
@@ -8114,10 +8182,10 @@ void smoke(App& app)
     }
     smoke_press(ImGuiKey_Space, false);
     break;
-  case 224:
-  case 225:
+  case 234:
+  case 235:
     break;
-  case 226: {
+  case 236: {
     const float peak = smoke_listen(app);
     const audio::SongPosition at = audio::song_position(*app.sound.output);
     if (peak < 0.01F or !at.playing or at.tick < 900.0)
@@ -8136,32 +8204,32 @@ void smoke(App& app)
     smoke_press(ImGuiKey_Space, false);
     break;
   }
-  case 227:
-  case 228:
+  case 237:
+  case 238:
     break;
-  case 229:
+  case 239:
     if (audio::song_position(*app.sound.output).playing)
     {
       report(app, Status::error("Space did not stop the song"));
     }
     smoke_press(ImGuiKey_Z, true);
     break;
-  case 230:
-  case 231:
-  case 232:
+  case 240:
+  case 241:
+  case 242:
     break;
-  case 233:
+  case 243:
     if (app.song.song.elements[2].params[sound::speaker::kGain] == 0.0F)
     {
       report(app, Status::error("the speaker is still off after undoing that"));
     }
     smoke_press(ImGuiKey_S, true);
     break;
-  case 234:
-  case 235:
-  case 236:
+  case 244:
+  case 245:
+  case 246:
     break;
-  case 237: {
+  case 247: {
     // In the project, under its name, with nothing asked
     if (song_modified(app) or !file::exists("smoke_project/songs/new-song.song.json"))
     {
@@ -8180,10 +8248,10 @@ void smoke(App& app)
     w.show_wires = true;
     break;
   }
-  case 238:
-  case 239:
+  case 248:
+  case 249:
     break;
-  case 240: {
+  case 250: {
     if (audio::is_heard(app.song.song, 1))
     {
       report(app, Status::error("the oscillator is said to be heard with nothing leading from it to the speaker"));
@@ -8205,13 +8273,13 @@ void smoke(App& app)
     ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Left, false);
     break;
   }
-  case 241:
-  case 242:
-  case 243:
-  case 244:
-  case 245:
+  case 251:
+  case 252:
+  case 253:
+  case 254:
+  case 255:
     break;
-  case 246: {
+  case 256: {
     const sound::Song& song = app.song.song;
     if (!audio::is_heard(song, 1) or !audio::is_heard(song, 3) or song.wire_count != 3)
     {
@@ -8224,17 +8292,17 @@ void smoke(App& app)
     request_song(app, SongRequest::kNewSound);
     break;
   }
-  case 247:
+  case 257:
     if (!ImGui::IsPopupOpen("Unsaved song") or app.song.song.one_shot)
     {
       report(app, Status::error("nothing was asked before a changed song made way for another"));
     }
     smoke_press(ImGuiKey_Enter, false);
     break;
-  case 248:
-  case 249:
+  case 258:
+  case 259:
     break;
-  case 250: {
+  case 260: {
     SongWindow& w = app.song;
     if (!w.song.one_shot or song_modified(app) or ImGui::IsPopupOpen("Unsaved song"))
     {
@@ -8277,7 +8345,7 @@ void smoke(App& app)
     }
     break;
   }
-  case 251: {
+  case 261: {
     // A MIDI file: a beat of middle C and then one of G, at 96 ticks to the beat
     constexpr std::array<std::uint8_t, 45> kMidi{
       'M',  'T', 'h', 'd',  0,  0,   0,  6,    0,  0, 0, 1,    0,  96,  'M', 'T',  'r', 'k', 0, 0,    0,    23, 0,
@@ -8307,13 +8375,13 @@ void smoke(App& app)
     }
     break;
   }
-  case 252:
+  case 262:
     // Drawn with a job running, which has a window that ends itself twice abort
     app.song.request = SongRequest::kNone;
     save(app);
     songs_window(app);
     break;
-  case 253: {
+  case 263: {
     // The song from before, to be left open with a change for "Save and quit" to write
     song_changed(app, "Nothing");
     request_song(app, SongRequest::kOpen, "smoke_project/songs/new-song.song.json");
@@ -8328,7 +8396,7 @@ void smoke(App& app)
     app.song.show_notes = true;
     break;
   }
-  case 254: {
+  case 264: {
     // Drums beside it, whose first beat is dragged over
     SongWindow& w = app.song;
     const std::size_t drums = audio::add_lane(w.song, sound::ElementType::kDrums, sound::ElementType::kOscillator);
@@ -8346,10 +8414,10 @@ void smoke(App& app)
     }
     break;
   }
-  case 255:
-  case 256:
+  case 265:
+  case 266:
     break;
-  case 257: {
+  case 267: {
     const PianoRoll& r = app.song.roll;
     const auto post = [&r](float at, float row) {
       ImGui::GetIO().AddMousePosEvent(r.origin_x + at * r.step_width, r.origin_y + row * r.step_height);
@@ -8361,10 +8429,10 @@ void smoke(App& app)
     ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Left, false);
     break;
   }
-  case 258:
-  case 259:
+  case 268:
+  case 269:
     break;
-  case 260: {
+  case 270: {
     const SongWindow& w = app.song;
     const sound::Pattern& pattern = w.song.parts[w.scene][w.notes].pattern;
     if (!pattern.test(0, 0) or !pattern.test(3, 0) or pattern.test(4, 0) or pattern.test(0, 1))
@@ -8386,16 +8454,16 @@ void smoke(App& app)
     }
     break;
   }
-  case 261:
+  case 271:
     if (app.pending_import.action == FileAction::kSoundfont)
     {
       smoke_press(ImGuiKey_Enter, false);
     }
     break;
-  case 262:
-  case 263:
+  case 272:
+  case 273:
     break;
-  case 264: {
+  case 274: {
     if (!file::exists("smoke_font.sf2"))
     {
       break;
@@ -8454,8 +8522,8 @@ void smoke(App& app)
     app.modified = false;
     break;
   }
-  case 265:
-  case 266:
+  case 275:
+  case 276:
     break;
   default:
     // Finish through "Save and quit": the editor exits once the save succeeds

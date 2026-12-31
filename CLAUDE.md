@@ -2577,6 +2577,13 @@ through `reorder_layer`; `layer_drop_target` maps the mouse to a layer index fro
 top layer first as they are drawn. The ImGui drag-and-drop API is not used, since it starts on
 movement, not on a held press.
 
+### Putting a tool down
+
+**A right click on the map goes back to the Select tool from any other** (`put_tool_down`, `viewport.cpp`), and
+drops what was half done with it (a region waiting to be redrawn, an edge with one end). The exceptions: with Alt it
+is the layer peek's (below), on a path node the Node tool deletes that, and while the left button is held it does
+nothing. The click only changes the tool; the object menu is for the next one.
+
 ### Which layer is on top
 
 Holding **Alt** over the map outlines the cell under the cursor and names, in a tooltip, the topmost
@@ -3046,12 +3053,14 @@ a layer written to the project's artifacts folder as a PNG; an atlas chosen from
   (steps 179-184);
   the atlas scrolled across to a selected frame that was out of view and left alone once scrolled away from, and the
   palette scrolled to a tile taken from the map (steps 185-202);
+  a right click on the map going back to Select from Paint, deleting a path node and keeping the Node tool where it is
+  on one, and changing nothing in the middle of a drag, all by real mouse events (steps 203-212);
   a song written by real mouse and key events (a note drawn, heard, moved, shortened and repeated, undone without the
   level's undo, played, changed while it plays, and saved into the project), an effect wired in on the canvas, the
   unsaved-song prompt answered with Enter and going on to the new sound, that sound given to a material and played from
   there, a song made of a MIDI file, a soundfont that is not there reported, the window drawn under a job, steps of the
   drums dragged over, and a soundfont copied into the project, played, and exported with only what is used (steps
-  203-266; `up_down_test.sh` makes the soundfont with `//audio:make_font`, and without it that part is skipped);
+  213-276; `up_down_test.sh` makes the soundfont with `//audio:make_font`, and without it that part is skipped);
   then "Save and quit"
   ends the session, writing an edit that only the project held and one that only the song did. It requires no
   errors logged; the final frame and exports are kept as test outputs. The script gives the
