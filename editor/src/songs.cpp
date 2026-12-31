@@ -495,7 +495,8 @@ void scene_row(App& app)
   SongWindow& w = app.song;
   Song& song = w.song;
   const audio::SongPosition at = audio::song_position(*app.sound.output);
-  std::size_t gone = song.scene_count;
+  // Not the number of scenes, or one that is added below would be the one to go
+  std::size_t gone = kNoElement;
   ImGui::PushID("scenes");
   ImGui::AlignTextToFramePadding();
   ImGui::TextDisabled("Scene");
@@ -577,7 +578,7 @@ void scene_row(App& app)
   ImGui::SetItemTooltip("Another scene, which starts as a copy of this one");
   ImGui::EndDisabled();
   ImGui::PopID();
-  if (gone < song.scene_count)
+  if (gone != kNoElement)
   {
     sound::remove_scene(song, gone);
     w.pick.reset();
