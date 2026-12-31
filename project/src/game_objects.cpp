@@ -751,6 +751,27 @@ FixedString<192> check_game_object(const Project& project, std::size_t index, st
   {
     out.assign(
       format<192>("It carries %u things and has slots for %zu.", static_cast<unsigned>(object.equipment_count), slots));
+    return out;
+  }
+  if (object.kind == GameObjectKind::kStatic)
+  {
+    const std::string_view text = object.description.view();
+    if (const std::size_t at = level::find_undrawable(text); at != std::string_view::npos)
+    {
+      // All of a letter that takes several bytes, or there is nothing to show of it
+      std::size_t end = at + 1;
+      while (end < text.size() and (static_cast<unsigned char>(text[end]) & 0xC0U) == 0x80U)
+      {
+        ++end;
+      }
+      const bool control = static_cast<unsigned char>(text[at]) < 0x80U;
+      out.assign(
+        control ? "Its floating text has a tab or the like in it, which the game cannot draw."
+                : format<192>(
+                    "Its floating text has '%.*s' in it, which the game's font has no letter for.",
+                    static_cast<int>(end - at),
+                    text.data() + at));
+    }
   }
   return out;
 }

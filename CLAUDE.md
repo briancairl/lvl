@@ -1717,6 +1717,18 @@ In the editor:
 sequence each, since that is all a static's set says, and "All" plays one in every state, as scenery does.
 "New..." gives an object a set of its own, of the kind it plays, and a copy of the one it had shared.
 
+**A static may have floating text** (`GameObject::description`, `"description"` in the file as gft has it): the box
+that floats above it while the player is beside it and facing it, and that they scroll a line at a time. The text is all
+there is to configure, and only statics have any. In the properties it is "Floating text".
+
+- **The map shows the box over the selected static**, as it is typed (`floating_text_of`, `draw_floating_text`), with
+  its lines broken where the game breaks them (`level::lay_out_floating_text`). The box's size and place and the letters'
+  size are gft's own numbers (`kFloatingText...`), so a change to `HandleHoveringDescriptions` there is a change to them
+  here. The letters are the size they are at the game's usual zoom, and lines past the bottom of the box are drawn, as
+  the game draws them.
+- **The game's font is printable ASCII**, and it looks a letter up without checking, so anything else (an accented letter,
+  a curly quote, a tab) has it read what is not there. `check_game_object` says so, and the static is red.
+
 **Thousands of them are the ordinary case**, and `kMaxGameObjects` is 16384. What that rests on:
 
 - An object is a few hundred bytes, its strings `Text`s, and names are found through a hash index
@@ -2529,7 +2541,7 @@ one check to mark required:
 - `//core`: logging (incl. no interleaving across threads, death tests on `cond:`), memory, JSON/binary
   serialization and file errors (including a file written before a field existed still reading, via
   the header version in the serializer's context), JSON zero-heap check, jobs/random, images.
-- `//level`: a rectangle dragged over an atlas either way round and partly off it, and the whole frames it is cut into,
+- `//level`: floating text broken into lines where the game breaks them, and what its font has no letter for found; a rectangle dragged over an atlas either way round and partly off it, and the whole frames it is cut into,
   drawn a pixel off and against the atlas's edge; a light's flicker staying between the amount it is given and none, smooth from frame to frame
   even after a week, and two lights flickering apart; one box and baseline written over several sequences (from the centre whatever the
   frame's size, only the fields set, part of a grid cut out of it and joined again once it agrees,
@@ -2644,7 +2656,7 @@ one check to mark required:
   fewer sectors leaving no stale one behind, and sectors that cannot be made a `Status`.
 - `//project:game_objects_test`: names unique among a kind, the equipment tree (no cycles, one carrier
   each, slots ordered and limited by type and bonus), renaming and removing followed through, what
-  `check_game_object` reports, the resting sprite, gft's own config read and written back with
+  `check_game_object` reports (floating text the game has no letters for among it), the resting sprite, gft's own config read and written back with
   nothing lost, a wrong file leaving the project alone, a project with none gaining no file, many removed
   at once with the index still right, statics holding things (four, never a character, copied and removed as
   equipment is, and read and written as `"items"`), a light's flicker written only where there is one, and a forest of
@@ -2896,7 +2908,8 @@ a layer written to the project's artifacts folder as a PNG; an atlas chosen from
   is animated, and all of it read back from the project's file (steps 114-119); a static made from the window, given an
   animation set and one sequence for every state, cloned and the clone given a set of its own, text left
   half typed kept, a folder of them renamed, the listing opening onto the selected one, the map's menu
-  staying open, the static scattered (every copy filed and in the open level, a second run putting the same
+  staying open, floating text given to one shown as it is typed, noticed where the game could not draw it and read
+  back as written, the static scattered (every copy filed and in the open level, a second run putting the same
   copies in the place of the first, all of them read back from the file as written) and their folder
   deleted without touching the rest (steps 120-124);
   three like animations of different lengths, cut differently and on two sheets,

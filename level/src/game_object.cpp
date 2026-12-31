@@ -101,6 +101,12 @@ float light_flicker(float flicker, std::uint32_t seed, double seconds)
   return 1.0F - depth * static_cast<float>(0.5 + 0.5 * wave);
 }
 
+std::size_t find_undrawable(std::string_view text)
+{
+  const auto at = std::find_if(text.begin(), text.end(), [](char c) { return c != '\n' and (c < ' ' or c > '~'); });
+  return at == text.end() ? std::string_view::npos : static_cast<std::size_t>(at - text.begin());
+}
+
 bool insert_equipment(GameObject& object, Text child, std::size_t slot)
 {
   if (object.equipment_count >= kMaxEquipment)

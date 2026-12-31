@@ -851,15 +851,29 @@ void draw_placed(App& app, const Canvas& cv)
     const GameObject& object = app.project->game_objects[index];
     const ImVec2 p =
       cv.to_screen(app.view, object.x / static_cast<float>(s.cell_width), object.y / static_cast<float>(s.cell_height));
-    // It is in this level, so for something that carries nothing that leaves its type and its animations
+    // It is in this level, so for something that carries nothing that leaves its type, its animations and its text
     const bool simple = object.kind != GameObjectKind::kObject and object.equipment_count == 0;
-    const bool wrong = simple ? !look_of(app, object).well_formed : !game_object_problem(app, index, here).empty();
+    const bool wrong = simple ? !look_of(app, object).well_formed or
+        (object.kind == GameObjectKind::kStatic and
+         find_undrawable(object.description.view()) != std::string_view::npos)
+                              : !game_object_problem(app, index, here).empty();
     const ImU32 outline = (index == selected) ? IM_COL32(255, 255, 255, 255) : wrong ? IM_COL32(245, 115, 100, 255) : 0;
     draw_game_object(app, object, cv.draw, p, scale, 1.0F, outline);
     if (index == selected)
     {
       cv.draw->AddText(ImVec2{p.x + 8, p.y - 14}, IM_COL32(255, 255, 255, 255), object.name.c_str());
     }
+  }
+  // Over everything that stands there, as the game has it
+  if (const std::string_view text = floating_text_of(app, selected);
+      !text.empty() and stands_in(*app.project, selected, here))
+  {
+    const GameObject& object = app.project->game_objects[selected];
+    draw_floating_text(
+      text,
+      cv.draw,
+      cv.to_screen(app.view, object.x / static_cast<float>(s.cell_width), object.y / static_cast<float>(s.cell_height)),
+      scale);
   }
 }
 

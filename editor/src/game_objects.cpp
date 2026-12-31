@@ -715,6 +715,46 @@ void draw_game_object(
   }
 }
 
+std::string_view floating_text_of(const App& app, std::size_t index)
+{
+  const project::Project& pr = *app.project;
+  if (index >= pr.game_objects.size() or pr.game_objects[index].kind != GameObjectKind::kStatic)
+  {
+    return {};
+  }
+  const TextEdit& edit = app.game_object.text;
+  const bool editing = edit.object == index and edit.field == &GameObject::description;
+  return editing ? edit.text.view() : pr.game_objects[index].description.view();
+}
+
+void draw_floating_text(std::string_view text, ImDrawList* draw, ImVec2 center, ImVec2 scale)
+{
+  const ImVec2 lo{
+    center.x - 0.5F * kFloatingTextWidth * scale.x, center.y - (kFloatingTextRise + kFloatingTextHeight) * scale.y};
+  const ImVec2 hi{lo.x + kFloatingTextWidth * scale.x, lo.y + kFloatingTextHeight * scale.y};
+  draw->AddRectFilled(lo, hi, IM_COL32(255, 255, 255, 191));
+  draw->AddRect(lo, hi, IM_COL32(0, 0, 0, 191), 0.0F, 0, 2.0F);
+  // As wide a letter as the game's, so that as much fits on a line
+  constexpr float kMeasured = 100.0F;
+  ImFont* const font = ImGui::GetFont();
+  const float advance = font->CalcTextSizeA(kMeasured, FLT_MAX, 0.0F, "n").x / kMeasured;
+  const float size = kFloatingTextAdvance * scale.x / std::max(advance, 0.01F);
+  constexpr float kLegible = 4.0F;
+  if (size < kLegible)
+  {
+    return;
+  }
+  lay_out_floating_text(text, [&](std::string_view word, float x, float y) {
+    draw->AddText(
+      font,
+      size,
+      ImVec2{lo.x + x * scale.x, lo.y + y * scale.y},
+      IM_COL32(0, 0, 0, 255),
+      word.data(),
+      word.data() + word.size());
+  });
+}
+
 void game_object_image(App& app, const GameObject& object, float height)
 {
   const ObjectLook& look = look_of(app, object);

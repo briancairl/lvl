@@ -167,7 +167,8 @@ struct RestSprite
 std::size_t adopt_animations(Project& project);
 
 /// The first thing wrong with game object <code>index</code> -- a level, animation set, type or
-/// carried object that is not there, or more carried than it has slots for -- or an empty string
+/// carried object that is not there, more carried than it has slots for, or floating text the game has
+/// no letters for -- or an empty string
 ///
 /// <code>unsaved_level</code> is a level that is there without being a member yet, if there is one.
 [[nodiscard]] FixedString<192>
