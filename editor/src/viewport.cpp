@@ -1076,6 +1076,27 @@ Entity node_at(const App& app, const Canvas& cv, ImVec2 cells)
   return best;
 }
 
+/**
+ * @brief Whatever the tool, a right click on the map puts it down, back to Select
+ *
+ * Not while the left button is held, since what is being drawn would be finished by another tool, nor with Alt,
+ * which is the viewport's "select the layer under the cursor". On a node, the Node tool's right click deletes it.
+ */
+void put_tool_down(App& app, const Canvas& cv, ImVec2 mouse_cells)
+{
+  if (
+    app.tool == Tool::kSelect or !ImGui::IsMouseClicked(ImGuiMouseButton_Right) or ImGui::GetIO().KeyAlt or
+    ImGui::IsMouseDown(ImGuiMouseButton_Left) or
+    (app.tool == Tool::kPathNode and node_at(app, cv, mouse_cells) != kNullEntity))
+  {
+    return;
+  }
+  app.tool = Tool::kSelect;
+  // What was half done with it is not waiting when it is next picked up
+  app.region_redraw = kNullEntity;
+  app.edge_start = kNullEntity;
+}
+
 void handle_tools(App& app, const Canvas& cv, bool hovered)
 {
   ImGuiIO& io = ImGui::GetIO();
@@ -1091,6 +1112,11 @@ void handle_tools(App& app, const Canvas& cv, bool hovered)
   if (ImGui::IsKeyDown(ImGuiKey_Space) or ImGui::IsMouseDown(ImGuiMouseButton_Middle))
   {
     tool = Tool::kPan;
+  }
+  if (hovered)
+  {
+    // From the next frame on, so that the click which goes back to Select is not also one made with it
+    put_tool_down(app, cv, mouse_cells);
   }
 
   // Snapped to half cells, where markers and portals land too, unless Shift is held
@@ -1446,12 +1472,6 @@ void handle_tools(App& app, const Canvas& cv, bool hovered)
     }
     break;
   case Tool::kObject: {
-    // With Alt it is the viewport's "select the layer under the cursor", whatever the tool
-    if (hovered and ImGui::IsMouseClicked(ImGuiMouseButton_Right) and !io.KeyAlt)
-    {
-      stop_placing(app);
-      break;
-    }
     if (!hovered or !lv.settings.extents.contains(cell))
     {
       break;
@@ -1623,7 +1643,9 @@ void toolbar(App& app)
     {Tool::kFill, "Fill", "Flood fill (G)"},
     {Tool::kRect, "Rect", "Rectangle fill (R; Alt to erase)"},
     {Tool::kPick, "Pick", "Eyedropper (I)"},
-    {Tool::kSelect, "Select", "Select/move objects; drag a region for WFC (V)"},
+    {Tool::kSelect,
+     "Select",
+     "Select/move objects; drag a region for WFC (V, or a right click on the map with any other tool)"},
     {Tool::kPortal, "Portal", "Place portal (P)"},
     {Tool::kMarker, "Marker", "Place marker (M)"},
     {Tool::kRegion,
@@ -1636,7 +1658,7 @@ void toolbar(App& app)
      "places it off the half-cell grid. Escape or a right click stops"},
     {Tool::kPathNode,
      "Node",
-     "Path nodes (N): click to add (chains from selected; Alt starts a new chain), right-click deletes"},
+     "Path nodes (N): click to add (chains from selected; Alt starts a new chain), right-click deletes one"},
     {Tool::kPathEdge,
      "Edge",
      "Path edges (K): click two nodes to toggle an edge (Shift: one-way, Ctrl: keep chaining)"},
