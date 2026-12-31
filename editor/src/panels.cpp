@@ -2512,7 +2512,7 @@ AudioRequest audio_file_field(App& app, const Path& path, const char* none)
     request = AudioRequest::kClear;
   }
   ImGui::SetItemTooltip("Take the sound away");
-  if (!missing and !app.project_path.empty() and !project::is_inside(pr.root.view(), path.view()))
+  if (!missing and !app.project_path.empty() and project::points_outside(pr.root.view(), path.view()))
   {
     ImGui::SameLine();
     if (ImGui::SmallButton("Copy in"))
@@ -3006,7 +3006,7 @@ void project_panel(App& app)
   {
     const level::TileSet& ts = pr.tilesets[i];
     const bool outside =
-      !ts.image.empty() and !app.project_path.empty() and !project::is_inside(pr.root.view(), ts.image.view());
+      !ts.image.empty() and !app.project_path.empty() and project::points_outside(pr.root.view(), ts.image.view());
     ImGui::PushID("tilesets");
     ImGui::PushID(static_cast<int>(i));
     ImGui::BulletText("%s  %s", ts.name.c_str(), ts.image.empty() ? "(no atlas)" : ts.image.c_str());
@@ -3035,7 +3035,7 @@ void project_panel(App& app)
   }
   if (
     !app.generators.seed_image.empty() and !app.project_path.empty() and
-    !project::is_inside(pr.root.view(), app.generators.seed_image.view()))
+    project::points_outside(pr.root.view(), app.generators.seed_image.view()))
   {
     ImGui::BulletText("heightmap seed  %s", app.generators.seed_image.c_str());
     ImGui::SameLine();
@@ -3112,7 +3112,7 @@ void project_panel(App& app)
       sheet.sequences.size(),
       sheet.atlas.empty() ? "(no atlas)" : sheet.atlas.c_str());
     const auto copy_in = [&](const Path& path, FileAction action, const char* what) {
-      if (path.empty() or app.project_path.empty() or project::is_inside(pr.root.view(), path.view()))
+      if (path.empty() or app.project_path.empty() or !project::points_outside(pr.root.view(), path.view()))
       {
         return;
       }
