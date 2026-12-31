@@ -236,8 +236,8 @@ saves, a suggested name and overwrite confirmation. The places pane has three gr
 **Each action says which of the project's folders its files belong in** (`Setup::folder`), so the
 table in `file_dialog.cpp` is where "where does this kind of file live?" is answered: a level opens
 in `levels/`, an atlas in `assets/atlases/`, a seed image in `assets/images/`, a tileset in
-`tilesets/`, rules in `rules/`, a scatter profile in `scatter/`, game objects in `objects/`, path graphs in `paths/`, a region's ambient track and a
-material's sound in `assets/audio/`, every PNG
+`tilesets/`, rules in `rules/`, a scatter profile in `scatter/`, game objects in `objects/`, path graphs in `paths/`, a region's ambient track and
+what a material or a weather effect sounds like in `assets/audio/`, every PNG
 export in `artifacts/`. The
 folder is created on demand, so one the user deleted does not make the dialog open nowhere. Saving a
 level offers `levels/` even when the open level's file is somewhere else, because a save into the
@@ -272,7 +272,7 @@ shoreline/                 the project root; its name is the project's default n
   assets/
     atlases/               tileset atlas images, copied in on import
     images/                heightmap seed images and layer image imports
-    audio/                 the tracks and sounds that regions and materials name, copied in on import
+    audio/                 what regions, materials and weather effects sound like, copied in on import
   artifacts/               PNG exports: the full map, the mini-preview, layer images
   sectors/                 levels cut up for the game to stream, one folder each (made from levels/)
 ```
@@ -1868,6 +1868,13 @@ session checks the numbers of (steps 80-82) rather than something left to the ey
 the one-band path for a frame, so the branch is exercised and not only measured. Every effect
 authored so far repeats both ways, which is why it went unseen.
 
+**An effect has a sound** (`WeatherEffect::sound`, a file in `assets/audio`, and `sound_level` from 0 to 1): what is
+heard for as long as it falls. It is a `"sound_track"` of a `"track"` and a `"level"`, which is what gft gives the
+overlay that an effect becomes. With none there is no key, and gft goes on playing what it has for an overlay of
+that name. The effect is what has it, not the tier, so a light and a heavy rain that sound different are two effects,
+as they are two sheets. It is chosen in the Weather window through the same field a material's sounds are
+(`audio_file_field`).
+
 ### How finely the game simulates its weather
 
 gft works its weather out on a grid of its own, coarser than the map. **`Settings::weather_cell` is
@@ -2608,7 +2615,7 @@ one check to mark required:
   season beating the all-year one at the level they share), a region resolving its pattern season by season (the season's own row, the region's own
   field everywhere else, and a row naming a pattern that has gone resolving to nothing rather than
   falling back), and the manifest carrying the effects
-  with their drift, repeat and opacity and the patterns with their tiers, seasons and statuses (a
+  with their drift, repeat, opacity and sound (one the game could not play refused) and the patterns with their tiers, seasons and statuses (a
   project whose world never rains writing neither key, so a manifest from before 0.12 reads back
   unchanged); sprite sheets and animation sets added, found and interned by name, a sequence
   renamed taking every binding, set preview and weather effect playing it along (a binding naming
@@ -2875,7 +2882,7 @@ a layer written to the project's artifacts folder as a PNG; an atlas chosen from
   written over with the window drawn under the job, and gone from the sheet once there is no snow left in it (steps
   149-152);
   a sound for walking over a material chosen from outside the project, copied in, looping, drawn under the material
-  in the catalogs panel and in the manifest (steps 153-156);
+  in the catalogs panel and in the manifest, and one for a weather effect chosen the same way (steps 153-159);
   then "Save and quit"
   ends the session, writing an edit that only the project held. It requires no
   errors logged; the final frame and exports are kept as test outputs. The script gives the

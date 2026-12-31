@@ -1122,6 +1122,13 @@ void apply_import(App& app, FileAction action, std::string_view stored)
     }
     app.sound_material = level::kNoMaterial;
     break;
+  case FileAction::kWeatherSound:
+    if (app.weather.effect < app.project->weather_effects.size())
+    {
+      app.project->weather_effects[app.weather.effect].sound.assign(stored);
+      app.project_modified = true;
+    }
+    break;
   default:
     break;
   }
@@ -1144,7 +1151,8 @@ void request_import(App& app, FileAction action, const char* path)
   }
   const bool atlas =
     action == FileAction::kAtlasImage or action == FileAction::kSpriteAtlas or action == FileAction::kSpriteSnowMask;
-  const bool audio = action == FileAction::kRegionTrack or action == FileAction::kMaterialSound;
+  const bool audio =
+    action == FileAction::kRegionTrack or action == FileAction::kMaterialSound or action == FileAction::kWeatherSound;
   const project::Folder folder = atlas ? project::Folder::kAtlases
     : audio                            ? project::Folder::kAudio
                                        : project::Folder::kImages;
@@ -2273,6 +2281,23 @@ std::size_t smoke_opaque_pixels(const App& app, level::TileIndex tile)
 
 /// The first scripted step after the version control ones, which a machine without git skips to
 constexpr int kSmokeAfterVersionControl = 108;
+
+/// Chooses the audio file <code>name</code>, made for it outside the project, and answers the prompt with a copy,
+/// which should go to <code>destination</code>
+void copy_in_sound(App& app, FileAction action, const char* name, std::string_view destination)
+{
+  report(app, file::write(name, name, std::strlen(name)));
+  file_action(app, action, name);
+  const PendingImport pending = app.pending_import;
+  app.pending_import = PendingImport{};
+  if (pending.action != action or pending.plan.destination != destination)
+  {
+    report(app, Status::error(format<200>("'%s' was not going to be copied into the project", name)));
+    return;
+  }
+  report(app, project::apply_copy(app.project->root.view(), pending.plan, pending.source.view(), app.memory.frame));
+  apply_import(app, pending.action, pending.plan.destination.view());
+}
 
 /// The id of the "Sounds" node of material <code>id</code> in the catalogs panel, whose window's is <code>window</code>
 ImGuiID material_sounds_id(ImGuiID window, level::MaterialId id)
@@ -7346,26 +7371,10 @@ void smoke(App& app)
     // stored as the project's own
     project::Project& pr = *app.project;
     const level::MaterialId material = project::intern_material(pr, "smoke_gravel");
-    if (const Status s = file::write("smoke_step.ogg", "not really a sound", 18); !s.ok)
-    {
-      report(app, s);
-      break;
-    }
     app.project_modified = false;
     app.sound_material = material;
     app.sound_event = level::MaterialEvent::kWalking;
-    file_action(app, FileAction::kMaterialSound, "smoke_step.ogg");
-    const PendingImport pending = app.pending_import;
-    app.pending_import = PendingImport{};
-    if (
-      pending.action != FileAction::kMaterialSound or
-      pending.plan.destination != std::string_view{"assets/audio/smoke_step.ogg"})
-    {
-      report(app, Status::error("a material's sound from outside the project was not going to be copied into it"));
-      break;
-    }
-    report(app, project::apply_copy(pr.root.view(), pending.plan, pending.source.view(), app.memory.frame));
-    apply_import(app, pending.action, pending.plan.destination.view());
+    copy_in_sound(app, FileAction::kMaterialSound, "smoke_step.ogg", "assets/audio/smoke_step.ogg");
     const level::MaterialSound& walking = level::sound_of(pr.materials[material], level::MaterialEvent::kWalking);
     if (
       walking.sound != std::string_view{"assets/audio/smoke_step.ogg"} or !walking.loop or !app.project_modified or
@@ -7413,6 +7422,48 @@ void smoke(App& app)
       manifest.find("\"assets/audio/smoke_step.ogg\"") == std::string_view::npos)
     {
       report(app, Status::error("the manifest does not say what walking over the material sounds like"));
+    }
+    break;
+  }
+  case 157: {
+    // And a sound for the rain, chosen in the Weather window the same way
+    project::Project& pr = *app.project;
+    const std::size_t rain = project::find_weather_effect(pr, "smoke_rain");
+    if (rain == level::kNoWeatherEffect)
+    {
+      report(app, Status::error("the weather effect to give a sound is gone"));
+      break;
+    }
+    app.weather.effect = rain;
+    app.project_modified = false;
+    copy_in_sound(app, FileAction::kWeatherSound, "smoke_rain.ogg", "assets/audio/smoke_rain.ogg");
+    if (pr.weather_effects[rain].sound != std::string_view{"assets/audio/smoke_rain.ogg"} or !app.project_modified)
+    {
+      report(app, Status::error("the sound chosen for the rain was not given to it"));
+    }
+    ImGui::SetWindowFocus("Weather");
+    break;
+  }
+  case 158:
+    // One frame for the dock to bring the window to the front
+    break;
+  case 159: {
+    if (const ImGuiWindow* win = ImGui::FindWindowByName("Weather"); win == nullptr or !win->Active)
+    {
+      report(app, Status::error("the weather window is not on screen with the sound in it"));
+    }
+    file_action(app, FileAction::kSaveProjectAs, "smoke_project/project.json");
+    memory::Scope scope{app.memory.frame};
+    char* text = nullptr;
+    std::size_t size = 0;
+    if (const Status read = file::read("smoke_project/project.json", app.memory.frame, text, size); !read.ok)
+    {
+      report(app, read);
+      break;
+    }
+    if (std::string_view{text, size}.find("\"assets/audio/smoke_rain.ogg\"") == std::string_view::npos)
+    {
+      report(app, Status::error("the manifest does not say what the rain sounds like"));
     }
     break;
   }
@@ -8304,6 +8355,7 @@ void file_action(App& app, FileAction action, const char* path)
   case FileAction::kSeedImage:
   case FileAction::kRegionTrack:
   case FileAction::kMaterialSound:
+  case FileAction::kWeatherSound:
     // Everything a project needs should live inside its folder, so a file from outside asks first
     // (see import_prompt). One already inside, or with no project to be inside of, is taken as is.
     request_import(app, action, path);

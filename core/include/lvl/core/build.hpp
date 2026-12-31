@@ -17,6 +17,11 @@ namespace lvl
  * rather than beside the other objects, because the block is positional and putting them where they
  * belong by kind would move every byte after them -- so a 0.4 file simply has none.
  *
+ * 0.22 gives a weather effect a sound: an audio file played for as long as it falls, and how loud. It is in the
+ * manifest alone, as the effects are, under an optional "sound_track" key. No level file and no binary block
+ * changed. The version is what keeps an older editor, which would write the manifest back without that key,
+ * from opening such a project.
+ *
  * 0.21 gives a material its sounds: what it sounds like to run into it, to stop on it and to walk and run
  * over it, each an audio file with a volume, a pitch and whether it loops. They are appended to the material
  * in binary, so a 0.20 file's materials have none and leave it to the game, as they did; in JSON they are an
@@ -119,7 +124,7 @@ namespace lvl
  * happening quietly. Every 0.1 file still loads: it carries them, as they all did.
  */
 inline constexpr int kVersionMajor = 0;
-inline constexpr int kVersionMinor = 21;
+inline constexpr int kVersionMinor = 22;
 inline constexpr int kVersionPatch = 0;
 
 /// Packed version number: <code>major * 10000 + minor * 100 + patch</code>

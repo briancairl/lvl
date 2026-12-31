@@ -1921,6 +1921,8 @@ TEST(Weather, TheManifestCarriesTheEffectsAndThePatternsTiers)
     p.weather_effects[rain].drift_y = 420.0F;
     p.weather_effects[rain].opacity = 0.75F;
     p.weather_effects[rain].fps = 10.0F;
+    p.weather_effects[rain].sound = "assets/audio/rain_heavy.ogg";
+    p.weather_effects[rain].sound_level = 0.5F;
     // An underlay, which is what gft has never managed to draw: its four underlay names name nothing
     const std::size_t splash = project::add_weather_effect(p, "rain_impact");
     ASSERT_NE(splash, level::kNoWeatherEffect);
@@ -1952,9 +1954,12 @@ TEST(Weather, TheManifestCarriesTheEffectsAndThePatternsTiers)
     EXPECT_FLOAT_EQ(p.weather_effects[rain].drift_y, 420.0F);
     EXPECT_FLOAT_EQ(p.weather_effects[rain].opacity, 0.75F);
     EXPECT_FLOAT_EQ(p.weather_effects[rain].fps, 10.0F);
+    EXPECT_EQ(p.weather_effects[rain].sound, std::string_view{"assets/audio/rain_heavy.ogg"});
+    EXPECT_FLOAT_EQ(p.weather_effects[rain].sound_level, 0.5F);
     const std::size_t splash = project::find_weather_effect(p, "rain_impact");
     ASSERT_NE(splash, level::kNoWeatherEffect);
     EXPECT_EQ(p.weather_effects[splash].layer, level::WeatherLayer::kUnderlay);
+    EXPECT_TRUE(p.weather_effects[splash].sound.empty());
 
     ASSERT_EQ(p.weather_patterns.size(), 1U);
     ASSERT_EQ(p.weather_tiers.size(), 2U);
@@ -1970,6 +1975,32 @@ TEST(Weather, TheManifestCarriesTheEffectsAndThePatternsTiers)
     // The all-year tier carries no season, which is how "every season" is said once
     EXPECT_TRUE(p.weather_tiers[1].season.empty());
   }
+}
+
+TEST(Weather, ASoundThatTheGameCouldNotPlayIsRefused)
+{
+  const std::string root = temp_dir("lvl-weather-sound");
+  const auto load_with = [&root](const std::string& track, project::Project& p, Fixture& f) {
+    write_text_file(
+      root + "/project.json",
+      R"({"format": "lvl-project", "version": 100, "name": "world", "semantics": [], "materials": [],
+          "seasons": [{"name": "default"}], "tilesets": [], "rules": [], "levels": [],
+          "weather_effects": [{"name": "rain", "sound_track": )" +
+        track + "}]}");
+    return project::load_project((root + "/project.json").c_str(), p, f.ctx);
+  };
+  for (const char* track : {R"("a.ogg")", R"({"level": 0.5})", R"({"track": "a.ogg", "level": 1.5})"})
+  {
+    Fixture f;
+    project::Project p{f.project_arena};
+    EXPECT_FALSE(load_with(track, p, f).ok) << track;
+  }
+  Fixture f;
+  project::Project p{f.project_arena};
+  const Status status = load_with(R"({"track": "a.ogg"})", p, f);
+  ASSERT_TRUE(status.ok) << status.message.c_str();
+  EXPECT_EQ(p.weather_effects[0].sound, std::string_view{"a.ogg"});
+  EXPECT_FLOAT_EQ(p.weather_effects[0].sound_level, 1.0F);
 }
 
 TEST(Weather, AManifestWithNoWeatherReadsBackWithNone)
