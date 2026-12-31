@@ -17,6 +17,12 @@ namespace lvl
  * rather than beside the other objects, because the block is positional and putting them where they
  * belong by kind would move every byte after them -- so a 0.4 file simply has none.
  *
+ * 0.25 says what snow does: a weather effect whether it is any, and a season how warm it is as that on the ground
+ * melts. The effects are in the manifest alone, as an optional "snow" key there that is left out where it is none. One
+ * in an older file has no way to say, and is taken for it if it is called something with "snow" in it. A season's is
+ * appended to it in binary and a "thaw_above" key in JSON, and an older file's have the default, which is what the
+ * game had for all of them.
+ *
  * 0.24 gives a portal the place whoever comes out of it is put, as a way off its middle, and the door that has
  * to be open for it to be gone into. They are the last fields of a portal's binary record, and an
  * "arrival_offset" and a "door" in JSON that are left out where it is the middle and where there is none, which
@@ -133,7 +139,7 @@ namespace lvl
  * happening quietly. Every 0.1 file still loads: it carries them, as they all did.
  */
 inline constexpr int kVersionMajor = 0;
-inline constexpr int kVersionMinor = 24;
+inline constexpr int kVersionMinor = 25;
 inline constexpr int kVersionPatch = 0;
 
 /// Packed version number: <code>major * 10000 + minor * 100 + patch</code>

@@ -2049,6 +2049,49 @@ TEST(Weather, ASoundThatTheGameCouldNotPlayIsRefused)
   EXPECT_FLOAT_EQ(p.weather_effects[0].sound_level, 1.0F);
 }
 
+TEST(Weather, WhatIsSnowIsKeptAndAnOlderProjectGoesByTheName)
+{
+  const std::string root = temp_dir("lvl-weather-snow");
+  const std::string manifest = root + "/project.json";
+  {
+    Fixture f;
+    project::Project p{f.project_arena};
+    project::create_default(p, "world", root);
+    // A new one starts as what it is called, and is what it is told to be from there
+    const std::size_t rain = project::add_weather_effect(p, "rain");
+    const std::size_t flurry = project::add_weather_effect(p, "Light_Snow");
+    const std::size_t sleet = project::add_weather_effect(p, "snowless");
+    EXPECT_FALSE(p.weather_effects[rain].snow);
+    EXPECT_TRUE(p.weather_effects[flurry].snow);
+    p.weather_effects[sleet].snow = false;
+    p.seasons[0].snow_below = -1.0F;
+    p.seasons[0].thaw_above = 7.0F;
+    ASSERT_TRUE(project::save_project(manifest.c_str(), p, f.ctx).ok);
+  }
+  std::ifstream in{manifest};
+  std::string text{std::istreambuf_iterator<char>{in}, std::istreambuf_iterator<char>{}};
+  const auto load_with = [&](bool rain, bool flurry, bool sleet) {
+    Fixture f;
+    project::Project p{f.project_arena};
+    ASSERT_TRUE(project::load_project(manifest.c_str(), p, f.ctx).ok);
+    ASSERT_EQ(p.weather_effects.size(), 3UL);
+    EXPECT_EQ(p.weather_effects[0].snow, rain);
+    EXPECT_EQ(p.weather_effects[1].snow, flurry);
+    EXPECT_EQ(p.weather_effects[2].snow, sleet);
+    EXPECT_FLOAT_EQ(p.seasons[0].snow_below, -1.0F);
+    EXPECT_FLOAT_EQ(p.seasons[0].thaw_above, 7.0F);
+  };
+  load_with(false, true, false);
+
+  // Written before it could be said
+  const std::string now = "\"version\": " + std::to_string(kVersion);
+  const auto at = text.find(now);
+  ASSERT_NE(at, std::string::npos);
+  text.replace(at, now.size(), "\"version\": 2400");
+  write_text_file(manifest, text);
+  load_with(false, true, true);
+}
+
 TEST(Weather, AManifestWithNoWeatherReadsBackWithNone)
 {
   const std::string root = temp_dir("lvl-weather-absent");

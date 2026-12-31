@@ -233,8 +233,11 @@ struct Season
   float humidity = 0.5F;
   /// Mean wind speed, m/s
   float wind = 3.0F;
-  /// Precipitation falls as snow below this temperature
+  /// Snow that falls lies on the ground below this temperature, degrees C. Above it, it goes into it as rain does
   float snow_below = 0.0F;
+  /// Snow on the ground melts as fast as it ever does from this temperature up, and slower the colder it is, down to
+  /// <code>snow_below</code>
+  float thaw_above = 12.0F;
   /// Color tint multiplied over the map when previewing this season
   Color tint = {255, 255, 255, 255};
 };
@@ -303,6 +306,11 @@ template <typename S> void serialize(S& s, Season& v)
   s.value4b(v.wind);
   s.value4b(v.snow_below);
   s.object(v.tint);
+  // Appended in 0.25: before it, it was up to the game, which had it be the same
+  if (binary::has_version(s, 2500))
+  {
+    s.value4b(v.thaw_above);
+  }
 }
 
 }  // namespace lvl::level

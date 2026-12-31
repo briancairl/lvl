@@ -36,8 +36,9 @@ portal and a spawn marker, the tileset palette and tile metadata with seasonal v
   sounds like, and what a weapon sounds like used on it; and what each weather effect sounds like while it falls.
 - **Tile metadata**: semantic type, material, collision quadrants and flags, free-form properties.
 - **Seasons**: a level has one or more seasons with climate (duration, temperature, precipitation,
-  humidity, wind, snow line, tint). Tiles can name a **seasonal alternate tile and material** per
-  season. The view, collision/material derivation and exports all follow the selected season.
+  humidity, wind, tint, how cold it has to be for snow to lie and how warm for it to thaw). Tiles can
+  name a **seasonal alternate tile and material** per season. The view, collision/material derivation
+  and exports all follow the selected season.
 - **Heightmaps** from up to eight layered noise generators (Perlin fBm, ridged, billow; add,
   multiply, max, min), optionally blended with a loaded **seed image**, plus island falloff and
   shaping.

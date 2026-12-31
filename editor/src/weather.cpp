@@ -139,6 +139,10 @@ bool effect_fields(App& app, WeatherEffect& e)
   ImGui::SetItemTooltip("A rain sheet is 32x128 pixels and a screen is not, so covering one means repeating\n"
                         "the other. Rain repeats both ways; a band of fog spans the width at one height.");
 
+  changed |= ImGui::Checkbox("Snow", &e.snow);
+  ImGui::SetItemTooltip("Where this falls and it is colder than the season's \"Snow below\", it lies on the ground,\n"
+                        "until it melts. Anything else goes straight into the ground, however cold it is.");
+
   changed |= ImGui::DragFloat("Frames a second", &e.fps, 0.1F, 0.0F, 60.0F, "%.1f");
   ImGui::SetItemTooltip("0 holds it on frame 0, which is the still the sequence starts from");
   changed |= ImGui::DragFloat("Drift across (px/s)", &e.drift_x, 1.0F, -2000.0F, 2000.0F, "%.0f");

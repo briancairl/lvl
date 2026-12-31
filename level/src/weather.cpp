@@ -20,6 +20,14 @@ bool operator==(const WeatherStatuses& lhs, const WeatherStatuses& rhs)
     lhs.poisoned == rhs.poisoned;
 }
 
+bool is_named_for_snow(std::string_view name)
+{
+  constexpr std::string_view kSnow{"snow"};
+  return std::search(name.begin(), name.end(), kSnow.begin(), kSnow.end(), [](char a, char b) {
+           return ((a >= 'A' and a <= 'Z') ? static_cast<char>(a - 'A' + 'a') : a) == b;
+         }) != name.end();
+}
+
 std::size_t find_effect(const WeatherEffects& effects, std::string_view name)
 {
   for (std::size_t i = 0; i < effects.size(); ++i)

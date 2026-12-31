@@ -1083,6 +1083,7 @@ std::size_t add_weather_effect(Project& project, std::string_view name)
   }
   level::WeatherEffect added;
   added.name.assign(name);
+  added.snow = level::is_named_for_snow(name);
   project.weather_effects.push_back(added);
   return project.weather_effects.size() - 1;
 }

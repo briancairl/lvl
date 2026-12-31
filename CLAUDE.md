@@ -1949,6 +1949,18 @@ that name. The effect is what has it, not the tier, so a light and a heavy rain 
 as they are two sheets. It is chosen in the Weather window through the same field a material's sounds are
 (`audio_file_field`).
 
+**An effect says whether it is snow** (`WeatherEffect::snow`, "Snow" in the Weather window), and only snow ever lies on
+the ground in gft: rain goes straight into it, however cold it is. It is an optional `"snow"` in JSON, left out where
+it is none. What a tier has falling is what counts, or its underlay where it has nothing falling. A project from
+before 0.25 could not say, so an effect in one is snow if it is called something with "snow" in it
+(`level::is_named_for_snow`), and gft reads such a project the same way. A new effect starts as what its name says.
+
+**How cold that takes is the season's**: `Season::snow_below`, under which snow that falls lies, and
+`Season::thaw_above`, from which what lies melts as fast as it ever does; between the two it is the faster the warmer
+it is. Both are degrees C, as `temperature` is, which is only the mean: gft's days go some 7 degrees above and below
+it. The seasons panel keeps the one from going under the other. In binary `thaw_above` is behind
+`binary::has_version(s, 2500)`. Neither changes anything in lvl.
+
 ### How finely the game simulates its weather
 
 gft works its weather out on a grid of its own, coarser than the map. **`Settings::weather_cell` is
