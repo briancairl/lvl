@@ -19,7 +19,7 @@
  *     assets/
  *       atlases/               tileset atlas images, copied in on import
  *       images/                heightmap seed images and layer image imports
- *       audio/                 the tracks and sounds regions and materials name, copied in on import
+ *       audio/                 what regions, materials and weather sound like, copied in on import
  *     artifacts/               PNG exports: the full map, the mini-preview, layer images
  *     sectors/                 levels cut into sectors for the game to stream, a folder per level
  * </pre>
@@ -84,7 +84,7 @@ enum class Folder : std::uint8_t
   kPaths,
   kAtlases,
   kImages,
-  /// Ambient audio a region's tracks name, copied in on import like an atlas
+  /// What regions, materials and weather effects sound like, copied in on import like an atlas
   kAudio,
   kArtifacts,
   /// Levels cut into sectors for a game to stream, a folder each: made from levels/, never read back

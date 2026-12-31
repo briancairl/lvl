@@ -149,6 +149,34 @@ bool effect_fields(App& app, WeatherEffect& e)
   changed |= ImGui::DragInt("Gap across (px)", &e.spacing_x, 1.0F, 0, 4096);
   changed |= ImGui::DragInt("Gap down (px)", &e.spacing_y, 1.0F, 0, 4096);
   ImGui::SetItemTooltip("Gaps between repeats, so a sparse effect need not be a sparse sheet");
+
+  ImGui::PushID("sound");
+  switch (audio_file_field(app, e.sound, "(the game's)..."))
+  {
+  case AudioRequest::kNone:
+    break;
+  case AudioRequest::kChoose:
+    // The effect it is for is the selected one, which stays so while the dialog and the prompt are up
+    open_file_dialog(app, FileAction::kWeatherSound);
+    break;
+  case AudioRequest::kCopyIn:
+    copy_asset_into_project(app, FileAction::kWeatherSound, e.sound.view());
+    break;
+  case AudioRequest::kClear:
+    e.sound.clear();
+    e.sound_level = 1.0F;
+    changed = true;
+    break;
+  }
+  ImGui::SameLine();
+  ImGui::TextUnformatted("Sound");
+  ImGui::SetItemTooltip("Played over and over for as long as this falls. With none, the game plays what it has for\n"
+                        "an overlay of this name, if anything.");
+  if (!e.sound.empty())
+  {
+    changed |= ImGui::SliderFloat("Sound level", &e.sound_level, 0.0F, 1.0F, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+  }
+  ImGui::PopID();
   return changed;
 }
 
@@ -180,7 +208,8 @@ void effects_section(App& app)
   info_button(
     "effects",
     "A weather effect is one sprite sequence tiled across the whole view -- rain, snow, the splashes they make "
-    "-- drifting at a speed, at an opacity and a rate. It is drawn over everything, or on the ground under the "
+    "-- drifting at a speed, at an opacity and a rate, and what it sounds like. It is drawn over everything, or on the "
+    "ground under the "
     "objects. \"Preview it over the map\" shows it in the viewport, at the scale it is seen at.");
 
   if (p.weather_effects.empty())

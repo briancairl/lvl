@@ -1104,6 +1104,8 @@ enum class FileAction : std::uint8_t
   kRegionTrack,
   /// What one event sounds like on a material (assets/audio), imported the same way
   kMaterialSound,
+  /// What a weather effect sounds like while it falls (assets/audio), imported the same way
+  kWeatherSound,
   kLoadWfc,
   kSaveWfc,
   kLoadScatter,

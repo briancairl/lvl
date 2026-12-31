@@ -112,6 +112,10 @@ struct WeatherEffect
   /// Gaps left between repeats, in pixels, so a sparse effect need not be a sparse sheet
   int spacing_x = 0;
   int spacing_y = 0;
+  /// Project-relative path of the audio played for as long as it falls; empty leaves it to the game
+  Path sound;
+  /// How loud that is, in [0, 1], as a region's tracks are
+  float sound_level = 1.0F;
 };
 
 using WeatherEffects = memory::Vector<WeatherEffect>;

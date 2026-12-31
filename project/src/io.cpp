@@ -165,6 +165,14 @@ void save_weather(Json& j, const Project& project)
         o["spacing_x"] = Json(e.spacing_x);
         o["spacing_y"] = Json(e.spacing_y);
       }
+      if (!e.sound.empty())
+      {
+        // As gft has it in its own overlays, one of which an effect becomes
+        Json track = Json::object();
+        json::write(track, "track", e.sound);
+        json::write(track, "level", e.sound_level);
+        o["sound_track"] = std::move(track);
+      }
       effects.push_back(std::move(o));
     }
     j["weather_effects"] = std::move(effects);
@@ -241,6 +249,19 @@ bool load_weather_effect(json::Reader& r, const Json& o, level::WeatherEffect& e
   r.get_optional(o, "tint", e.tint);
   r.get_optional(o, "spacing_x", e.spacing_x);
   r.get_optional(o, "spacing_y", e.spacing_y);
+  if (const auto track = o.find("sound_track"); r.ok() and track != o.end())
+  {
+    if (!r.object(*track, "sound_track") or !r.get(*track, "track", e.sound))
+    {
+      return false;
+    }
+    r.get_optional(*track, "level", e.sound_level);
+    if (r.ok() and !(e.sound_level >= 0.0F and e.sound_level <= 1.0F))
+    {
+      return r.fail(
+        "the sound of weather effect '%s' has a level of %g, which must be from 0 to 1", e.name.c_str(), e.sound_level);
+    }
+  }
   return r.ok();
 }
 

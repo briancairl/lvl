@@ -200,6 +200,8 @@ Setup setup(const App& app, FileAction action)
     return Setup{.title = "Choose ambient track", .filters = kAudioFilters, .folder = project::Folder::kAudio};
   case FileAction::kMaterialSound:
     return Setup{.title = "Choose material sound", .filters = kAudioFilters, .folder = project::Folder::kAudio};
+  case FileAction::kWeatherSound:
+    return Setup{.title = "Choose weather sound", .filters = kAudioFilters, .folder = project::Folder::kAudio};
   case FileAction::kLoadWfc:
     return Setup{.title = "Import WFC rules", .filters = kDataFilters, .folder = project::Folder::kRules};
   case FileAction::kSaveWfc:
