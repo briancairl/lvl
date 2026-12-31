@@ -68,6 +68,7 @@ void apply(App& app, const PendingDelete& d)
     project::remove_semantic(pr, lv, static_cast<SemanticId>(d.index));
     app.paint.semantic = remap(app.paint.semantic, static_cast<std::uint16_t>(d.index));
     app.undo.clear();
+    shared_data_modified(app);
     break;
   case DeleteKind::kMaterial:
     if (d.index == 0 or d.index >= pr.materials.size())
@@ -77,6 +78,7 @@ void apply(App& app, const PendingDelete& d)
     project::remove_material(pr, lv, static_cast<MaterialId>(d.index));
     app.paint.material = remap(app.paint.material, static_cast<std::uint16_t>(d.index));
     app.undo.clear();
+    shared_data_modified(app);
     break;
   case DeleteKind::kSeason:
     if (d.index >= pr.seasons.size() or pr.seasons.size() <= 1)
@@ -85,6 +87,7 @@ void apply(App& app, const PendingDelete& d)
     }
     project::remove_season(pr, static_cast<SeasonId>(d.index));
     app.view.season = 0;
+    shared_data_modified(app);
     break;
   case DeleteKind::kTerrain:
     if (d.index >= rule_set(app).auto_tiles.terrains.size())
@@ -93,6 +96,7 @@ void apply(App& app, const PendingDelete& d)
     }
     remove_terrain(rule_set(app).auto_tiles, static_cast<TerrainId>(d.index));
     app.terrain = 0;
+    shared_data_modified(app);
     break;
   case DeleteKind::kStepTerrain:
     if (d.index >= rule_set(app).steps.terrains.size())
@@ -101,6 +105,7 @@ void apply(App& app, const PendingDelete& d)
     }
     remove_step_terrain(rule_set(app).steps, static_cast<StepTerrainId>(d.index));
     app.step_terrain = 0;
+    shared_data_modified(app);
     break;
   case DeleteKind::kLevelMember:
     if (d.index >= pr.levels.size())
@@ -294,6 +299,7 @@ void apply(App& app, const PendingDelete& d)
     }
     pr.tilesets[d.owner].properties.erase(
       pr.tilesets[d.owner].properties.begin() + static_cast<std::ptrdiff_t>(d.index));
+    shared_data_modified(app);
     break;
   }
   LVL_LOG_INFO() << "Deleted " << d.what;

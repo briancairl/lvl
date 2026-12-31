@@ -246,7 +246,7 @@ void wfc_section(App& app)
   if (ImGui::SmallButton("Learn rules from target layer"))
   {
     learn(rule_set(app).wfc, plane<TileGrid>(lv.layers[target]));
-    app.modified = true;
+    shared_data_modified(app);
   }
   ImGui::SeparatorText("Constraints from layers");
   ImGui::Checkbox("Height bands", &g.wfc_use_height);
@@ -400,7 +400,7 @@ void fill_weights_section(App& app, const memory::Vector<TileRef>& tiles, const 
     if (ImGui::DragFloat("##weight", &weight, 0.05F, 0.0F, 1000.0F, "%.2f") and tiles[i].tile < ts.tiles.size())
     {
       ts.tiles[tiles[i].tile].scatter_weight = std::max(weight, 0.0F);
-      app.modified = true;
+      shared_data_modified(app);
     }
     ImGui::PopID();
   }

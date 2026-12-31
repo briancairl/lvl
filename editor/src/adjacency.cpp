@@ -139,7 +139,7 @@ void palette_layout_section(App& app)
       const std::size_t pairs = constrain_from_layout(rules, layout, mode, app.memory.frame);
       LVL_LOG_INFO_FMT(
         "Adjacency rules: %zu neighbor pair(s) from a %d x %d palette layout", pairs, bounds.width, bounds.height);
-      app.modified = true;
+      shared_data_modified(app);
     }
   }
   ImGui::SameLine();
@@ -198,7 +198,7 @@ void batch_constraints_section(App& app)
   {
     const std::size_t edited = apply_edit(rules, edit, tiles.data(), tiles.size());
     LVL_LOG_INFO() << "Batch constraints applied to " << edited << " rule tiles";
-    app.modified = true;
+    shared_data_modified(app);
   }
 }
 
@@ -206,7 +206,10 @@ void batch_constraints_section(App& app)
 /// The rule set's name and its file, which carries both kinds of rules
 void rules_header(App& app)
 {
-  input_text("Rule set", rule_set(app).wfc.name);
+  if (input_text("Rule set", rule_set(app).wfc.name))
+  {
+    shared_data_modified(app);
+  }
   if (ImGui::SmallButton("Import..."))
   {
     open_file_dialog(app, FileAction::kLoadWfc);
@@ -693,7 +696,10 @@ void auto_tile_body(App& app)
   if (rule_set(app).auto_tiles.terrains.empty())
   {
     ImGui::TextDisabled("No terrains yet.");
-    app.modified |= changed;
+    if (changed)
+    {
+      shared_data_modified(app);
+    }
     return;
   }
   AutoTerrain& terrain = rule_set(app).auto_tiles.terrains[app.terrain];
@@ -740,7 +746,10 @@ void auto_tile_body(App& app)
     changed |= pattern_slot(app, terrain, masks[i], kSlot);
   }
   ImGui::EndChild();
-  app.modified |= changed;
+  if (changed)
+  {
+    shared_data_modified(app);
+  }
 }
 
 // -------------------------------------------------------------------------------------------------
@@ -918,7 +927,10 @@ void steps_body(App& app)
   if (rule_set(app).steps.terrains.empty())
   {
     ImGui::TextDisabled("No terrains yet.");
-    app.modified |= changed;
+    if (changed)
+    {
+      shared_data_modified(app);
+    }
     return;
   }
   StepTerrain& terrain = rule_set(app).steps.terrains[app.step_terrain];
@@ -1013,7 +1025,10 @@ void steps_body(App& app)
     }
   }
   ImGui::EndChild();
-  app.modified |= changed;
+  if (changed)
+  {
+    shared_data_modified(app);
+  }
 }
 
 void adjacency_body(App& app)
@@ -1025,7 +1040,10 @@ void adjacency_body(App& app)
   if (rules.tiles.empty())
   {
     ImGui::TextDisabled("No rule tiles yet: add palette tiles, or learn them from a tile layer (Generate > WFC).");
-    app.modified |= changed;
+    if (changed)
+    {
+      shared_data_modified(app);
+    }
     return;
   }
   app.wfc_tile = std::min<WfcTileId>(app.wfc_tile, static_cast<WfcTileId>(rules.tiles.size() - 1));
@@ -1049,7 +1067,7 @@ void adjacency_body(App& app)
   {
     remove_tile(rules, app.wfc_tile);
     app.wfc_tile = 0;
-    app.modified = true;
+    shared_data_modified(app);
     ImGui::EndGroup();
     return;
   }
@@ -1082,7 +1100,10 @@ void adjacency_body(App& app)
     }
     changed |= neighbor_row(app, a, d);
   }
-  app.modified |= changed;
+  if (changed)
+  {
+    shared_data_modified(app);
+  }
 }
 
 }  // namespace

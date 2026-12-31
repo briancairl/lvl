@@ -1370,6 +1370,7 @@ struct App
   {
     std::size_t tilesets = 0;
     std::size_t semantics = 0;
+    std::size_t materials = 0;
     std::size_t assets = 0;
     /// Ambient tracks a region held, for the step that checks deleting it took them with it
     std::size_t tracks = 0;
@@ -1473,6 +1474,15 @@ void request_switch(App& app, std::size_t index);
 
 /// Saves the level (asking where if it has no path yet), then switches if that succeeds
 void save_and_switch(App& app);
+
+/**
+ * @brief Marks something that the levels of a project share as changed: a tileset, a rule set, a season or an entry
+ * of a catalog
+ *
+ * The manifest is what holds them, so it has to be written. The open level is marked too: where there is no project
+ * folder its file is what carries them, and saving that is then all there is to do.
+ */
+void shared_data_modified(App& app);
 
 /// Marks every overlay (and the minimap) as needing an update
 void invalidate_view(App& app);

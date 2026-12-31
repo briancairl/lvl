@@ -1652,7 +1652,7 @@ void tilesets_panel(App& app)
   if (ImGui::Button("New tileset") and pr.tilesets.size() < kMaxTileSets)
   {
     app.tileset = project::add_tileset(pr, format<64>("tileset_%zu", pr.tilesets.size()));
-    app.modified = true;
+    shared_data_modified(app);
   }
   ImGui::SameLine();
   if (ImGui::Button("Import..."))
@@ -1680,7 +1680,7 @@ void tilesets_panel(App& app)
       // The tilesets after it were renumbered, so the index the chosen group holds means nothing now
       app.group = GroupSelection{};
       app.undo.clear();
-      app.modified = true;
+      shared_data_modified(app);
       reload_atlases(app);
     }
   }
@@ -1747,7 +1747,7 @@ void tilesets_panel(App& app)
         render::average_tile_colors(ts, app.assets.images[app.tileset], app.assets.tile_colors[app.tileset]);
       }
       invalidate_view(app);
-      app.modified = true;
+      shared_data_modified(app);
     }
     const Extents grid = slice_grid(ts.slice, ts.image_width, ts.image_height);
     ImGui::TextDisabled(
@@ -2285,7 +2285,7 @@ void batch_edit_section(App& app, TileSet& ts)
     const auto tiles = selected_tiles(app, app.memory.frame);
     const std::size_t edited = apply_edit(ts, edit, tiles.data(), tiles.size());
     LVL_LOG_INFO() << "Batch edit applied to " << edited << " tiles of '" << ts.name.view() << '\'';
-    app.modified = true;
+    shared_data_modified(app);
     invalidate_view(app);
   }
 }
@@ -2448,7 +2448,7 @@ void tile_meta_panel(App& app)
   batch_edit_section(app, ts);
   if (changed)
   {
-    app.modified = true;
+    shared_data_modified(app);
     invalidate_view(app);
   }
   ImGui::End();
@@ -2665,6 +2665,9 @@ void catalogs_panel(App& app)
       changed = true;
     }
   }
+  // What is above is the level's own, and what is below is the project's
+  app.modified |= changed;
+  changed = false;
   if (ImGui::CollapsingHeader("Seasons", ImGuiTreeNodeFlags_DefaultOpen))
   {
     std::uint32_t year = 0;
@@ -2827,7 +2830,10 @@ void catalogs_panel(App& app)
       changed = true;
     }
   }
-  app.modified |= changed;
+  if (changed)
+  {
+    shared_data_modified(app);
+  }
   ImGui::End();
 }
 
