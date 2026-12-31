@@ -448,7 +448,8 @@ TEST(Index, ValidatesAPortalLinkWithoutLoadingTheTargetLevel)
       .ok);
 
   EXPECT_EQ(project::portal_link(p, "cave", "exit"), project::LinkState::kResolved);
-  EXPECT_EQ(project::portal_link(p, "cave", ""), project::LinkState::kResolved);
+  EXPECT_EQ(project::portal_link(p, "cave", ""), project::LinkState::kNoPortal);
+  EXPECT_EQ(project::portal_link(p, "attic", ""), project::LinkState::kUnknownLevel);
   EXPECT_EQ(project::portal_link(p, "cave", "front_door"), project::LinkState::kUnknownPortal);
   EXPECT_EQ(project::portal_link(p, "attic", "exit"), project::LinkState::kUnknownLevel);
   EXPECT_EQ(project::portal_link(p, "", "anywhere"), project::LinkState::kSelf);

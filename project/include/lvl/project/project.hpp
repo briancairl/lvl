@@ -696,6 +696,8 @@ enum class LinkState : std::uint8_t
   kUnknownLevel,
   /// The level is a member, but holds no portal of that name
   kUnknownPortal,
+  /// The level is a member, but which of its portals is not said, and so the game has nowhere to go
+  kNoPortal,
 };
 
 [[nodiscard]] LinkState portal_link(const Project& project, std::string_view level, std::string_view portal);

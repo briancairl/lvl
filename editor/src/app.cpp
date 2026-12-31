@@ -3399,10 +3399,23 @@ void smoke(App& app)
     {
       report(app, Status::error("the other member has no portal names in the index"));
     }
+    // With the level chosen and not the portal it leads nowhere in the game, and says so
+    if (
+      portal_link_of(app, portal) != project::LinkState::kNoPortal or
+      *link_message(project::LinkState::kNoPortal, portal) == '\0')
+    {
+      report(app, Status::error("a portal naming a level and none of its portals was not reported"));
+    }
     portal.target_portal = project::portals_of(pr, pr.levels[other])[0];
     if (portal_link_of(app, portal) != project::LinkState::kResolved)
     {
       report(app, Status::error("a portal into a sibling level did not resolve from the index"));
+    }
+    // Choosing the level, as the panel does, chooses its portal too where there is only the one
+    aim_portal(pr, pr.levels[other], portal);
+    if (portal.target_level != target or portal.target_portal.empty() != (pr.levels[other].portal_count != 1))
+    {
+      report(app, Status::error("choosing a portal's level did not choose the only portal there"));
     }
     app.pending_delete =
       PendingDelete{.kind = DeleteKind::kObject, .entity = door, .what = "portal", .confirmed = true};
