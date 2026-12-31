@@ -23,6 +23,7 @@
 #pragma once
 
 // C++ Standard Library
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -192,7 +193,7 @@ struct GameObject
   Text material;
   /// A marker name or type it is moved to when the game starts, in place of its own position
   Text spawn;
-  /// A static's text when looked at
+  /// A static's floating text, shown above it while the player is near; empty for none
   Text description;
   /// A static's starting activity, one of <code>kActivityNames</code>; empty for gft's own default
   Text action;
@@ -251,6 +252,70 @@ using GameObjects = memory::Vector<GameObject>;
  * viewport shows, so a game drawing the same light has to work it out the same way to look the same.
  */
 [[nodiscard]] float light_flicker(float flicker, std::uint32_t seed, double seconds);
+
+/**
+ * @name The floating text of a static
+ *
+ * What <code>GameObject::description</code> says is shown by gft in a box that floats above the static
+ * while the player is beside it and facing it. The player scrolls it a line at a time. The text is all there is to
+ * configure: the rest is the game's own (HandleHoveringDescriptions and AddTextBox in its system/ui.cpp),
+ * and is here so that the map can show the same box. All of it is in world pixels.
+ * @{
+ */
+inline constexpr float kFloatingTextWidth = 64.0F;
+inline constexpr float kFloatingTextHeight = 32.0F;
+/// From where the static stands up to the bottom of the box
+inline constexpr float kFloatingTextRise = 16.0F;
+/// The zoom the game starts at. Its letters are as big on the screen at any, so this is what sizes them here
+inline constexpr float kFloatingTextZoom = 4.0F;
+/// From one line to the next: letters 20 high and 1 between lines
+inline constexpr float kFloatingTextLine = 21.0F / kFloatingTextZoom;
+/// From one letter to the next, which is the same for all: 40 of the 84 a letter is high in the font's sheet
+inline constexpr float kFloatingTextAdvance = 20.0F * 40.0F / 84.0F / kFloatingTextZoom;
+/** @} */
+
+/**
+ * @brief Where the first character is that the game has no letter for, or npos if it can draw them all
+ *
+ * Its font is printable ASCII, and it looks a letter up without checking there is one: anything else but a
+ * line break has it read what is not there.
+ */
+[[nodiscard]] std::size_t find_undrawable(std::string_view text);
+
+/**
+ * @brief Calls <code>place(word, x, y)</code> for each word of a floating text, broken into lines as the game does
+ *
+ * <code>x</code> and <code>y</code> are the word's top left corner, from that of the box. Lines past the bottom of the
+ * box are placed too, since the game draws them.
+ */
+template <typename PlaceT> void lay_out_floating_text(std::string_view text, PlaceT&& place)
+{
+  constexpr float kLeft = 1.0F / kFloatingTextZoom;
+  float x = kLeft;
+  float y = 0.0F;
+  for (std::size_t at = 0; at <= text.size();)
+  {
+    const std::size_t end = std::min(text.find_first_of(" \n", at), text.size());
+    const std::string_view word = text.substr(at, end - at);
+    const float width = static_cast<float>(word.size()) * kFloatingTextAdvance;
+    if (at > 0 and x + width > kFloatingTextWidth)
+    {
+      x = kLeft;
+      y += kFloatingTextLine;
+    }
+    if (!word.empty())
+    {
+      place(word, x, y);
+    }
+    x += width + kFloatingTextAdvance;
+    if (end < text.size() and text[end] == '\n')
+    {
+      x = kLeft;
+      y += kFloatingTextLine;
+    }
+    at = end + 1;
+  }
+}
 
 /// Puts <code>child</code> in slot <code>slot</code> of <code>object</code>, moving later ones along (past the end
 /// appends); false if there is no room

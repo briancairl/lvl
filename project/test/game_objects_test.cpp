@@ -296,6 +296,16 @@ TEST(GameObjects, SaysWhatIsWrong)
   p.game_objects[bow].type = "Blunderbuss";
   EXPECT_NE(project::check_game_object(p, bow).view().find("Blunderbuss"), std::string_view::npos);
 
+  // Text the game's font cannot draw, which only a static shows
+  const std::size_t sign = add(p, GameObjectKind::kStatic, "sign", "Basic");
+  p.game_objects[sign].description = "To those reading:\n\nExpect nothing ~ {really}.";
+  EXPECT_TRUE(project::check_game_object(p, sign).empty()) << project::check_game_object(p, sign);
+  p.game_objects[sign].description = "The caf\xC3\xA9 is shut";
+  EXPECT_NE(project::check_game_object(p, sign).view().find("'\xC3\xA9'"), std::string_view::npos);
+  p.game_objects[sign].description = "a\tb";
+  EXPECT_NE(project::check_game_object(p, sign).view().find("tab"), std::string_view::npos);
+  p.game_objects[sign].description = {};
+
   // Two that carry each other, which only a file can say, must not hang anything
   const std::size_t x = add(p, GameObjectKind::kObject, "x", "RangedWeapon1Ammo");
   const std::size_t y = add(p, GameObjectKind::kObject, "y", "RangedWeapon1Ammo");

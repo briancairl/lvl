@@ -2462,6 +2462,54 @@ TEST_F(LevelModel, TheActionVocabularyMatchesGfts)
   EXPECT_FALSE(known_binding(set, set.bindings[0]));
 }
 
+TEST(FloatingText, BreaksLinesWhereTheGameDoes)
+{
+  struct Placed
+  {
+    std::string_view word;
+    float x;
+    int line;
+  };
+  const auto lay_out = [](std::string_view text) {
+    std::vector<Placed> out;
+    lay_out_floating_text(text, [&out](std::string_view word, float x, float y) {
+      out.push_back(Placed{word, x, static_cast<int>(std::lround(y / kFloatingTextLine))});
+    });
+    return out;
+  };
+  EXPECT_TRUE(lay_out("").empty());
+
+  // A blank line is one, and 26 letters fit on a line: "Beyond this door is another" is 27
+  const auto door = lay_out("To those reading:\n\nBeyond this door is another level.");
+  ASSERT_EQ(door.size(), 9U);
+  EXPECT_EQ(door[2].word, "reading:");
+  EXPECT_EQ(door[2].line, 0);
+  EXPECT_EQ(door[3].word, "Beyond");
+  EXPECT_EQ(door[3].line, 2);
+  EXPECT_EQ(door[3].x, door[0].x);
+  EXPECT_EQ(door[6].word, "is");
+  EXPECT_EQ(door[6].line, 2);
+  EXPECT_EQ(door[7].word, "another");
+  EXPECT_EQ(door[7].line, 3);
+  EXPECT_EQ(door[7].x, door[0].x);
+  EXPECT_FLOAT_EQ(door[1].x - door[0].x, 3.0F * kFloatingTextAdvance);
+
+  // A word too long for any line is on one by itself, and nothing is lost past the bottom of the box
+  const auto tall = lay_out("a abcdefghijklmnopqrstuvwxyzabcdefgh b\n\n\n\n\n\n\nend");
+  ASSERT_EQ(tall.size(), 4U);
+  EXPECT_EQ(tall[1].line, 1);
+  EXPECT_EQ(tall[2].line, 2);
+  EXPECT_EQ(tall[3].line, 9);
+}
+
+TEST(FloatingText, FindsWhatTheGameHasNoLetterFor)
+{
+  EXPECT_EQ(find_undrawable(""), std::string_view::npos);
+  EXPECT_EQ(find_undrawable("One line,\nand ~another~ (really)!"), std::string_view::npos);
+  EXPECT_EQ(find_undrawable("caf\xC3\xA9"), 3U);
+  EXPECT_EQ(find_undrawable("a\tb"), 1U);
+}
+
 TEST(LightFlicker, TakesAwayUpToTheAmountAndNoMore)
 {
   EXPECT_EQ(LightData{}.flicker, 0.0F) << "a new light is steady";

@@ -220,8 +220,11 @@ bool static_blocks(App& app, std::size_t index)
     ImGui::EndCombo();
   }
   ImGui::SetItemTooltip("The state it is in when the game starts, and so the sprite drawn for it here");
-  text_field(app, "Description", index, &GameObject::description, kMaxObjectDescription, 4.0F);
-  ImGui::SetItemTooltip("What the player reads when looking at it");
+  text_field(app, "Floating text", index, &GameObject::description, kMaxObjectDescription, 4.0F);
+  ImGui::SetItemTooltip(
+    "Shown in a box above it while the player is beside it and facing it, as the map shows for the one\n"
+    "selected. Pointing at the box and pressing the advance key (Enter) scrolls it a line at a time.\n"
+    "Empty shows nothing. The file has it as \"description\".");
   changed |= optional_block(
     "Applies statuses", "What touching it does to whoever does.", object.status_applied, [](StatusData& v) {
       bool c = drag_count("Charge-up", v.chargeup);

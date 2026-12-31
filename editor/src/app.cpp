@@ -6552,6 +6552,24 @@ void smoke(App& app)
     {
       report(app, Status::error("a static was not given something to hold"));
     }
+    // Its floating text is on the map from the first letter, and red where the game could not draw it
+    app.game_object.text.object = clone;
+    app.game_object.text.field = &level::GameObject::description;
+    app.game_object.text.text = "Caf\xC3\xA9";
+    const bool typed = floating_text_of(app, clone) == "Caf\xC3\xA9";
+    commit_text_edit(app);
+    if (!typed or game_object_problem(app, clone).view().find("\xC3\xA9") == std::string_view::npos)
+    {
+      report(app, Status::error("floating text the game has no letters for went unnoticed"));
+    }
+    app.game_object.text.object = clone;
+    app.game_object.text.field = &level::GameObject::description;
+    app.game_object.text.text = "Here lies a chest.\n\nIt is a very old one, up a tree.";
+    commit_text_edit(app);
+    if (!game_object_problem(app, clone).empty() or !floating_text_of(app, coin).empty())
+    {
+      report(app, Status::error("a static's floating text is not as it was typed, or an object has some"));
+    }
     // Selected from elsewhere, its folder is to open and its row to come into view
     app.game_object.all_levels = false;
     app.game_object.open = true;
@@ -6661,6 +6679,11 @@ void smoke(App& app)
     if (clone == level::kNoGameObject or pr.game_objects[clone].group != std::string_view{"smoke_grove"})
     {
       report(app, Status::error("renaming a folder of objects did not refile what is in it"));
+    }
+    // It has been written and read back since, by the scattering
+    if (floating_text_of(app, clone) != "Here lies a chest.\n\nIt is a very old one, up a tree.")
+    {
+      report(app, Status::error("a static's floating text did not read back as it was written"));
     }
     app.game_object.open = false;
     app.properties_window = false;

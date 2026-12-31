@@ -58,7 +58,8 @@ portal and a spawn marker, the tileset palette and tile metadata with seasonal v
 - **Game objects**: place the game's characters, items, trees, doors and lights on the map, previewed
   with the first frame of their sprite; edit their properties and what they carry, or what is in a chest or up
   a tree (an equipment tree with drag and drop). They are listed as a tree with their pictures, filed in folders, and can be
-  cloned, or scattered over the map by the thousand (Generate > Scatter). A light can be made to flicker
+  cloned, or scattered over the map by the thousand (Generate > Scatter). A static can have text that
+  floats above it when the player is near, which the map shows as the game will. A light can be made to flicker
   (View > Animate shows it). The game loads them straight
   from the project, each in the level it is assigned to.
 - **File dialogs** ([ImGuiFileDialog](https://github.com/aiekick/ImGuiFileDialog)): a places pane

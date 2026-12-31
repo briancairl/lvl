@@ -623,6 +623,13 @@ void draw_game_object(
   float alpha,
   ImU32 outline);
 
+/// The floating text of game object <code>index</code>, as it is being typed if it is; empty if it can have none
+[[nodiscard]] std::string_view floating_text_of(const App& app, std::size_t index);
+
+/// Draws <code>text</code> in the box the game floats above a static that stands at <code>center</code> on the
+/// screen, <code>scale</code> screen pixels to a world pixel
+void draw_floating_text(std::string_view text, ImDrawList* draw, ImVec2 center, ImVec2 scale);
+
 /// The same still as an item <code>height</code> pixels square, or a mark for its kind where there is none
 void game_object_image(App& app, const level::GameObject& object, float height);
 
