@@ -2357,6 +2357,22 @@ void smoke_drag_on_atlas(App& app, int from_x, int from_y, int to_x, int to_y)
   ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Left, false);
 }
 
+/// The middle of what the viewport shows, in cells
+ImVec2 smoke_map_middle(const App& app)
+{
+  const View& v = app.view;
+  return ImVec2{v.x + v.canvas_w * 0.5F / v.cell_pixels, v.y + v.canvas_h * 0.5F / v.cell_pixels};
+}
+
+/// Clicks the right button in the middle of the viewport: pressed in the next frame, let go of in the one after
+void smoke_right_click_map(const App& app)
+{
+  const View& v = app.view;
+  ImGui::GetIO().AddMousePosEvent(v.canvas_x + v.canvas_w * 0.5F, v.canvas_y + v.canvas_h * 0.5F);
+  ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Right, true);
+  ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Right, false);
+}
+
 /// One scripted action per idle frame (see App::smoke); closes the editor when done
 void smoke(App& app)
 {
@@ -7923,6 +7939,58 @@ void smoke(App& app)
   }
   case 200:
   case 201:
+    break;
+  case 203:
+    // A right click on the map puts any tool down
+    app.tool = Tool::kPaint;
+    app.modified = false;
+    ImGui::SetWindowFocus("Viewport");
+    smoke_right_click_map(app);
+    break;
+  case 204: {
+    if (app.tool != Tool::kSelect or app.modified)
+    {
+      report(app, Status::error("a right click on the map did not go from Paint back to Select, or painted"));
+    }
+    // But on a path node it is the Node tool's own, which deletes that
+    const ImVec2 at = smoke_map_middle(app);
+    app.entity = level::create_path_node(app.level->registry, 0, level::Position{at.x, at.y});
+    app.tool = Tool::kPathNode;
+    break;
+  }
+  case 205:
+  case 207:
+    // The click before has been let go of by now
+    smoke_right_click_map(app);
+    break;
+  case 206:
+    if (app.tool != Tool::kPathNode or app.entity != level::kNullEntity)
+    {
+      report(app, Status::error("a right click on a path node did not delete it and keep the Node tool"));
+    }
+    break;
+  case 208:
+    if (app.tool != Tool::kSelect)
+    {
+      report(app, Status::error("a right click beside the path nodes did not put the Node tool down"));
+    }
+    // Nor while something is being dragged
+    app.tool = Tool::kPan;
+    break;
+  case 209:
+    ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+    break;
+  case 210:
+    smoke_right_click_map(app);
+    break;
+  case 211:
+    if (app.tool != Tool::kPan or !ImGui::IsMouseDown(ImGuiMouseButton_Left))
+    {
+      report(app, Status::error("a right click in the middle of a drag changed the tool"));
+    }
+    ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+    break;
+  case 212:
     break;
   default:
     // Finish through "Save and quit": the editor exits once the save succeeds
