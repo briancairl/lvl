@@ -3077,10 +3077,9 @@ a layer written to the project's artifacts folder as a PNG; an atlas chosen from
   there, a song made of a MIDI file, a soundfont that is not there reported, the window drawn under a job, steps of the
   drums dragged over, and a soundfont copied into the project, played, and exported with only what is used (steps
   213-276; `up_down_test.sh` makes the soundfont with `//audio:make_font`, and without it that part is skipped);
-  213-276; `up_down_test.sh` makes the soundfont with `//audio:make_font`, and without it that part is skipped);
-  a scene added by its button, a rule by its own that has it play while there is danger, and a speaker that fades out with it, both heard as the Game tab's
-  slider is moved and the scene going back once the rules are not gone by, the elements that write notes of their own
-  drawn with their fields, and all of it in the song's file (steps 277-294);
+  a scene added by its button, a rule by its own that has it play while there is danger, and a speaker that fades out
+  with it, both heard as the danger is turned up and the scene going back once the rules are not gone by, the elements
+  that write notes of their own drawn with their fields, and all of it in the song's file (steps 277-294);
   then "Save and quit"
   ends the session, writing an edit that only the project held and one that only the song did. It requires no
   errors logged; the final frame and exports are kept as test outputs. The script gives the

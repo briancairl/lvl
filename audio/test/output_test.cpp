@@ -222,6 +222,29 @@ TEST_F(OutputTest, HasTheSongGoByWhatItIsToldOfAGame)
   EXPECT_FALSE(song_position(*out).ruled);
 }
 
+TEST_F(OutputTest, GoesOnWritingNotesInASceneThatARuleChose)
+{
+  // As when it is built in the window: a lane that writes its notes, and a copy of the scene
+  const std::size_t walk = add_lane(song, ElementType::kRandomWalk, ElementType::kOscillator);
+  ASSERT_NE(walk, sound::kNoElement);
+  song.parts[0][roll].muted = true;
+  const std::size_t like = 0;
+  ASSERT_TRUE(sound::add_scene(song, "B", &like).ok());
+  ASSERT_TRUE(sound::add_scene_rule(song, {.signal = sound::GameSignal::kDanger, .scene = 1}).ok());
+  constexpr std::size_t kBar = 2 * 44100;
+  auto signals = sound::default_game_signals();
+  ASSERT_TRUE(play_song(*out, song, nullptr, 0, 0.0).ok);
+  EXPECT_GT(test::peak(hear(kBar)), 0.02F);
+  signals[static_cast<std::size_t>(sound::GameSignal::kDanger)] = 1.0F;
+  set_game(*out, signals, true);
+  static_cast<void>(hear(kBar));
+  for (int bar = 0; bar < 6; ++bar)
+  {
+    EXPECT_GT(test::peak(hear(kBar)), 0.02F) << "in bar " << bar << " of the scene";
+  }
+  EXPECT_EQ(song_position(*out).scene, 1U);
+}
+
 TEST_F(OutputTest, PlaysASoundBesideTheSongUntilItHasRungOut)
 {
   sound::Song sound;
