@@ -77,11 +77,13 @@ protected:
     project.semantics[road].color = {120, 100, 80, 255};
     const MaterialId snow = project::intern_material(project, "snow");
     project.materials[snow].friction = 0.3F;
-    // Two of the things a material has a sound for, and the rest left to the game
+    // A few of the things a material has a sound for, the last of them among them, and the rest left to the game
     set_material_sound(project.materials[snow], MaterialEvent::kWalking, "assets/audio/crunch.ogg");
     sound_of(project.materials[snow], MaterialEvent::kWalking).pitch = 0.9F;
     set_material_sound(project.materials[snow], MaterialEvent::kCollisionSoft, "assets/audio/thud.ogg");
     sound_of(project.materials[snow], MaterialEvent::kCollisionSoft).volume = 25.0F;
+    set_material_sound(project.materials[snow], MaterialEvent::kOpenPortal, "assets/audio/creak.ogg");
+    set_material_sound(project.materials[snow], MaterialEvent::kMeleeWeapon1Swing2, "assets/audio/swish.ogg");
     const MaterialId grass = project::intern_material(project, "grass");
 
     const TileSetId id = project::add_tileset(project, "forest");
@@ -795,20 +797,26 @@ TEST_F(LevelIo, ALevelLeavesItsWeatherGridToTheGameUnlessItSaysOtherwise)
   EXPECT_FALSE(load_level(bin.c_str(), *pr_b, loaded, ctx).ok);
 }
 
-/// Takes the sounds out of <code>material</code>, whose name is at <code>at</code> in a binary file: they are the
-/// last of it, and were not there before 0.21
-void drop_material_sounds(std::string& bytes, std::size_t at, const Material& material)
+/**
+ * @brief Takes the sounds from the <code>from</code>th on out of <code>material</code>, whose name is at
+ * <code>at</code> in a binary file
+ *
+ * They are the last of it, and were not there before 0.21, nor were those after the fifth before 0.23.
+ */
+void drop_material_sounds(std::string& bytes, std::size_t at, const Material& material, std::size_t from = 0)
 {
   ASSERT_LT(at, bytes.size());
   const auto text = [](const auto& s) { return sizeof(std::uint16_t) + s.size(); };
+  std::size_t kept = 0;
   std::size_t size = 0;
-  for (const MaterialSound& sound : material.sounds)
+  for (std::size_t i = 0; i < kMaterialEventCount; ++i)
   {
-    size += text(sound.sound) + sizeof(sound.volume) + sizeof(sound.pitch) + 1;
+    const MaterialSound& sound = material.sounds[i];
+    (i < from ? kept : size) += text(sound.sound) + sizeof(sound.volume) + sizeof(sound.pitch) + 1;
   }
   bytes.erase(
     at + material.name.size() + sizeof(Color) + sizeof(material.friction) + sizeof(material.speed) +
-      text(material.sound),
+      text(material.sound) + kept,
     size);
 }
 
@@ -938,6 +946,41 @@ TEST_F(LevelIo, ABinaryTilesetFromBeforeMaterialsHadSoundsStillReads)
   {
     EXPECT_TRUE(sound.sound.empty());
   }
+}
+
+TEST_F(LevelIo, ABinaryTilesetFromWhenMaterialsHadFiveSoundsStillReads)
+{
+  project::reset(*pr_a);
+  Material& stone = pr_a->materials[project::intern_material(*pr_a, "stone")];
+  set_material_sound(stone, MaterialEvent::kRunning, "assets/audio/clatter.ogg");
+  set_material_sound(stone, MaterialEvent::kOpenPortal, "assets/audio/creak.ogg");
+  project::intern_material(*pr_a, "after");
+  ASSERT_EQ(project::add_tileset(*pr_a, "old"), 0);
+  const auto path = temp("five.tileset.lvlb");
+  ASSERT_TRUE(save_tileset(path.c_str(), *pr_a, 0, ctx).ok);
+  char* text = nullptr;
+  std::size_t size = 0;
+  ASSERT_TRUE(file::read(path.c_str(), workers[0].scratch, text, size).ok);
+  std::string bytes{text, size};
+  memory::clear(workers[0].scratch);
+
+  const std::size_t five = kMaterialContactEventCount;
+  drop_material_sounds(bytes, bytes.find("none", bytes.find("none") + 1), Material{.name = "none"}, five);
+  drop_material_sounds(bytes, bytes.find("stone"), stone, five);
+  drop_material_sounds(bytes, bytes.find("after"), Material{.name = "after"}, five);
+  const std::uint32_t older = 2100;
+  std::memcpy(bytes.data() + 4, &older, sizeof(older));
+  std::ofstream{path, std::ios::binary}.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+
+  project::reset(*pr_b);
+  TileSetId id = kNoTileSet;
+  const auto status = load_tileset(path.c_str(), *pr_b, ctx, id);
+  ASSERT_TRUE(status.ok) << status;
+  EXPECT_EQ(pr_b->tilesets[id].name, std::string_view{"old"});
+  ASSERT_EQ(pr_b->materials.size(), 3UL);
+  EXPECT_EQ(sound_of(pr_b->materials[1], MaterialEvent::kRunning).sound, std::string_view{"assets/audio/clatter.ogg"});
+  EXPECT_TRUE(sound_of(pr_b->materials[1], MaterialEvent::kOpenPortal).sound.empty());
+  EXPECT_EQ(pr_b->materials[2].name, std::string_view{"after"});
 }
 
 TEST_F(LevelIo, StandaloneScatterProfileMovesBetweenProjects)

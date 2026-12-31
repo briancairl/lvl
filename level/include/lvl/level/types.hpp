@@ -138,9 +138,29 @@ enum class MaterialEvent : std::uint8_t
   kWalking,
   /// Something is running over it
   kRunning,
+  /// A door, or anything else that is opened, is opened. The material is the door's own
+  kOpenPortal,
+  /// And is closed again
+  kClosePortal,
+  /// An arrow is put to a bow by something standing on it, as is so of all that follow
+  kEquipAmmo,
+  /// A bow is drawn
+  kLoadingRangedWeapon1,
+  /// An arrow hits. gft has a sound for it, and nothing yet that plays it
+  kRangedWeapon1ProjectileHit,
+  /// Someone runs out of breath
+  kPlayerStaminaDepleted,
+  /// A sword is made ready
+  kMeleeWeapon1Prepare,
+  /// A sword is swung: the game takes this and the next in turn
+  kMeleeWeapon1Swing1,
+  kMeleeWeapon1Swing2,
 };
 
-inline constexpr std::size_t kMaterialEventCount = 5;
+inline constexpr std::size_t kMaterialEventCount = 14;
+
+/// How many of them a binary file from before 0.23 has: up to kRunning
+inline constexpr std::size_t kMaterialContactEventCount = 5;
 
 /// The loudest a material's sound can be, which is how gft counts it: 0 to 100
 inline constexpr float kMaxSoundVolume = 100.0F;
@@ -265,9 +285,10 @@ template <typename S> void serialize(S& s, Material& v)
   s.object(v.sound);
   if (binary::has_version(s, 2100))
   {
-    for (MaterialSound& sound : v.sounds)
+    const std::size_t count = binary::has_version(s, 2300) ? kMaterialEventCount : kMaterialContactEventCount;
+    for (std::size_t i = 0; i < count; ++i)
     {
-      s.object(sound);
+      s.object(v.sounds[i]);
     }
   }
 }
@@ -294,6 +315,19 @@ template <> struct lvl::EnumNames<lvl::level::Direction>
 
 template <> struct lvl::EnumNames<lvl::level::MaterialEvent>
 {
-  static constexpr std::array<std::string_view, lvl::level::kMaterialEventCount> kNames =
-    {"CollisionHard", "CollisionSoft", "StoppingHard", "Walking", "Running"};
+  static constexpr std::array<std::string_view, lvl::level::kMaterialEventCount> kNames = {
+    "CollisionHard",
+    "CollisionSoft",
+    "StoppingHard",
+    "Walking",
+    "Running",
+    "OpenPortal",
+    "ClosePortal",
+    "EquipAmmo",
+    "LoadingRangedWeapon1",
+    "RangedWeapon1ProjectileHit",
+    "PlayerStaminaDepleted",
+    "MeleeWeapon1Prepare",
+    "MeleeWeapon1Swing1",
+    "MeleeWeapon1Swing2"};
 };

@@ -1720,18 +1720,26 @@ An animation's `frame_tint` is eight hex digits, **0xRRGGBBAA**, as gft reads it
 
 ### What a material sounds like
 
-A material has a sound for each of five things that happen on it (`level::MaterialEvent`): something running into
-it hard or softly, something stopping suddenly on it, and something walking or running over it. Each is a
-`MaterialSound`: a file, a volume from 0 to 100, a pitch, and whether it loops.
+A material has a sound for each thing that gft has one for by material (`level::MaterialEvent`), and each is a
+`MaterialSound`: a file, a volume from 0 to 100, a pitch, and whether it loops. Whose material it is differs:
+
+- **contact**: something running into it hard or softly, stopping suddenly on it, or walking or running over it;
+- **doors**: one opening or closing, which goes by what the *door* is made of (`GameObject::material`);
+- **what whoever stands on it does**: a bow loaded or drawn, a sword made ready or swung, or running out of
+  breath, which go by the ground. gft has a sound for an arrow hitting too, and does not play it yet.
+
+What there is to know of them:
 
 - **They are gft's names and gft's fields**, in an `"audio"` object on the material keyed by event, as gft's own
-  `materials.json` has them. gft has other sounds by material too (doors, weapons), which stay the game's.
+  `materials.json` has them. The two lists of names have to match, so an event added to gft's `EventAudioType` is
+  appended to this one.
 - **An event with no sound is left to the game**, which goes by the material it has under `Material::sound` ("known
   as" in the panel) or else by the material's name. No sounds is no key.
 - `set_material_sound` is how a file is given to one, so that footsteps start out looping: the game starts them
   once, and stops them when the walking stops.
-- They are written wherever the material is, and in binary are behind `binary::has_version(s, 2100)`. A file that
-  names a material the project has does not change its sounds, as with the rest of the entry.
+- They are written wherever the material is. In binary the first five are behind `binary::has_version(s, 2100)` and
+  the rest behind 2300. A file that names a material the project has does not change its sounds, as with the rest
+  of the entry.
 - In the editor they are under each material in Catalogs & seasons (`material_sounds`). A file goes into
   `assets/audio` through the import prompt, as a region's track does, and one that is not there is red.
 
@@ -2590,7 +2598,8 @@ one check to mark required:
   when one between them is deleted); a season's own pattern beating the region's and going with the
   region when it is destroyed, a season named twice replacing its row rather than adding a second,
   and a region with none of its own having none.
-  A material's sounds travel through both formats, and a binary tileset from before it had any still reads.
+  A material's sounds travel through both formats, and a binary tileset from before it had any still reads, as
+  does one from when it had only the first five.
   Regions round-trip in both formats with their biome, acoustics and ambient tracks (one naming a
   season, one naming none, and a region with no tracks at all), and a region deleted between two
   others still leaves each remaining region exactly its own tracks.
