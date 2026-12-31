@@ -11,7 +11,7 @@ These follow the conventions of `briancairl/gft`, the game these levels are made
 keep them.
 
 1. **Memory is reserved up front, in arenas.** The editor makes one large allocation (`--memory`,
-   default 1 GiB natively / 512 MiB on the web) and carves fixed sub-arenas out of it. Exhausting an
+   default 1.25 GiB natively / 640 MiB on the web) and carves fixed sub-arenas out of it. Exhausting an
    arena is an assert failure, never a silent heap fallback; operations sized by user input (exports,
    file reads) check first and return a `Status`.
 2. **Human-readable formats are the source of truth.** Everything round-trips through JSON. Binary
@@ -57,6 +57,7 @@ The editor's layout (`editor/src/app.cpp`, `reserve_memory`):
 | `sprites` | decoded sprite atlases, up to `kResidentSpriteAtlases` of them, read in on demand while a sprite window is open |
 | `split`, `sprite_mask` | what is painted in the Split tiles and Sprite snow masks windows, which has to last between frames |
 | `vcs` | the project folder's version history as last read (`vcs::Snapshot`: changes, commits, remotes), kept between frames for the Version control window and cleared on every refresh |
+| `sound` | a fifth of everything, divided by `create_sound`: `songs` (the open song, its undo steps, the clipboard), `soundfont` (the project's, as it is played) and `output` (the device and its players) |
 | `json` | the UI thread's JSON arena |
 | `jobs` | split per job by `editor::partition()` into one general arena plus a JSON and a scratch arena per worker; cleared after the job's result is applied. The general arena doubles as level I/O's shared arena (`IoContext::shared`), which is safe because a job's I/O and its other uses of that arena are separate phases |
 
@@ -89,7 +90,7 @@ arena, each in its own sub-arena. Larger ones decode one at a time with the whol
 read into.
 
 Known heap users, which are deliberately out of scope: Dear ImGui's and ImGuiFileDialog's internal
-allocations, GL/GLFW, `std::thread` bookkeeping, and `std::filesystem` in the file dialog.
+allocations, GL/GLFW, the system's sound library (miniaudio itself is given memory of ours), `std::thread` bookkeeping, and `std::filesystem` in the file dialog.
 
 ### Formats
 
@@ -113,8 +114,9 @@ allocations, GL/GLFW, `std::thread` bookkeeping, and `std::filesystem` in the fi
 | `//level` | `model`: `Level`, `Grid<T>`, `Layer` (`LayerKind` → plane type, plus `z_sorted`), tileset slicing and metadata (`TileInfo`, properties, `SeasonalVariant`, `TileGroup` multi-tile stamps), `WfcRules` (side adjacency, plus corner adjacency when `diagonals` is set), `AutoTileRules` (terrains keyed on a neighbor pattern), `StepRules` (terrains keyed on the difference in height level), EnTT objects (portals, regions and their ambient tracks, markers, path nodes/edges). A `Level` is now its settings, layers, path graphs and objects: the tilesets its cells name, the catalogs they index, the seasons it follows and all three kinds of tile rules belong to its `//project`. `for_each_id_cell`/`count_id_cells` and the four `clear_tileset_refs` overloads (one per `Level`/`WfcRules`/`AutoTileRules`/`StepRules`) are the primitives the project drives them through, and `derive_collision`/`derive_materials`/`derive_semantics` take the `TileSets` they read. `weather`: `WeatherEffect` (a sprite sequence tiled across the view, drifting, at an opacity and a rate) and `WeatherPattern` (the `rain_shed` tiers that say which effects draw in which season and what standing in them does), with `tier_at` the lookup a game reads. `sprite`: `SpriteSheet` (named frame sequences cut out of an atlas) and `AnimationSet` (which sequence a gft object plays for each action it performs), in gft's own shapes. `frame_edit`: one collision box and baseline written to some of the frames of many sequences (`FrameEdit`, `FramePick`, `edit_frames`, `summarize_frames`), cutting the grids they are in. `squash`: several tile layers made into one (`squash_layers`, `plan_squash`, `SquashPick`). `merge`: the same with new tiles drawn so the map looks as it did (`plan_merge`, `draw_merged`, `add_merged`, `squash_merged`, `grow_atlas`). `io`: level/tileset/rules/path files in JSON and binary, and sprite sheets / animation sets / game objects in gft's own JSON. `game_object`: `GameObject`, what stands in the levels, field for field as gft configures it |
 | `//project` | `paths`: the folder tree a project owns (`Folder`, `subfolder`/`resolve`/`relativize`, `ensure_tree`, `plan_copy`/`apply_copy` for copying an asset in). `model`: `Project` (the tilesets its levels draw from, the `RuleSet`s they auto-tile with (`find_rules`/`add_rules`/`intern_rules`/`rules_of`/`remove_rules`), the seasons they follow and the semantic/material catalogs their cells index, the tileset/rule-set files it owns, the `ScatterProfile`s its levels are populated from (`find_scatter`/`add_scatter`/`remove_scatter`/`add_scatter_object`/`remove_scatter_object`/`validate_scatter`), the `WeatherEffect`s and `WeatherPattern`s its regions draw their weather from (`find_weather_effect`/`add_weather_effect`/`remove_weather_effect`, the four for patterns, `add_weather_tier`/`remove_weather_tier` and `weather_of`), the `SpriteSheet`s its objects are drawn from and the `AnimationSet`s that bind their actions to sequences (`find_sprite_sheet`/`add_sprite_sheet`/`intern_sprite_sheet`/`remove_sprite_sheet` and the four for sets, plus `find_sequence`/`duplicate_sequence`/`rename_sequence`), and a `LevelEntry` index of its member levels), `portal_link`. `game_objects`: the project's `GameObject`s and the tree they are carried in. `io`: the `project.json` manifest |
 | `//procgen` | `noise` (heightmaps), `watershed` (erosion, flow routing, rivers/lakes/tunnels; a river's bed widens with the flow it gathers past the threshold and tapers into the terrain over its banks), `wfc` (solver), `autotile` (`paint_terrain`: a terrain and its border; `autotile`: the WFC-scored fallback), `fill` (`fill_masked`: a whole-map fill masked by the other layers), `scatter` (`scatter`: tile groups and footprints placed over an area, whole and clear of each other; `scatter_groups`: the same for groups alone), `steps` (`terrace`: a heightmap cut into whole levels; `tidy_levels`: squaring them into shapes the tiles can draw; `tile_steps`: the cliffs between them), `shape` (`apply_pyramid`: a mound stamped over a rectangle; `smooth_scalar`/`blurred_at`: a heightmap box-blurred) |
+| `//audio` | what there is to hear, around `@lvl_sound` (the engine, a repository of its own that the game uses too). `song`: a song's file (`song_io`), its undo steps (`History`), its notes (`notes.hpp`) and its elements and wires (`song_edit.hpp`). `font_trim`: a soundfont with only some of its instruments. `output`: the sound device, through miniaudio, and what plays on it |
 | `//render` | `preview` (`colorize`: a layer as one RGBA pixel per cell, used by the editor's overlays, the layer export and the mini-preview; a tile's pixel is its atlas tile's alpha-weighted mean color with its mean *coverage* as the alpha, so a part-transparent tile lets the layers under it through there as it does when drawn from the atlas), `compose` (full map PNG, mini-preview, `export_layer_png`) |
-| `//editor` | `undo`, `jobs` (background jobs, incl. `RescanProjectJob` and `CompactCatalogsJob`), `style` (ImGui style profiles <-> JSON), `editor` (UI: `app.cpp` menus/jobs/dialogs/demo level, `viewport.cpp` canvas and tools, `panels.cpp`, `generate.cpp` the Generate panel's tabs (heightmap, water-shedding, WFC, fill, scatter, height steps), `panels.cpp` (including the Project panel: members, tilesets, rule sets), `adjacency.cpp` the Tile adjacency rules window, `neighbors.cpp` the pop-out drag-and-drop neighbor editor, `platform.cpp` window/GL/ImGui, `icon.hpp` the window's icon, `file_dialog.cpp` file dialogs, `recent.cpp` the recent levels, `layout.cpp` the UI layout kept between sessions, `deletion.cpp` delete buttons, `split.cpp` the Split tiles window, `squash.cpp` the Squash tile layers dialog, `sprites.cpp` the Sprite sheets window, `sprite_mask.cpp` the Sprite snow masks window (`mask_brush.hpp` is what it shares with Split tiles), `animation.cpp` the Object animations window, `boxes.cpp` the Boxes and baselines window, `weather.cpp` the Weather window, `game_objects.cpp` what can be done to a game object and how one is drawn, `game_object_list.cpp` the Game objects window and the menu it shares with the map, `game_object_fields.cpp` an object's fields, `version.cpp` the Version control window, `web.cpp` browser file upload/download), `config` (`config_path`/`write_config`: per-user settings files), `lvl` binary, `web` (wasm) |
+| `//editor` | `undo`, `jobs` (background jobs, incl. `RescanProjectJob` and `CompactCatalogsJob`), `style` (ImGui style profiles <-> JSON), `editor` (UI: `app.cpp` menus/jobs/dialogs/demo level, `viewport.cpp` canvas and tools, `panels.cpp`, `generate.cpp` the Generate panel's tabs (heightmap, water-shedding, WFC, fill, scatter, height steps), `panels.cpp` (including the Project panel: members, tilesets, rule sets), `adjacency.cpp` the Tile adjacency rules window, `neighbors.cpp` the pop-out drag-and-drop neighbor editor, `platform.cpp` window/GL/ImGui, `icon.hpp` the window's icon, `file_dialog.cpp` file dialogs, `recent.cpp` the recent levels, `layout.cpp` the UI layout kept between sessions, `deletion.cpp` delete buttons, `split.cpp` the Split tiles window, `squash.cpp` the Squash tile layers dialog, `sprites.cpp` the Sprite sheets window, `sprite_mask.cpp` the Sprite snow masks window (`mask_brush.hpp` is what it shares with Split tiles), `animation.cpp` the Object animations window, `boxes.cpp` the Boxes and baselines window, `weather.cpp` the Weather window, `songs.cpp` the Songs window and the open song's file, `piano_roll.cpp` its notes, `song_graph.cpp` its wires, `sound.cpp` playing things and the field that names an audio file, `game_objects.cpp` what can be done to a game object and how one is drawn, `game_object_list.cpp` the Game objects window and the menu it shares with the map, `game_object_fields.cpp` an object's fields, `version.cpp` the Version control window, `web.cpp` browser file upload/download), `config` (`config_path`/`write_config`: per-user settings files), `lvl` binary, `web` (wasm) |
 | `//vcs` | `git`: a project folder's history, kept in the user's own git and limited to the folder (`read_snapshot` and its parsers, `init`, `commit`, `add_remote`, `push`, `restore`) |
 | `//tools` | `lvl_convert` |
 | `//platform/web` | HTML shell, browser smoke test |
@@ -237,7 +239,8 @@ saves, a suggested name and overwrite confirmation. The places pane has three gr
 table in `file_dialog.cpp` is where "where does this kind of file live?" is answered: a level opens
 in `levels/`, an atlas in `assets/atlases/`, a seed image in `assets/images/`, a tileset in
 `tilesets/`, rules in `rules/`, a scatter profile in `scatter/`, game objects in `objects/`, path graphs in `paths/`, a region's ambient track and
-what a material or a weather effect sounds like in `assets/audio/`, every PNG
+what a material or a weather effect sounds like in `assets/audio/`, a song in `songs/`, a sound in `sounds/`, a
+soundfont in `assets/soundfonts/`, every PNG
 export in `artifacts/`. The
 folder is created on demand, so one the user deleted does not make the dialog open nowhere. Saving a
 level offers `levels/` even when the open level's file is somewhere else, because a save into the
@@ -273,6 +276,9 @@ shoreline/                 the project root; its name is the project's default n
     atlases/               tileset atlas images, copied in on import
     images/                heightmap seed images and layer image imports
     audio/                 what regions, materials and weather effects sound like, copied in on import
+    soundfonts/            what the project's songs and MIDI files are played with
+  songs/                   one file per song ("lvl-song", *.song.json)
+  sounds/                  one file per sound made here (the same format, *.sound.json)
   artifacts/               PNG exports: the full map, the mini-preview, layer images
   sectors/                 levels cut up for the game to stream, one folder each (made from levels/)
 ```
@@ -660,7 +666,7 @@ else is taken over once, so nobody loses the one they had.
 
 **Which windows are open is the editor's half, and rides in the same file.** A panel being open is
 an App flag (`App::panels`, and the `open` of the Split tiles, Sprite sheets, Sprite snow masks, Object animations,
-Boxes and baselines, Weather, Version control and Game objects windows, and `App::properties_window`), which ImGui never sees -- so ImGui's own file alone
+Boxes and baselines, Weather, Songs, Version control and Game objects windows, and `App::properties_window`), which ImGui never sees -- so ImGui's own file alone
 brings every closed panel back next session. A settings handler (one of the function pointers ImGui
 demands) writes them as a `[lvl][Windows]` section, `key=0|1`, one key per window. The keys are
 never renamed, and an unknown key or a malformed line is skipped, so a file from a build with more
@@ -1961,6 +1967,53 @@ it is. Both are degrees C, as `temperature` is, which is only the mean: gft's da
 it. The seasons panel keeps the one from going under the other. In binary `thaw_above` is behind
 `binary::has_version(s, 2500)`. Neither changes anything in lvl.
 
+### Songs and sounds
+
+**View > Songs** is where the game's music and sounds are written. The engine is `@lvl_sound`
+(<https://github.com/briancairl/lvl-sound>), pinned to a commit in `MODULE.bazel`; the game pins it too, so that what is
+heard here is what it plays, and the format of a song is lvl-sound's to change. To work on both at once, build with
+`--override_module=lvl_sound=$HOME/dev/lvl-sound`. Why it is as it is, and what is still to come, is in
+`docs/sound-design.md`. **No songs, sounds, instruments or soundfonts are shipped**: the tests have plain tones.
+
+**A song is elements wired together** (`sound::Song`): some give notes (a piano roll, a sequencer), some turn those into
+sound (an oscillator, a soundfont instrument) or make it by themselves (drums), some change it (delay, reverb), and a
+speaker is where it is heard. Its **scenes** are other notes and mutes for the same elements. **A sound is a song that
+plays once** (`Song::one_shot`): it has a length and up to eight variants, and is edited in the same window.
+
+- **They are files, and not in the manifest**: `songs/*.song.json` and `sounds/*.sound.json`, always JSON. What plays
+  one names its path, as it would a recording, and the game goes by the ending (`audio::sound_kind`), so
+  `save_song_as` sees to it that it is the right one. Only the soundfont is the manifest's (`"soundfont"`, optional).
+- **The open song is a document of its own** (`App::song`): it has a file, unsaved changes and undo steps, none of them
+  the level's, and stays open when another level is. While the Songs window has the focus, its keys are the song's
+  (`song_shortcuts`): Ctrl+Z, Ctrl+Y and Ctrl+S, Space to play, and the arrows, Delete and the clipboard for notes.
+  Saving everything saves it as well, the title's star and the quit prompt count it, and opening another asks first
+  (`request_song`, `song_prompt`). In a project it is saved without asking where, under its own name.
+- **An undo step is a whole song** (`audio::History`), made once the mouse is let go of (`song_changed` marks it, and
+  `songs_window` commits it), so that a drag is one. They are packed into what `songs` has left, and the oldest go.
+- **A drag is done afresh to the notes as they were when it began** (`PianoRoll::before`), so snapping never adds up.
+  Notes past the end of a clip are kept, and not played.
+
+**Playing** (`audio::Output`): the device is miniaudio's, opened when there is first something to hear and rested when
+there has been nothing for a while. One song is played as it is edited, and one other thing beside it: a note tried out,
+or a file. The audio callback allocates nothing. A changed song is copied and handed over whole
+(`sync_song`, on every change), and goes on from where it was; the lock that takes is held only to exchange a pointer.
+The scripted session has `OutputMode::kManual`: it plays when it is asked to, and looks at what came out.
+
+**Every place for an audio file is `audio_file_field`**: a play button, the file's name (red if it is not there), a
+list of the songs or sounds of the project, and "Edit" for one made here. `AudioUse` says which of the two is offered;
+the other is amber, as the game cuts a song off where a sound should be. It is heard by itself, at neither the volume
+nor the pitch that it is given there.
+
+**A soundfont** (SF2 or SF3) is what soundfont elements and MIDI files are played with. It is read when it is first
+needed (`soundfont`), into the jobs arena and so only while no job runs, and takes twice its size, and four times that
+while loading. The game keeps all of its own in memory, so "Export a small one for the game" writes one with only the
+instruments that the project's songs, sounds and MIDI files play. A file of those that cannot be read stops it: what it
+plays would be missing. The game names its soundfont in its own `root.json`, where lvl does not put it.
+
+**A MIDI file can be used as it is, or made into a song** (New > Song from a MIDI file), with a piano roll and a
+soundfont instrument for each track and channel. What a song has no place for (tempo changes, pitch bends, controls) is
+left out, and the window says how much of it there was.
+
 ### How finely the game simulates its weather
 
 gft works its weather out on a grid of its own, coarser than the map. **`Settings::weather_cell` is
@@ -2561,7 +2614,8 @@ git). Third-party libraries:
 
 - From BCR: `nlohmann_json` (patched via `single_version_override`), `googletest`, `emsdk`.
 - Pinned `http_archive`s with BUILD files in `//third_party`: Dear ImGui (docking), ImGuiFileDialog,
-  GLFW, EnTT, Bitsery, stb.
+  GLFW, EnTT, Bitsery, stb, miniaudio.
+- Pinned to a commit with `git_override`: `lvl_sound`.
 
 Third-party headers are system includes, so their warnings stay out of our builds.
 
@@ -2791,6 +2845,13 @@ one check to mark required:
   fallback (edges around painted centers, a path drawn one cell at a time, stability once the rules
   hold, corner fills with `diagonals`, tiles the rules do not know, rules that cannot express the
   shape).
+- `//audio`: a song saved and read back, by its ending and with every kind of element; a file that is none, or bigger
+  than there is room for, refused; a MIDI file made into a song; undo steps, the oldest dropped when there is no more
+  room, and "saved" following along through undoing; notes moved, stretched, put on the grid and picked in a box, none
+  leaving the keyboard or the clip; elements laid out, renamed and told to be heard or not; a soundfont of plain tones
+  trimmed to some of its instruments, which sound as they did, and a damaged one refused; and the output: a song heard,
+  changed and moved about in while it plays, recordings of each format, a MIDI file, variants, and the whole of it with
+  a thread of its own that takes the sound.
 - `//render`: tile colors, compose with seasons and overlays, size refusal, mini-preview, PNG export,
   one layer exported as a pixel per cell, a retired catalog entry drawing as nothing, and what the weather
   starts with showing only where there is some.
@@ -2994,8 +3055,14 @@ a layer written to the project's artifacts folder as a PNG; an atlas chosen from
   palette scrolled to a tile taken from the map (steps 185-202);
   a right click on the map going back to Select from Paint, deleting a path node and keeping the Node tool where it is
   on one, and changing nothing in the middle of a drag, all by real mouse events (steps 203-212);
+  a song written by real mouse and key events (a note drawn, heard, moved, shortened and repeated, undone without the
+  level's undo, played, changed while it plays, and saved into the project), an effect wired in on the canvas, the
+  unsaved-song prompt answered with Enter and going on to the new sound, that sound given to a material and played from
+  there, a song made of a MIDI file, a soundfont that is not there reported, the window drawn under a job, steps of the
+  drums dragged over, and a soundfont copied into the project, played, and exported with only what is used (steps
+  213-276; `up_down_test.sh` makes the soundfont with `//audio:make_font`, and without it that part is skipped);
   then "Save and quit"
-  ends the session, writing an edit that only the project held. It requires no
+  ends the session, writing an edit that only the project held and one that only the song did. It requires no
   errors logged; the final frame and exports are kept as test outputs. The script gives the
   session a config folder of its own (`XDG_CONFIG_HOME`), checks the layout was written there and
   not as `./imgui.ini`, then **starts the editor a second time**, which has to read it back: the
@@ -3021,6 +3088,10 @@ third-party, then `// LVL`. Enums that are (de)serialized specialize `lvl::EnumN
 - `image::load`/`decode`/`resize` need distinct destination and scratch arenas.
 - Mutating the document from a job is not allowed: copy inputs into the job's arena, and apply
   results in `finish_job()`.
+- `lvl::format` gives a `const char*` to a buffer that the next call of the same shape writes over. Keep it in a
+  `FixedString`.
+- `IsMouseDragging` is already false in the frame that the button is let go in, so a drag that goes by it misses where
+  a quick one ended.
 - ImGuiFileDialog uses `try`/`catch`. Natively, third-party code keeps the toolchain's exceptions. On
   Emscripten (whose toolchain disables exceptions), that library and `//editor:lvl` request the emsdk
   toolchain's `wasm_exceptions` feature; native toolchains ignore it.

@@ -22,6 +22,9 @@
 #include <imgui.h>
 
 // LVL
+#include "lvl/audio/history.hpp"
+#include "lvl/audio/notes.hpp"
+#include "lvl/audio/output.hpp"
 #include "lvl/core/fixed_string.hpp"
 #include "lvl/core/image.hpp"
 #include "lvl/core/jobs.hpp"
@@ -43,6 +46,8 @@
 #include "lvl/procgen/watershed.hpp"
 #include "lvl/project/paths.hpp"
 #include "lvl/render/compose.hpp"
+#include "lvl/sound/song.hpp"
+#include "lvl/sound/soundfont.hpp"
 #include "lvl/vcs/git.hpp"
 
 namespace lvl::editor
@@ -56,7 +61,7 @@ inline constexpr std::size_t kMaxTiles = 0xFFFF;
 struct MemoryConfig
 {
   /// Total bytes reserved at startup (the editor's one large allocation)
-  std::size_t total = 1024UL << 20;
+  std::size_t total = 1280UL << 20;
 };
 
 struct Memory
@@ -83,6 +88,14 @@ struct Memory
   memory::Arena sprites;
   /// The project's version history as last read, kept between frames (see VersionWindow)
   memory::Arena vcs;
+  /// Everything there is to hear, divided up into the three below
+  memory::Arena sound;
+  /// The open song, its undo steps, and what is copied and dragged of it
+  memory::Arena songs;
+  /// The project's soundfont, as it is played
+  memory::Arena soundfont;
+  /// The sound device's, and what plays on it
+  memory::Arena output;
   memory::Arena jobs;
 };
 
@@ -1127,6 +1140,15 @@ enum class FileAction : std::uint8_t
   kMaterialSound,
   /// What a weather effect sounds like while it falls (assets/audio), imported the same way
   kWeatherSound,
+  /// A song or sound of the Songs window
+  kOpenSong,
+  kSaveSong,
+  /// A MIDI file, to be made into a song
+  kImportMidi,
+  /// The soundfont the project's songs are played with
+  kSoundfont,
+  /// That soundfont with only the instruments that are used
+  kExportSoundfont,
   kLoadWfc,
   kSaveWfc,
   kLoadScatter,
@@ -1193,6 +1215,189 @@ struct FileDialog
   Path directory = ".";
   /// Bookmarks have been loaded from the user's config
   bool places_loaded = false;
+};
+
+/// What the mouse is doing in the piano roll, from when a button goes down to when it is let go
+enum class RollDrag : std::uint8_t
+{
+  kNone,
+  /// Making a note, as long as it is dragged
+  kDraw,
+  kMove,
+  /// By their ends
+  kResize,
+  /// Picking whatever is in a box
+  kBox,
+  kErase,
+  /// How hard notes are struck, in the strip under them
+  kVelocity,
+  /// Where playing starts, on the ruler
+  kSeek,
+  /// Turning the steps of a pattern on or off
+  kSteps,
+  /// Moving what is seen, not the notes
+  kPan,
+};
+
+/// How the piano roll is looked at and drawn in
+struct PianoRoll
+{
+  /// The tick at its left edge, and the pitch at its top
+  float left = 0.0F;
+  float top = 84.0F;
+  /// Pixels of a beat, and of a pitch
+  float beat_width = 48.0F;
+  float row_height = 12.0F;
+  /// What notes are drawn on and moved by, in ticks
+  std::int32_t grid = sound::kTicksPerBeat / 4;
+  /// Of the next note drawn: those of the last one that was
+  std::int32_t length = sound::kTicksPerBeat / 2;
+  int velocity = 100;
+  /// Keep the playhead in view
+  bool follow = true;
+
+  RollDrag drag = RollDrag::kNone;
+  /// Where the drag began, and which end of the note taken hold of it goes by
+  float drag_tick = 0.0F;
+  float drag_pitch = 0.0F;
+  std::int32_t grabbed = 0;
+  /// Whether the mouse has gone far enough since for it to be a drag, and not a click
+  bool dragged = false;
+  /// The notes as they were then: whatever has been dragged so far is done to these
+  std::span<audio::PickedNote> before;
+  std::size_t before_count = 0;
+  /// Which note was last heard while dragging, so that it is once
+  int heard = -1;
+  /// Whether a drag over the steps of a pattern turns them on or off
+  bool step_on = false;
+
+  /// Copied notes, beginning at 0
+  std::span<audio::PickedNote> copied;
+  std::size_t copied_count = 0;
+  /// How far apart pasting it again and again puts it
+  std::int32_t copied_length = 0;
+
+  /// Where the notes were drawn when they last were, on the screen: from the first pixel of tick <code>left</code>
+  float origin_x = 0.0F;
+  float origin_y = 0.0F;
+  /// The size of a step's square, when it was those that were drawn
+  float step_width = 0.0F;
+  float step_height = 0.0F;
+};
+
+/// The instrument graph's canvas
+struct SongGraph
+{
+  /// Where the top left of the canvas is, in its units
+  float x = -20.0F;
+  float y = -20.0F;
+  /// The element a wire is being drawn from, or whose place is being changed
+  std::size_t wiring = sound::kNoElement;
+  std::size_t moving = sound::kNoElement;
+  /// Where that one was when it was taken hold of
+  float from_x = 0.0F;
+  float from_y = 0.0F;
+  /// Where the canvas was when it was last drawn, on the screen
+  float origin_x = 0.0F;
+  float origin_y = 0.0F;
+};
+
+/// Something that replaces the open song, which waits for an answer if that has changes
+enum class SongRequest : std::uint8_t
+{
+  kNone,
+  kNewSong,
+  kNewSound,
+  kOpen,
+  kImportMidi,
+  kClose,
+};
+
+/**
+ * @brief The Songs window: the song or sound that is open in it
+ *
+ * A sound is a song that plays once. Either is a document of its own, neither the level's nor in the project's
+ * manifest: it has a file, changes that are unsaved, and undo steps, and it stays open whatever level is.
+ */
+struct SongWindow
+{
+  bool open = false;
+  /// As of the last frame it was drawn, as the shortcuts go by it
+  bool focused = false;
+  /// Whether its notes were on screen then, for the keys that change them
+  bool notes_shown = false;
+  /// Whether there is one
+  bool loaded = false;
+  sound::Song song;
+  /// Where it is kept, not relative to the project; empty until it has been saved
+  Path path;
+  audio::History history;
+  /// It was changed since the last undo step. The step is made once whatever is changing it is let go.
+  bool changed = false;
+  FixedString<48> change;
+
+  std::size_t scene = 0;
+  /// Selected
+  std::size_t element = 0;
+  /// Whether the title of the editor's window says that there are changes to it
+  bool in_title = false;
+  /// The last selected that plays notes, which are the ones shown
+  std::size_t notes = 0;
+  audio::NotePick pick;
+  PianoRoll roll;
+  SongGraph graph;
+  /// A tick to start playing from
+  std::int32_t cursor = 0;
+  /// Of a sound, the one to play next, and whether that is another each time
+  int variant = 0;
+  bool each_in_turn = true;
+  /// The name being typed for the selected element or scene
+  Name name;
+  /// Has the tab with the notes, or else the one with the wires, come to the front
+  bool show_notes = false;
+  bool show_wires = false;
+
+  /// What was asked for, while there is something to be saved first
+  SongRequest request = SongRequest::kNone;
+  Path requested;
+  /// What was last done, or why it was not
+  FixedString<256> message;
+};
+
+/// The songs and sounds that the project's folders have
+struct SongFiles
+{
+  static constexpr std::size_t kCapacity = 512;
+  std::span<Path> paths;
+  std::size_t count = 0;
+  /// The project they are of
+  Path root;
+  bool stale = true;
+};
+
+/// What is heard, and what it is played with
+struct SoundPlayer
+{
+  audio::Output* output = nullptr;
+  float volume = 0.8F;
+  /// The loudest it has been, falling away
+  float peak = 0.0F;
+  /// For a note tried out, or a song that a slot of the level names
+  sound::Song beside;
+  /// What plays, if it is a file
+  Path playing;
+  /// Which of a sound's variants a slot's play button plays next
+  int variant = 0;
+  /// The one chosen from a slot's list
+  Path chosen;
+
+  sound::Heap heap;
+  sound::Soundfont font;
+  bool font_loaded = false;
+  /// The one that is loaded, or that would not
+  Path font_path;
+  FixedString<256> font_problem;
+  SongFiles files;
 };
 
 struct App
@@ -1265,6 +1470,9 @@ struct App
   LookCache looks;
   /// The Weather window
   WeatherWindow weather;
+  /// The Songs window, and what there is to hear
+  SongWindow song;
+  SoundPlayer sound;
   VersionWindow version;
   /**
    * @brief The member Open project should open first, rather than the project's first member
@@ -1449,6 +1657,8 @@ struct App
   level::Settings new_settings;
   /// Exit once the level save in progress (or about to be chosen in the save dialog) succeeds
   bool exit_after_save = false;
+  /// Set by "Save and quit" while a place for the open song is being chosen: goes on with quitting once it has one
+  bool exit_after_song = false;
   /// Scripted smoke test: drives generators, undo, save/load and exports through the UI code paths
   bool smoke = false;
   int smoke_step = 0;

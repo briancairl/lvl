@@ -380,6 +380,13 @@ struct Project
    * world the game holds at once. Off by default: a level that fits in memory gains nothing from it.
    */
   int sector_size = 0;
+  /**
+   * @brief The soundfont its songs and MIDI files are played with, relative to the root; empty for none
+   *
+   * One for the project, as the game has one. The songs themselves are not listed anywhere: a slot names one by its
+   * path, as it does a recording.
+   */
+  Path soundfont;
   /// Member levels, in the order the project lists them
   memory::Vector<LevelEntry> levels;
   /// Flat name table the LevelEntry spans point into

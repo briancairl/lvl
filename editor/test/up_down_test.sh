@@ -13,7 +13,10 @@ BINARY="$(realpath "$1")"
 # A software GL stack races inside Mesa itself, which would fail the thread-sanitizer build; the
 # file says which report and why it is not ours. Ignored by builds that are not sanitized.
 export TSAN_OPTIONS="suppressions=$(realpath "$2")${TSAN_OPTIONS:+:${TSAN_OPTIONS}}"
+MAKE_FONT="$(realpath "$3")"
 cd "${TEST_TMPDIR:-$(mktemp -d)}"
+# The session plays with a soundfont if there is one here
+"${MAKE_FONT}" smoke_font.sf2
 # The per-user settings (recent files, bookmarks, the UI layout) go in a folder of the test's own,
 # so a run by hand neither reads the user's layout nor overwrites it
 export XDG_CONFIG_HOME="${PWD}/config"
@@ -23,7 +26,7 @@ rm -rf "${XDG_CONFIG_HOME}"
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 export GIT_AUTHOR_NAME="lvl smoke" GIT_AUTHOR_EMAIL="smoke@example.com"
 export GIT_COMMITTER_NAME="lvl smoke" GIT_COMMITTER_EMAIL="smoke@example.com"
-RUN=("${BINARY}" --smoke --frames=2000 --hidden --memory=256 --screenshot=final.png)
+RUN=("${BINARY}" --smoke --frames=2000 --hidden --memory=320 --screenshot=final.png)
 if [[ -z "${DISPLAY:-}" ]]; then
   RUN=(xvfb-run -a -s "-screen 0 1600x900x24" "${RUN[@]}")
 fi
@@ -63,6 +66,8 @@ ls smoke_project/rules/*.rules.json >/dev/null 2>&1 || fail "the project wrote n
 # An object is the project's rather than the level's, and one was edited just before "Save and quit"
 grep -q '"labelled on the way out"' smoke_project/objects/objects.json ||
   fail "quitting through Save left the project's unsaved changes behind"
+# And one song, changed just before: it has a file of its own
+grep -q '"bpm": 87' smoke_project/songs/new-song.song.json || fail "quitting through Save left the song's changes behind"
 # A member level is saved in project scope, so its file carries none of the shared sections
 if grep -q '^  "tilesets"' smoke_project/levels/demo.json; then
   fail "a member level was saved standalone, not in project scope"
@@ -79,7 +84,7 @@ windows "${LAYOUT}" | grep -qx "weather=1" || fail "the UI layout does not recor
 FIRST="$(windows "${LAYOUT}")"
 # A second launch reads it back: had it built the defaults instead, the mini-preview would be open
 # and Weather closed when it writes the layout again on the way out
-AGAIN=("${BINARY}" --frames=20 --hidden --memory=256)
+AGAIN=("${BINARY}" --frames=20 --hidden --memory=320)
 if [[ -z "${DISPLAY:-}" ]]; then
   AGAIN=(xvfb-run -a -s "-screen 0 1600x900x24" "${AGAIN[@]}")
 fi

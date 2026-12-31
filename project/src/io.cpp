@@ -13,7 +13,7 @@
  *   "weather_effects": [...], "weather_patterns": [{"name": ..., "tiers": [...]}],
  *   "tilesets": ["tilesets/forest.tileset.json"],
  *   "rules": ["rules/forest.rules.json"],
- *   "sprites": [...], "animations": [...],
+ *   "sprites": [...], "animations": [...], "soundfont": "assets/soundfonts/orchestra.sf2",
  *   "scatter": [
  *     {"name": "forest", "count": 40, "spacing": 1, "attempts": 64, "low": 0.3, "high": 0.6,
  *      "semantic": "grass", "blocked": ["nw", "ne", "sw", "se"], "only_empty": true,
@@ -796,6 +796,10 @@ Status save_project(const char* path, Project& project, level::IoContext& ctx)
         {
           json::write(j, "sector_size", project.sector_size);
         }
+        if (!project.soundfont.empty())
+        {
+          json::write(j, "soundfont", project.soundfont);
+        }
         save_levels(j, project);
       },
       2);
@@ -885,6 +889,11 @@ Status load_project(const char* path, Project& project, level::IoContext& ctx)
         {
           r.fail("\"sector_size\" is %d, but a sector cannot be smaller than nothing", project.sector_size);
         }
+      }
+      if (r.ok())
+      {
+        project.soundfont.clear();
+        r.get_optional(j, "soundfont", project.soundfont);
       }
       if (r.ok())
       {

@@ -40,7 +40,7 @@ lvl::editor::App app;
 struct Options
 {
   const char* path = nullptr;
-  std::size_t memory_mib = lvl::kIsWeb ? 512 : 1024;
+  std::size_t memory_mib = lvl::kIsWeb ? 640 : 1280;
   std::size_t frames = 0;
   bool hidden = false;
   bool demo = false;

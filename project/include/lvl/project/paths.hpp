@@ -86,12 +86,18 @@ enum class Folder : std::uint8_t
   kImages,
   /// What regions, materials and weather effects sound like, copied in on import like an atlas
   kAudio,
+  /// The instruments its songs and MIDI files are played with
+  kSoundfonts,
+  /// Music written here: a file for each, in the shared sound engine's format, which slots name as they do a recording
+  kSongs,
+  /// The same for what plays once
+  kSounds,
   kArtifacts,
   /// Levels cut into sectors for a game to stream, a folder each: made from levels/, never read back
   kSectors,
 };
 
-inline constexpr std::size_t kFolderCount = 14;
+inline constexpr std::size_t kFolderCount = 17;
 
 /// Path of <code>folder</code> relative to the root ("levels", "assets/atlases", ... ; "" for kRoot)
 [[nodiscard]] std::string_view folder_path(Folder folder);

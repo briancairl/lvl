@@ -44,7 +44,10 @@ constexpr const char* kLevelFilters = "Levels{.json,.lvlb,.bin},JSON{.json},Bina
 constexpr const char* kDataFilters = "JSON{.json},Binary{.lvlb,.bin},All files{.*}";
 constexpr const char* kImageFilters = "Images{.png,.jpg,.jpeg,.bmp,.tga,.gif,.psd,.hdr,.pic,.pnm},All files{.*}";
 constexpr const char* kPngFilters = "PNG{.png}";
-constexpr const char* kAudioFilters = "Audio{.ogg,.wav,.flac,.mp3},All files{.*}";
+constexpr const char* kAudioFilters = "Audio{.ogg,.wav,.flac,.mp3,.mid,.midi,.json},All files{.*}";
+constexpr const char* kSongFilters = "Songs and sounds{.json},All files{.*}";
+constexpr const char* kMidiFilters = "MIDI{.mid,.midi},All files{.*}";
+constexpr const char* kSoundfontFilters = "Soundfonts{.sf2,.sf3},All files{.*}";
 constexpr const char* kStyleFilters = "Style profiles{.json},All files{.*}";
 
 ImGuiFileDialog& dialog() { return *ImGuiFileDialog::Instance(); }
@@ -202,6 +205,37 @@ Setup setup(const App& app, FileAction action)
     return Setup{.title = "Choose material sound", .filters = kAudioFilters, .folder = project::Folder::kAudio};
   case FileAction::kWeatherSound:
     return Setup{.title = "Choose weather sound", .filters = kAudioFilters, .folder = project::Folder::kAudio};
+  case FileAction::kOpenSong:
+    return Setup{.title = "Open song or sound", .filters = kSongFilters, .folder = project::Folder::kSongs};
+  case FileAction::kSaveSong: {
+    Path file;
+    if (!app.song.path.empty())
+    {
+      file.assign(project::file_name(app.song.path.view()));
+    }
+    else
+    {
+      static_cast<void>(song_file(app, file));
+      file.assign(Path{project::file_name(file.view())}.view());
+    }
+    return Setup{
+      .title = app.song.song.one_shot ? "Save sound" : "Save song",
+      .filters = kSongFilters,
+      .save = true,
+      .folder = app.song.song.one_shot ? project::Folder::kSounds : project::Folder::kSongs,
+      .name = format<160>("%.150s", file.c_str())};
+  }
+  case FileAction::kImportMidi:
+    return Setup{.title = "Make a song of a MIDI file", .filters = kMidiFilters, .folder = project::Folder::kAudio};
+  case FileAction::kSoundfont:
+    return Setup{.title = "Choose soundfont", .filters = kSoundfontFilters, .folder = project::Folder::kSoundfonts};
+  case FileAction::kExportSoundfont:
+    return Setup{
+      .title = "Export a soundfont with only what is used",
+      .filters = kSoundfontFilters,
+      .save = true,
+      .folder = project::Folder::kSoundfonts,
+      .name = "game.sf2"};
   case FileAction::kLoadWfc:
     return Setup{.title = "Import WFC rules", .filters = kDataFilters, .folder = project::Folder::kRules};
   case FileAction::kSaveWfc:
@@ -407,6 +441,8 @@ void file_dialog(App& app)
   // by "Save as... and switch" cancels the switch (or the new level) -- left armed, the next save the
   // user made for any reason would replace the document under them
   app.exit_after_save = false;
+  app.exit_after_song = false;
+  app.song.request = SongRequest::kNone;
   app.switch_after_save = false;
   app.switch_to = project::kNoLevel;
   app.new_after_save = false;
