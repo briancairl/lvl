@@ -3226,8 +3226,7 @@ bool portal_target(App& app, Portal& portal)
       }
       if (ImGui::Selectable(entry.name.c_str(), portal.target_level == entry.name))
       {
-        portal.target_level = entry.name;
-        portal.target_portal.clear();
+        aim_portal(pr, entry, portal);
         changed = true;
       }
     }
@@ -3246,7 +3245,22 @@ bool portal_target(App& app, Portal& portal)
   // session is offered before any save; from the index otherwise, which is what a project knows
   // about a level it has not loaded
   const char* portal_preview = portal.target_portal.empty() ? "(none)" : portal.target_portal.c_str();
-  if (ImGui::BeginCombo("Target portal", portal_preview))
+  const auto link = portal_link_of(app, portal);
+  const bool dangling = link != project::LinkState::kResolved and link != project::LinkState::kSelf;
+  if (dangling)
+  {
+    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4{0.95F, 0.45F, 0.40F, 1.0F});
+  }
+  const bool open = ImGui::BeginCombo("Target portal", portal_preview);
+  if (dangling)
+  {
+    ImGui::PopStyleColor();
+    if (!open and ImGui::IsItemHovered())
+    {
+      ImGui::SetTooltip("%s", link_message(link, portal));
+    }
+  }
+  if (open)
   {
     if (ImGui::Selectable("(none)", portal.target_portal.empty()))
     {
@@ -3750,7 +3764,15 @@ void object_properties_window(App& app)
       {
         changed |= portal_target(app, *portal);
         changed |= enum_combo("Exit facing", portal->exit);
+        if (ImGui::IsItemHovered())
+        {
+          ImGui::SetTooltip("The way the player faces on coming out of this portal");
+        }
         changed |= ImGui::Checkbox("Requires interaction", &portal->interact);
+        if (ImGui::IsItemHovered())
+        {
+          ImGui::SetTooltip("Taken by interacting beside it, rather than by stepping into it");
+        }
       }
       if (auto* marker = reg.try_get<Marker>(e); marker != nullptr)
       {
@@ -4044,12 +4066,14 @@ void objects_panel(App& app)
         ImGui::PushStyleColor(ImGuiCol_Text, ImVec4{0.95F, 0.45F, 0.40F, 1.0F});
       }
       if (ImGui::Selectable(
-            format<128>(
-              "%s -> %s:%s##portal%u",
-              label.name.c_str(),
-              portal.target_level.empty() ? "(this level)" : portal.target_level.c_str(),
-              portal.target_portal.c_str(),
-              static_cast<unsigned>(e)),
+            (portal.target_level.empty() and portal.target_portal.empty())
+              ? format<128>("%s (arrival only)##portal%u", label.name.c_str(), static_cast<unsigned>(e))
+              : format<128>(
+                  "%s -> %s:%s##portal%u",
+                  label.name.c_str(),
+                  portal.target_level.empty() ? "(this level)" : portal.target_level.c_str(),
+                  portal.target_portal.empty() ? "(none)" : portal.target_portal.c_str(),
+                  static_cast<unsigned>(e)),
             app.entity == e,
             ImGuiSelectableFlags_AllowDoubleClick))
       {

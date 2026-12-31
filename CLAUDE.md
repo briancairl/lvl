@@ -350,7 +350,7 @@ the whole project instead of being skipped, since skipping it would shift every 
 hold many. The others are an index: a `LevelEntry` each, holding the name, the file, the grid size
 and the names of the level's portals and markers. That is enough to list the project, to offer a
 portal a destination, and to say whether a link still resolves (`portal_link` ->
-`kResolved`/`kSelf`/`kUnknownLevel`/`kUnknownPortal`) without loading one sibling. Opening a project
+`kResolved`/`kSelf`/`kUnknownLevel`/`kUnknownPortal`/`kNoPortal`) without loading one sibling. Opening a project
 reads one small file. The portal/marker names live in one flat `object_names` table that each entry
 spans into; it is reserved to `kMaxObjectNames` up front and never grown, so the rebuild every level
 save does reuses the same block instead of leaving the old one behind in the bump arena.
@@ -386,6 +386,11 @@ answers whether a link can be followed, `link_message` says what is missing, and
 draws red in the objects list and in the viewport with that message as its tooltip. A value naming
 nothing is still listed, red and disabled, so it can be seen and replaced rather than silently
 dropped.
+
+**A level with no portal is half a destination, and is as red as a dangling one** (`LinkState::kNoPortal`):
+the game goes to a portal and never to a level as such, so it leads nowhere. It used to read as a working
+link. Choosing a level therefore chooses its portal too where there is only one (`aim_portal`). A portal with
+neither is only arrived at, and the list says so.
 
 **The Project panel** (View > Project) lists the members -- each with its grid size, portal count
 and file, red when the file is not where the manifest says -- with Open, rename, and a delete button

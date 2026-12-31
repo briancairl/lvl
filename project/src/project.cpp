@@ -663,10 +663,11 @@ LinkState portal_link(const Project& project, std::string_view level, std::strin
   {
     return LinkState::kUnknownLevel;
   }
-  // An unnamed destination portal means "wherever the level puts arrivals", so it always resolves
+  // A level has no place of its own that arrivals are put, so its name alone is half a destination. The game
+  // takes a portal without the other half for one that is only arrived at
   if (portal.empty())
   {
-    return LinkState::kResolved;
+    return LinkState::kNoPortal;
   }
   const LevelEntry& entry = project.levels[index];
   const Name* names = portals_of(project, entry);

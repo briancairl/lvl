@@ -71,15 +71,19 @@ inline bool skip_while_busy(const App& app)
  *
  * The project's index answers for a sibling level without loading it. A destination that is this
  * level is answered from the live registry instead, because the index is only as fresh as the last
- * save and a portal made this session is not in it yet. An unset destination portal is not a
- * dangling one: the user is still filling the fields in.
+ * save and a portal made this session is not in it yet. With neither a level nor a portal it is only
+ * arrived at, which is nothing to fix. With a level and no portal it leads nowhere, whatever it looks like.
  */
 [[nodiscard]] inline project::LinkState portal_link_of(const App& app, const level::Portal& portal)
 {
   const bool self = portal.target_level.empty() or portal.target_level == app.level->settings.name;
   if (portal.target_portal.empty())
   {
-    return self ? project::LinkState::kSelf : project::portal_link(*app.project, portal.target_level.view(), {});
+    if (portal.target_level.empty())
+    {
+      return project::LinkState::kSelf;
+    }
+    return self ? project::LinkState::kNoPortal : project::portal_link(*app.project, portal.target_level.view(), {});
   }
   if (self)
   {
@@ -102,11 +106,25 @@ inline bool skip_while_busy(const App& app)
       "Level '%s' has no portal named '%s'. Its portals are known from when it was last saved.",
       portal.target_level.c_str(),
       portal.target_portal.c_str());
+  case project::LinkState::kNoPortal:
+    return format<160>(
+      "Leads nowhere: choose which portal of level '%s' it comes out of.", portal.target_level.c_str());
   case project::LinkState::kResolved:
   case project::LinkState::kSelf:
     break;
   }
   return "";
+}
+
+/// Points <code>portal</code> at member <code>entry</code>, and at the portal there if it has just the one
+inline void aim_portal(const project::Project& project, const project::LevelEntry& entry, level::Portal& portal)
+{
+  portal.target_level = entry.name;
+  portal.target_portal.clear();
+  if (entry.portal_count == 1)
+  {
+    portal.target_portal = project::portals_of(project, entry)[0];
+  }
 }
 
 /// The job memory of the running job (valid while a job runs)
