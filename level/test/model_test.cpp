@@ -1874,6 +1874,27 @@ TEST_F(LevelModel, SequencesSpanOnePackedFrameTable)
   EXPECT_EQ(validate_sequences(sheet), 0U);
 }
 
+TEST_F(LevelModel, ARectangleDrawnOnAnAtlasIsCutIntoWholeFramesOnIt)
+{
+  // Both of the pixels it is dragged between are in it, whichever way that is
+  EXPECT_EQ(dragged_rect(10, 20, 57, 51, 128, 64), (PixelRect{10, 20, 48, 32}));
+  EXPECT_EQ(dragged_rect(57, 51, 10, 20, 128, 64), (PixelRect{10, 20, 48, 32}));
+  // What is off the atlas is left out, and one that is all off it is none
+  EXPECT_EQ(dragged_rect(-5, 60, 3, 90, 128, 64), (PixelRect{0, 60, 4, 4}));
+  EXPECT_TRUE(dragged_rect(130, 10, 140, 20, 128, 64).empty());
+
+  EXPECT_EQ(lattice_frame({10, 20, 48, 32}, 1, 1, 128, 64), (PixelRect{10, 20, 48, 32}));
+  EXPECT_EQ(lattice_frame({10, 20, 48, 32}, 2, 3, 128, 64), (PixelRect{10, 20, 16, 16}));
+  // A pixel short or over is still the frames that were meant
+  EXPECT_EQ(lattice_frame({10, 20, 47, 33}, 2, 3, 128, 64), (PixelRect{10, 20, 16, 16}));
+  EXPECT_EQ(lattice_frame({10, 20, 49, 31}, 2, 3, 128, 64), (PixelRect{10, 20, 16, 16}));
+  // Unless that would take them off the atlas
+  EXPECT_EQ(lattice_frame({80, 0, 48, 10}, 1, 5, 128, 64), (PixelRect{80, 0, 9, 10}));
+  EXPECT_EQ(lattice_frame({0, 0, 2, 2}, 4, 4, 128, 64), (PixelRect{0, 0, 1, 1}));
+  EXPECT_TRUE(lattice_frame({126, 0, 2, 2}, 1, 3, 128, 64).empty());
+  EXPECT_TRUE(lattice_frame({}, 1, 1, 128, 64).empty());
+}
+
 TEST_F(LevelModel, RemovingASequenceTakesItsFrameSpeedsWithIt)
 {
   SpriteSheet sheet{arena};

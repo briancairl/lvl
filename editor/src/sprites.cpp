@@ -23,6 +23,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <utility>
 
 // ImGui
 #include <imgui.h>
@@ -84,6 +85,110 @@ SpriteSheet* open_sheet(App& app)
   }
   app.sprite.sheet = std::min(app.sprite.sheet, pr.sprites.size() - 1);
   return &pr.sprites[app.sprite.sheet];
+}
+
+/// The group of the selected sequence that is waiting for a rectangle to be drawn, or nullptr for none
+FrameGroup* redrawn_group(App& app, SpriteSheet& sheet)
+{
+  const SpriteWindow& w = app.sprite;
+  if (w.redrawing.empty() or w.sequence >= sheet.sequences.size())
+  {
+    return nullptr;
+  }
+  const SpriteSequence& sequence = sheet.sequences[w.sequence];
+  const std::size_t at = sequence.first + w.redrawing_group;
+  const bool there = w.redrawing_group < sequence.count and at < sheet.groups.size();
+  return (sequence.name == w.redrawing and there) ? &sheet.groups[at] : nullptr;
+}
+
+/**
+ * @brief Dragging out a rectangle on the atlas, whose item was the last one submitted, and what was drawn
+ *
+ * It is held in pixels of the atlas, so scrolling and zooming under it do not move it.
+ */
+void draw_rect_on_atlas(App& app, SpriteSheet& sheet, const ImVec2& origin)
+{
+  SpriteWindow& w = app.sprite;
+  const ImGuiIO& io = ImGui::GetIO();
+  const int x = static_cast<int>(std::floor((io.MousePos.x - origin.x) / w.zoom));
+  const int y = static_cast<int>(std::floor((io.MousePos.y - origin.y) / w.zoom));
+  if (ImGui::IsItemActivated())
+  {
+    w.dragging = true;
+    w.drag_x = x;
+    w.drag_y = y;
+  }
+  const ImVec2 clicked = io.MouseClickedPos[ImGuiMouseButton_Left];
+  const float moved = std::hypot(io.MousePos.x - clicked.x, io.MousePos.y - clicked.y);
+  const bool far_enough = moved >= io.MouseDragThreshold;
+  const PixelRect dragged = dragged_rect(w.drag_x, w.drag_y, x, y, sheet.image_width, sheet.image_height);
+  if (w.dragging and !ImGui::IsItemActive())
+  {
+    w.dragging = false;
+    // Anything else that ends it, such as Escape, is not finishing it
+    if (ImGui::IsMouseReleased(ImGuiMouseButton_Left))
+    {
+      if (far_enough)
+      {
+        take_drawn_rect(app, dragged);
+      }
+      else
+      {
+        w.drawn = PixelRect{};
+      }
+    }
+  }
+
+  const FrameGroup* const group = redrawn_group(app, sheet);
+  const bool dragging = w.dragging and far_enough;
+  const PixelRect& area = dragging ? dragged : w.drawn;
+  int rows = w.new_rows;
+  int cols = w.new_cols;
+  if (dragging and group != nullptr)
+  {
+    const bool grid = group->layout == FrameLayout::kGrid;
+    rows = grid ? group->rows : 1;
+    cols = grid ? group->cols : 1;
+  }
+  const PixelRect frame = lattice_frame(area, rows, cols, sheet.image_width, sheet.image_height);
+  if (!frame.empty())
+  {
+    // White over black, to be seen on any art and taken for no sequence's colour
+    ImDrawList* const draw = ImGui::GetWindowDrawList();
+    const auto at = [&](int px, int py) {
+      return ImVec2{origin.x + static_cast<float>(px) * w.zoom, origin.y + static_cast<float>(py) * w.zoom};
+    };
+    const ImVec2 p0 = at(frame.x, frame.y);
+    const ImVec2 p1 = at(frame.x + frame.w * cols, frame.y + frame.h * rows);
+    draw->AddRectFilled(p0, p1, IM_COL32(255, 255, 255, 36));
+    for (const auto& [color, thickness] : {std::pair{IM_COL32(0, 0, 0, 200), 3.0F}, {IM_COL32_WHITE, 1.0F}})
+    {
+      for (int c = 1; c < cols; ++c)
+      {
+        draw->AddLine(
+          at(frame.x + frame.w * c, frame.y), ImVec2{at(frame.x + frame.w * c, 0).x, p1.y}, color, thickness);
+      }
+      for (int r = 1; r < rows; ++r)
+      {
+        draw->AddLine(
+          at(frame.x, frame.y + frame.h * r), ImVec2{p1.x, at(0, frame.y + frame.h * r).y}, color, thickness);
+      }
+      draw->AddRect(p0, p1, color, 0.0F, 0, thickness);
+    }
+  }
+
+  if (dragging)
+  {
+    ImGui::SetTooltip("%d, %d\n%d x %d frame(s) of %dx%d", frame.x, frame.y, rows, cols, frame.w, frame.h);
+  }
+  else if (ImGui::IsItemHovered())
+  {
+    ImGui::SetTooltip(
+      "%d, %d%s",
+      x,
+      y,
+      (group == nullptr) ? "" : format<128>("\nDrag to draw the frames of '%s'", w.redrawing.c_str()));
+  }
 }
 
 /// Whether the mask for the snow that a sheet names, if any, is there and is one the game would take
@@ -294,6 +399,23 @@ void sequence_groups(App& app, SpriteSheet& sheet, std::size_t index)
                             "A repeat is that one frame shown again and again, drawn a way off each\n"
                             "time -- which is how a still thing is made to bob, sway or hop. Only the\n"
                             "picture moves: the collision box and the baseline stay where they are.");
+      const bool waiting = app.sprite.redrawing == sequence.name and app.sprite.redrawing_group == g - sequence.first;
+      if (ImGui::Button(waiting ? "Cancel###draw" : "Draw###draw"))
+      {
+        if (waiting)
+        {
+          app.sprite.redrawing.clear();
+        }
+        else
+        {
+          redraw_frame_group(app, g);
+          // The atlas is above, and may have been scrolled away to get here
+          ImGui::SetScrollY(0.0F);
+        }
+      }
+      ImGui::SetItemTooltip("Draw it instead: drag a rectangle over the atlas. For a grid that is all of its\n"
+                            "frames together, which it is then cut into by its rows and columns.");
+      ImGui::SameLine();
       int rect[4] = {group.rect.x, group.rect.y, group.rect.w, group.rect.h};
       ImGui::SetNextItemWidth(220.0F);
       if (ImGui::DragInt4("Frame (x, y, w, h)", rect, 1.0F, 0, 1 << 15))
@@ -447,6 +569,94 @@ void sprite_frame_image(
     uv0,
     uv1,
     IM_COL32((tint >> 24) & 0xFFU, (tint >> 16) & 0xFFU, (tint >> 8) & 0xFFU, tint & 0xFFU));
+}
+
+void redraw_frame_group(App& app, std::size_t group)
+{
+  const SpriteSheet* const sheet = open_sheet(app);
+  SpriteWindow& w = app.sprite;
+  w.redrawing.clear();
+  if (sheet == nullptr or w.sequence >= sheet->sequences.size())
+  {
+    return;
+  }
+  const SpriteSequence& sequence = sheet->sequences[w.sequence];
+  if (group >= sequence.first and group - sequence.first < sequence.count)
+  {
+    w.redrawing = sequence.name;
+    w.redrawing_group = group - sequence.first;
+  }
+}
+
+bool take_drawn_rect(App& app, const PixelRect& area)
+{
+  SpriteSheet* const sheet = open_sheet(app);
+  if (sheet == nullptr or area.empty())
+  {
+    return false;
+  }
+  SpriteWindow& w = app.sprite;
+  FrameGroup* const group = redrawn_group(app, *sheet);
+  if (group == nullptr)
+  {
+    w.drawn = area;
+    w.drawn_on = sheet->name;
+    w.ask_name = true;
+    return true;
+  }
+  const bool grid = group->layout == FrameLayout::kGrid;
+  const PixelRect frame =
+    lattice_frame(area, grid ? group->rows : 1, grid ? group->cols : 1, sheet->image_width, sheet->image_height);
+  if (frame.empty())
+  {
+    return false;
+  }
+  if (group->aabb == PixelRect{0, 0, group->rect.w, group->rect.h})
+  {
+    group->aabb = PixelRect{0, 0, frame.w, frame.h};
+  }
+  group->rect = frame;
+  w.redrawing.clear();
+  app.project_modified = true;
+  return true;
+}
+
+bool cut_sequence(App& app)
+{
+  SpriteSheet* const sheet = open_sheet(app);
+  if (sheet == nullptr)
+  {
+    return false;
+  }
+  SpriteWindow& w = app.sprite;
+  const int rows = std::max(w.new_rows, 1);
+  const int cols = std::max(w.new_cols, 1);
+  const bool drawn = !w.drawn.empty() and w.drawn_on == sheet->name;
+  const PixelRect area = drawn ? w.drawn : PixelRect{0, 0, sheet->image_width, sheet->image_height};
+  FrameGroup group;
+  group.layout = (rows * cols > 1) ? FrameLayout::kGrid : FrameLayout::kSingle;
+  group.rows = static_cast<std::uint16_t>(rows);
+  group.cols = static_cast<std::uint16_t>(cols);
+  group.rect = lattice_frame(area, rows, cols, sheet->image_width, sheet->image_height);
+  // From the frame's own corner, wherever on the atlas that is
+  group.aabb = PixelRect{0, 0, group.rect.w, group.rect.h};
+  if (group.rect.empty())
+  {
+    report(app, Status::error("%d x %d frames do not fit on the atlas there", rows, cols));
+    return false;
+  }
+  const std::size_t added = set_sequence(*sheet, w.new_sequence.view(), &group, 1);
+  if (added == kNoSequence)
+  {
+    report(app, Status::error("'%s' could not be added to the sheet", w.new_sequence.c_str()));
+    return false;
+  }
+  w.sequence = added;
+  w.frame = 0;
+  w.new_sequence.clear();
+  w.drawn = PixelRect{};
+  app.project_modified = true;
+  return true;
 }
 
 bool set_frame_motion(App& app, std::size_t group, const FrameMotion& motion)
@@ -750,6 +960,9 @@ void sprite_window(App& app)
     "A sprite sheet is named frame sequences cut out of an atlas, written in gft's own format: what a character "
     "walking or a sword swinging is drawn from. Every sequence's frames are boxed on the atlas in a colour of "
     "its own, the selected one in yellow.\n\n"
+    "Drag over the atlas to draw where a new sequence is cut from, all of its frames together. The rows and "
+    "columns beside its name say what that is cut into; then type the name and press Enter. A click takes the "
+    "rectangle away. \"Draw\" beside a frame's numbers has the next rectangle be that frame instead.\n\n"
     "A sequence name is global to the game, so two sheets defining one name is reported here. A sheet is named "
     "after its file.");
 
@@ -847,6 +1060,24 @@ void sprite_window(App& app)
   // ----------------------------------------------------------------------------------------------
   // The atlas
   // ----------------------------------------------------------------------------------------------
+  if (redrawn_group(app, sheet) == nullptr)
+  {
+    w.redrawing.clear();
+  }
+  if (w.drawn_on != sheet.name)
+  {
+    w.drawn = PixelRect{};
+  }
+  // An Escape that ends typing, or closes a prompt, is only for that
+  if (
+    ImGui::IsKeyPressed(ImGuiKey_Escape, false) and !ImGui::GetIO().WantTextInput and
+    ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows) and
+    !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel))
+  {
+    w.dragging = false;
+    w.drawn = PixelRect{};
+    w.redrawing.clear();
+  }
   const float atlas_height = std::max(160.0F, ImGui::GetContentRegionAvail().y * 0.45F);
   ImGui::BeginChild("##atlas", ImVec2{0, atlas_height}, ImGuiChildFlags_Borders | ImGuiChildFlags_ResizeY);
   if (atlas != nullptr and atlas->texture.valid())
@@ -855,7 +1086,6 @@ void sprite_window(App& app)
     const float ih = static_cast<float>(atlas->texture.height) * w.zoom;
     const ImVec2 p0 = ImGui::GetCursorScreenPos();
     ImGui::InvisibleButton("##canvas", ImVec2{iw, ih});
-    const bool hovered = ImGui::IsItemHovered();
     ImDrawList* draw = ImGui::GetWindowDrawList();
     checkerboard(draw, p0, ImVec2{p0.x + iw, p0.y + ih});
     draw->AddImage(texture_id(atlas->texture), p0, ImVec2{p0.x + iw, p0.y + ih});
@@ -918,12 +1148,7 @@ void sprite_window(App& app)
         }
       }
     }
-    if (hovered)
-    {
-      const ImVec2 mouse = ImGui::GetIO().MousePos;
-      ImGui::SetTooltip(
-        "%d, %d", static_cast<int>((mouse.x - p0.x) / w.zoom), static_cast<int>((mouse.y - p0.y) / w.zoom));
-    }
+    draw_rect_on_atlas(app, sheet, p0);
   }
   else
   {
@@ -935,8 +1160,19 @@ void sprite_window(App& app)
   // The sequences
   // ----------------------------------------------------------------------------------------------
   ImGui::TextDisabled("%zu sequence(s), %zu frame group(s)", sheet.sequences.size(), sheet.groups.size());
-  ImGui::SetNextItemWidth(160.0F);
-  input_text("New sequence", w.new_sequence);
+  ImGui::SetNextItemWidth(120.0F);
+  if (w.ask_name)
+  {
+    ImGui::SetKeyboardFocusHere();
+    w.ask_name = false;
+  }
+  const bool ready = atlas != nullptr and atlas->status.ok;
+  const bool entered = ImGui::InputTextWithHint(
+    "##new_sequence",
+    "new sequence",
+    w.new_sequence.data,
+    w.new_sequence.kMaxLength + 1,
+    ImGuiInputTextFlags_EnterReturnsTrue);
   ImGui::SameLine();
   ImGui::SetNextItemWidth(60.0F);
   ImGui::DragInt("##rows", &w.new_rows, 0.2F, 1, 64, "%d rows");
@@ -944,37 +1180,23 @@ void sprite_window(App& app)
   ImGui::SetNextItemWidth(60.0F);
   ImGui::DragInt("##cols", &w.new_cols, 0.2F, 1, 64, "%d cols");
   ImGui::SameLine();
-  ImGui::BeginDisabled(w.new_sequence.empty() or atlas == nullptr or !atlas->status.ok);
-  if (ImGui::Button("Cut"))
+  ImGui::BeginDisabled(w.new_sequence.empty() or !ready);
+  const bool again = find_sequence(sheet, w.new_sequence.view()) != kNoSequence;
+  if (ImGui::Button(again ? "Cut again###cut" : "Cut###cut") or (entered and ready and !w.new_sequence.empty()))
   {
-    // A new sequence starts as one lattice over the whole atlas; its rectangle is then dragged into
-    // place in the group's own fields, which is where every other number of a frame is edited too
-    const int cols = std::max(w.new_cols, 1);
-    const int rows = std::max(w.new_rows, 1);
-    FrameGroup group;
-    group.layout = (rows * cols > 1) ? FrameLayout::kGrid : FrameLayout::kSingle;
-    group.rows = static_cast<std::uint16_t>(rows);
-    group.cols = static_cast<std::uint16_t>(cols);
-    const int fw = (atlas != nullptr and atlas->image.width > 0) ? atlas->image.width / cols : 16;
-    const int fh = (atlas != nullptr and atlas->image.height > 0) ? atlas->image.height / rows : 16;
-    group.rect = PixelRect{0, 0, std::max(fw, 1), std::max(fh, 1)};
-    group.aabb = group.rect;
-    const std::size_t added = set_sequence(sheet, w.new_sequence.view(), &group, 1);
-    if (added == kNoSequence)
-    {
-      report(app, Status::error("'%s' could not be added to the sheet", w.new_sequence.c_str()));
-    }
-    else
-    {
-      w.sequence = added;
-      w.frame = 0;
-      app.project_modified = true;
-    }
-    w.new_sequence.clear();
+    cut_sequence(app);
   }
   ImGui::EndDisabled();
-  ImGui::SetItemTooltip("Add a sequence of rows x columns frames spanning the atlas, then drag its\n"
-                        "frame rectangle to where the art is.");
+  ImGui::SetItemTooltip(
+    "%s of rows x columns frames, out of the rectangle drawn on the atlas,\n"
+    "or of the whole atlas where none is. Enter in the name does it too.",
+    again ? "Replace the sequence of that name with one" : "Add a sequence");
+  if (!w.drawn.empty() and atlas != nullptr)
+  {
+    const PixelRect frame = lattice_frame(w.drawn, w.new_rows, w.new_cols, sheet.image_width, sheet.image_height);
+    ImGui::TextDisabled(
+      "%d x %d frame(s) of %dx%d at %d, %d", w.new_rows, w.new_cols, frame.w, frame.h, frame.x, frame.y);
+  }
 
   ImGui::BeginChild("##sequences", ImVec2{0, 0}, ImGuiChildFlags_Borders);
   ImGui::PushID("sequences");

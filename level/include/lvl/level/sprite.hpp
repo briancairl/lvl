@@ -231,6 +231,19 @@ using SpriteSheets = memory::Vector<SpriteSheet>;
  */
 bool migrate_sprite_sheet(SpriteSheet& sheet);
 
+/// The rectangle dragged from one pixel of an atlas to another, both of them in it, as far as it is on the atlas
+[[nodiscard]] PixelRect dragged_rect(int from_x, int from_y, int to_x, int to_y, int atlas_width, int atlas_height);
+
+/**
+ * @brief The first frame of the lattice of <code>rows</code> x <code>cols</code> that <code>area</code> is cut into
+ *
+ * The rest step right and down from it by its own size, as a grid's do. The frames are of whole pixels, the
+ * nearest size to what the area divides into (the even one, as frames mostly are, of two as near), so one drawn a pixel
+ * or two off still gives the frames that were meant. They never reach past the atlas; empty where not even frames of
+ * one pixel would fit on it.
+ */
+[[nodiscard]] PixelRect lattice_frame(const PixelRect& area, int rows, int cols, int atlas_width, int atlas_height);
+
 /// How many frames <code>group</code> yields (gft's getFrameCount)
 [[nodiscard]] std::size_t frame_count(const FrameGroup& group);
 

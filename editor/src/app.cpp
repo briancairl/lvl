@@ -2306,6 +2306,38 @@ ImGuiID material_sounds_id(ImGuiID window, level::MaterialId id)
   return ImHashStr("sounds", 0, ImHashData(&row, sizeof(row), ImHashStr("Materials", 0, window)));
 }
 
+/**
+ * @brief Drags the left button over the atlas of the Sprite sheets window, from one of its pixels to another
+ *
+ * All of it goes in at once and ImGui spreads it over the next two frames, so a real cursor over the window,
+ * which the platform reports after it, comes too late to take part.
+ */
+void smoke_drag_on_atlas(App& app, int from_x, int from_y, int to_x, int to_y)
+{
+  ImGuiWindow* const window = ImGui::FindWindowByName("Sprite sheets");
+  const ImGuiWindow* atlas = nullptr;
+  for (int i = 0; window != nullptr and window->Active and i < window->DC.ChildWindows.Size; ++i)
+  {
+    const ImGuiWindow* const child = window->DC.ChildWindows[i];
+    atlas = (child->ChildId == window->GetID("##atlas")) ? child : atlas;
+  }
+  if (atlas == nullptr)
+  {
+    report(app, Status::error("the atlas of the Sprite sheets window is not on screen"));
+    return;
+  }
+  const auto post = [&](int x, int y) {
+    // The middle of the pixel
+    ImGui::GetIO().AddMousePosEvent(
+      atlas->DC.CursorStartPos.x + (static_cast<float>(x) + 0.5F) * app.sprite.zoom,
+      atlas->DC.CursorStartPos.y + (static_cast<float>(y) + 0.5F) * app.sprite.zoom);
+  };
+  post(from_x, from_y);
+  ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+  post(to_x, to_y);
+  ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+}
+
 /// One scripted action per idle frame (see App::smoke); closes the editor when done
 void smoke(App& app)
 {
@@ -7530,6 +7562,101 @@ void smoke(App& app)
     app.project_modified = true;
     break;
   }
+  case 164: {
+    // Frames cut by drawing on the atlas, with the mouse and the keyboard as they come from the window
+    const project::SequenceRef bob = project::find_sequence(*app.project, "smoke_bob");
+    if (!bob.found())
+    {
+      report(app, Status::error("no sprite sheet to draw frames on"));
+      break;
+    }
+    app.sprite.sheet = bob.sheet;
+    app.sprite.sequence = bob.sequence;
+    app.sprite.open = true;
+    app.sprite.zoom = 2.0F;
+    app.sprite.new_rows = 2;
+    app.sprite.new_cols = 3;
+    app.sprite.new_sequence.clear();
+    ImGui::SetWindowFocus("Sprite sheets");
+    break;
+  }
+  case 165:
+    // One frame for the dock to bring the window to the front
+    break;
+  case 166:
+    // Two rows of three frames of 16x16, let go of a pixel short of that
+    smoke_drag_on_atlas(app, 10, 20, 56, 51);
+    break;
+  case 167:
+  case 168:
+    // The press and the release each take a frame, and the name is asked for in the one after
+    break;
+  case 169: {
+    SpriteWindow& w = app.sprite;
+    if (w.drawn != level::PixelRect{10, 20, 47, 32} or w.dragging)
+    {
+      report(app, Status::error("dragging over the atlas did not draw a rectangle on it"));
+    }
+    ImGui::GetIO().AddInputCharactersUTF8("smoke_drawn");
+    ImGui::GetIO().AddKeyEvent(ImGuiKey_Enter, true);
+    ImGui::GetIO().AddKeyEvent(ImGuiKey_Enter, false);
+    app.project_modified = false;
+    break;
+  }
+  case 170:
+  case 171:
+    break;
+  case 172: {
+    SpriteWindow& w = app.sprite;
+    const project::SequenceRef cut = project::find_sequence(*app.project, "smoke_drawn");
+    if (!cut.found() or cut.sheet != w.sheet or cut.sequence != w.sequence or !app.project_modified)
+    {
+      report(app, Status::error("naming what was drawn did not cut a sequence from it"));
+      break;
+    }
+    const level::SpriteSheet& sheet = app.project->sprites[cut.sheet];
+    const level::SpriteSequence& sequence = sheet.sequences[cut.sequence];
+    level::SpriteFrame last;
+    if (
+      level::frame_count(sheet, sequence) != 6 or !level::sequence_frame(sheet, sequence, 5, last) or
+      last.rect != level::PixelRect{42, 36, 16, 16} or last.aabb != level::PixelRect{0, 0, 16, 16} or !w.drawn.empty())
+    {
+      report(app, Status::error("what was drawn was not cut into its rows and columns"));
+    }
+    // And the same group drawn somewhere else, upwards
+    redraw_frame_group(app, sequence.first);
+    smoke_drag_on_atlas(app, 29, 23, 0, 0);
+    break;
+  }
+  case 173:
+  case 174:
+    break;
+  case 175: {
+    SpriteWindow& w = app.sprite;
+    const level::SpriteSheet& sheet = app.project->sprites[w.sheet];
+    const level::FrameGroup& group = sheet.groups[sheet.sequences[w.sequence].first];
+    if (
+      group.rect != level::PixelRect{0, 0, 10, 12} or group.aabb != level::PixelRect{0, 0, 10, 12} or group.rows != 2 or
+      group.cols != 3 or !w.redrawing.empty() or !w.drawn.empty())
+    {
+      report(app, Status::error("drawing a frame group again did not move it to what was drawn"));
+    }
+    // A click draws nothing, and takes away what was drawn
+    take_drawn_rect(app, level::PixelRect{4, 4, 8, 8});
+    w.ask_name = false;
+    smoke_drag_on_atlas(app, 40, 40, 40, 40);
+    break;
+  }
+  case 176:
+  case 177:
+    break;
+  case 178:
+    if (!app.sprite.drawn.empty())
+    {
+      report(app, Status::error("a click on the atlas did not take the drawn rectangle away"));
+    }
+    app.sprite.open = false;
+    break;
   default:
     // Finish through "Save and quit": the editor exits once the save succeeds
     LVL_LOG_INFO() << "Smoke test complete";

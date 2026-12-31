@@ -762,6 +762,27 @@ void sprite_frame_image(
  */
 bool set_frame_layout(App& app, std::size_t group, level::FrameLayout layout);
 
+/**
+ * @brief Has the next rectangle drawn on the atlas be where frame group <code>group</code> of the open sheet is cut
+ *
+ * It is for the one rectangle only, and is forgotten if another sequence is selected first.
+ */
+void redraw_frame_group(App& app, std::size_t group);
+
+/**
+ * @brief Takes a rectangle drawn on the atlas of the open sheet
+ *
+ * It is cut into the rows and columns of the group waiting for one (redraw_frame_group), or else kept as
+ * what the next sequence is cut from. A collision box that was the whole frame goes on being that.
+ *
+ * @return false, with nothing changed, if it is empty or too small to cut
+ */
+bool take_drawn_rect(App& app, const level::PixelRect& area);
+
+/// Cuts the sequence <code>App::sprite.new_sequence</code> names, and its rows and columns, out of the rectangle
+/// that was drawn, or of the whole atlas where none was, and selects it; false, reported, if it cannot be
+bool cut_sequence(App& app);
+
 /// Gives a repeated frame of the open sheet the offsets of <code>motion</code> in place of its own
 bool set_frame_motion(App& app, std::size_t group, const level::FrameMotion& motion);
 

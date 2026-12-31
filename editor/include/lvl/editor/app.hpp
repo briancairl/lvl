@@ -571,6 +571,20 @@ struct SpriteWindow
   float fps = 12.0F;
   /// Seconds into the preview, carried between frames
   float elapsed = 0.0F;
+  /// A rectangle is being dragged out on the atlas, from this pixel of it
+  bool dragging = false;
+  int drag_x = 0;
+  int drag_y = 0;
+  /// The rectangle last drawn, which is what the next sequence is cut from (empty for the whole atlas), and
+  /// the sheet it was drawn on, by name
+  level::PixelRect drawn;
+  Name drawn_on;
+  /// One was just drawn, so the next thing wanted is a name for the sequence
+  bool ask_name = false;
+  /// The sequence, by name, one of whose groups the next rectangle drawn is for (empty for none), and which
+  /// of its groups that is
+  Name redrawing;
+  std::size_t redrawing_group = 0;
   /// Name the next sequence taken from a dragged rectangle gets
   Name new_sequence;
   /// Rows and columns that rectangle is cut into (1x1 is a single frame)
