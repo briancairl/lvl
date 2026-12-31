@@ -1,4 +1,4 @@
-# lvl
+# <img src="docs/icon.png" width="32" height="32" alt=""> lvl
 
 A 2D tile-based game level editor written in C++20 with Dear ImGui. It builds natively (GLFW +
 OpenGL 3.3) and for the browser (Emscripten + WebGL2) from the same sources.
