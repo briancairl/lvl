@@ -497,6 +497,12 @@ pairs are separate because the two things are saved separately -- editing a tile
 changes the project, not the level that happens to be open -- and the title's star, the quit prompt
 and the browser's "leave site?" prompt all mean "either has changes".
 
+**What the project's levels share is marked through `shared_data_modified`**: tilesets, rule sets, seasons and the
+catalogs. It marks the open level always, and the project where there is a manifest to write. With no project folder
+the level's own file is what carries them, and a project marked then would never be saved, nor its star go away.
+Marking the level alone is what lost such an edit: "Save and quit" and "Save and switch" write the manifest only if
+the project has changed.
+
 ### A new level in an open project
 
 **File > New with a project open makes a new member of that project** (`request_new_level` ->
@@ -2892,6 +2898,8 @@ a layer written to the project's artifacts folder as a PNG; an atlas chosen from
   149-152);
   a sound for walking over a material chosen from outside the project, copied in, looping, drawn under the material
   in the catalogs panel and in the manifest, and one for a weather effect chosen the same way (steps 153-159);
+  a material added by the catalogs panel's own button, and one deleted, each a change to the project and not only to
+  the level, and to the level alone where there is no project folder (steps 160-163);
   then "Save and quit"
   ends the session, writing an edit that only the project held. It requires no
   errors logged; the final frame and exports are kept as test outputs. The script gives the

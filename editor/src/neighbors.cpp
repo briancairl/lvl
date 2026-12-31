@@ -550,7 +550,10 @@ void neighbors_window(App& app)
     "Rules are symmetric: B east of A also puts A west of B.");
   ImGui::EndGroup();
 
-  app.modified |= changed;
+  if (changed)
+  {
+    shared_data_modified(app);
+  }
   ImGui::End();
 }
 

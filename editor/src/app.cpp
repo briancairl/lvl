@@ -7465,6 +7465,54 @@ void smoke(App& app)
     {
       report(app, Status::error("the manifest does not say what the rain sounds like"));
     }
+    ImGui::SetWindowFocus("Catalogs & seasons");
+    break;
+  }
+  case 160: {
+    // An edit of a catalog has only the manifest to be written to, so it is the project's as well: "Save and quit"
+    // writes that only if it has changed. Here it is made by the panel's own button, pressed in the next frame
+    app.smoke_check.materials = app.project->materials.size();
+    app.modified = false;
+    app.project_modified = false;
+    if (const ImGuiWindow* win = ImGui::FindWindowByName("Catalogs & seasons"); win != nullptr)
+    {
+      ImGui::ActivateItemByID(ImHashStr("Add", 0, ImHashStr("Materials", 0, win->ID)));
+    }
+    break;
+  }
+  case 161:
+    // One frame for the button to be pressed in
+    break;
+  case 162: {
+    if (app.project->materials.size() != app.smoke_check.materials + 1 or !app.modified or !app.project_modified)
+    {
+      report(app, Status::error("a material added in the catalogs panel is not a change to the project"));
+    }
+    app.project_modified = false;
+    app.pending_delete = PendingDelete{
+      .kind = DeleteKind::kMaterial,
+      .index = app.project->materials.size() - 1,
+      .what = "the added material",
+      .confirmed = true};
+    break;
+  }
+  case 163: {
+    if (!app.project->materials.back().retired or !app.project_modified)
+    {
+      report(app, Status::error("a material deleted is not a change to the project"));
+    }
+    // With no project folder it is the level's file that carries them, and there is no manifest to wait for
+    const Path manifest = app.project_path;
+    app.project_path.clear();
+    app.modified = false;
+    app.project_modified = false;
+    shared_data_modified(app);
+    if (!app.modified or app.project_modified)
+    {
+      report(app, Status::error("a catalog edited with no project folder is not left to the level's file"));
+    }
+    app.project_path = manifest;
+    app.project_modified = true;
     break;
   }
   default:
@@ -7543,6 +7591,12 @@ void report(App& app, const Status& status)
     app.error = status.message;
     app.show_error = true;
   }
+}
+
+void shared_data_modified(App& app)
+{
+  app.modified = true;
+  app.project_modified = app.project_modified or !app.project_path.empty();
 }
 
 void invalidate_view(App& app)
@@ -8189,7 +8243,7 @@ void file_action(App& app, FileAction action, const char* path)
     break;
   case FileAction::kLoadWfc:
     small_io([&](level::IoContext& ctx) {
-      app.modified = true;
+      shared_data_modified(app);
       // The file names the set it holds, so it may be a new one; the open level switches to it,
       // since importing rules is how you say what this level should tile with
       std::size_t index = project::kNoRules;
