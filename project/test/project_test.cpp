@@ -191,6 +191,13 @@ TEST(Paths, ResolveAndRelativize)
   EXPECT_FALSE(project::is_inside("/p", "/pp/a.png"));
   EXPECT_TRUE(project::is_inside("/p", "/p/a.png"));
   EXPECT_FALSE(project::is_inside("/p", "/p"));
+  // As they are stored, one that is not absolute is the project's own, wherever the root is
+  EXPECT_FALSE(project::points_outside("/p", "assets/audio/a.ogg"));
+  EXPECT_FALSE(project::points_outside("p", "assets/audio/a.ogg"));
+  EXPECT_FALSE(project::points_outside("/p", "/p/a.png"));
+  EXPECT_FALSE(project::points_outside("/p", "..a.png"));
+  EXPECT_TRUE(project::points_outside("/p", "/pp/a.png"));
+  EXPECT_TRUE(project::points_outside("/p", "../audio/a.ogg"));
 }
 
 TEST(Paths, RoundTripsThroughTheProjectRoot)

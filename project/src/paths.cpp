@@ -251,6 +251,16 @@ bool is_inside(std::string_view root, std::string_view path)
   return is_separator(path[base.size()]);
 }
 
+bool points_outside(std::string_view root, std::string_view stored)
+{
+  if (is_absolute(stored))
+  {
+    return !is_inside(root, stored);
+  }
+  // Relative, it leaves the folder only by going up out of it
+  return stored == ".." or (stored.size() > 2 and stored.substr(0, 2) == ".." and is_separator(stored[2]));
+}
+
 Status relativize(std::string_view root, std::string_view path, Path& out)
 {
   std::string_view tail = path;

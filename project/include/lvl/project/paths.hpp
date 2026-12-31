@@ -132,6 +132,14 @@ Status resolve(std::string_view root, std::string_view relative, Path& out);
 [[nodiscard]] bool is_inside(std::string_view root, std::string_view path);
 
 /**
+ * @brief Whether <code>stored</code>, a path as a project's files have it, names something outside of the project
+ *
+ * One inside it is stored relative to the root (see relativize), which is_inside knows nothing of: it compares two
+ * paths that are written from the same place. One outside is absolute, or goes up out of the root ("../a.ogg").
+ */
+[[nodiscard]] bool points_outside(std::string_view root, std::string_view stored);
+
+/**
  * @brief <code>path</code> relative to <code>root</code>, or unchanged when it points outside
  *
  * Separators are normalized to '/'. This is what a project file stores, so a reference that stays
