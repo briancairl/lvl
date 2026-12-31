@@ -116,7 +116,11 @@ allocations, GL/GLFW, the system's sound library (miniaudio itself is given memo
 | `//procgen` | `noise` (heightmaps), `watershed` (erosion, flow routing, rivers/lakes/tunnels; a river's bed widens with the flow it gathers past the threshold and tapers into the terrain over its banks), `wfc` (solver), `autotile` (`paint_terrain`: a terrain and its border; `autotile`: the WFC-scored fallback), `fill` (`fill_masked`: a whole-map fill masked by the other layers), `scatter` (`scatter`: tile groups and footprints placed over an area, whole and clear of each other; `scatter_groups`: the same for groups alone), `steps` (`terrace`: a heightmap cut into whole levels; `tidy_levels`: squaring them into shapes the tiles can draw; `tile_steps`: the cliffs between them), `shape` (`apply_pyramid`: a mound stamped over a rectangle; `smooth_scalar`/`blurred_at`: a heightmap box-blurred) |
 | `//audio` | what there is to hear, around `@lvl_sound` (the engine, a repository of its own that the game uses too). `song`: a song's file (`song_io`), its undo steps (`History`), its notes (`notes.hpp`) and its elements and wires (`song_edit.hpp`). `font_trim`: a soundfont with only some of its instruments. `output`: the sound device, through miniaudio, and what plays on it |
 | `//render` | `preview` (`colorize`: a layer as one RGBA pixel per cell, used by the editor's overlays, the layer export and the mini-preview; a tile's pixel is its atlas tile's alpha-weighted mean color with its mean *coverage* as the alpha, so a part-transparent tile lets the layers under it through there as it does when drawn from the atlas), `compose` (full map PNG, mini-preview, `export_layer_png`) |
+<<<<<<< HEAD
 | `//editor` | `undo`, `jobs` (background jobs, incl. `RescanProjectJob` and `CompactCatalogsJob`), `style` (ImGui style profiles <-> JSON), `editor` (UI: `app.cpp` menus/jobs/dialogs/demo level, `viewport.cpp` canvas and tools, `panels.cpp`, `generate.cpp` the Generate panel's tabs (heightmap, water-shedding, WFC, fill, scatter, height steps), `panels.cpp` (including the Project panel: members, tilesets, rule sets), `adjacency.cpp` the Tile adjacency rules window, `neighbors.cpp` the pop-out drag-and-drop neighbor editor, `platform.cpp` window/GL/ImGui, `icon.hpp` the window's icon, `file_dialog.cpp` file dialogs, `recent.cpp` the recent levels, `layout.cpp` the UI layout kept between sessions, `deletion.cpp` delete buttons, `split.cpp` the Split tiles window, `squash.cpp` the Squash tile layers dialog, `sprites.cpp` the Sprite sheets window, `sprite_mask.cpp` the Sprite snow masks window (`mask_brush.hpp` is what it shares with Split tiles), `animation.cpp` the Object animations window, `boxes.cpp` the Boxes and baselines window, `weather.cpp` the Weather window, `songs.cpp` the Songs window and the open song's file, `piano_roll.cpp` its notes, `song_graph.cpp` its wires, `song_game.cpp` what it does about the game, `sound.cpp` playing things and the field that names an audio file, `game_objects.cpp` what can be done to a game object and how one is drawn, `game_object_list.cpp` the Game objects window and the menu it shares with the map, `game_object_fields.cpp` an object's fields, `version.cpp` the Version control window, `web.cpp` browser file upload/download), `config` (`config_path`/`write_config`: per-user settings files), `lvl` binary, `web` (wasm) |
+=======
+| `//editor` | `undo`, `jobs` (background jobs, incl. `RescanProjectJob` and `CompactCatalogsJob`), `style` (ImGui style profiles <-> JSON), `editor` (UI: `app.cpp` menus/jobs/dialogs/demo level, `viewport.cpp` canvas and tools, `panels.cpp`, `generate.cpp` the Generate panel's tabs (heightmap, water-shedding, WFC, fill, scatter, height steps), `panels.cpp` (including the Project panel: members, tilesets, rule sets), `adjacency.cpp` the Tile adjacency rules window, `neighbors.cpp` the pop-out drag-and-drop neighbor editor, `platform.cpp` window/GL/ImGui, `icon.hpp` the window's icon, `file_dialog.cpp` file dialogs, `recent.cpp` the recent levels, `layout.cpp` the UI layout kept between sessions, `deletion.cpp` delete buttons, `split.cpp` the Split tiles window, `squash.cpp` the Squash tile layers dialog, `sprites.cpp` the Sprite sheets window, `sprite_mask.cpp` the Sprite snow masks window (`mask_brush.hpp` is what it shares with Split tiles), `animation.cpp` the Object animations window, `boxes.cpp` the Boxes and baselines window, `weather.cpp` the Weather window, `songs.cpp` the Songs window and the open song's file, `piano_roll.cpp` its notes, `song_graph.cpp` its wires, `sound.cpp` playing things and the field that names an audio file, `game_objects.cpp` what can be done to a game object and how one is drawn, `game_object_list.cpp` the Game objects window and the menu it shares with the map, `game_object_fields.cpp` an object's fields, `version.cpp` the Version control window, `web.cpp` browser file upload/download), `config` (`config_path`/`write_config`: per-user settings files), `lvl` binary, `web` (wasm) |
+>>>>>>> origin/main
 | `//vcs` | `git`: a project folder's history, kept in the user's own git and limited to the folder (`read_snapshot` and its parsers, `init`, `commit`, `add_remote`, `push`, `restore`) |
 | `//tools` | `lvl_convert` |
 | `//platform/web` | HTML shell, browser smoke test |
@@ -1993,6 +1997,7 @@ plays once** (`Song::one_shot`): it has a length and up to eight variants, and i
 - **A drag is done afresh to the notes as they were when it began** (`PianoRoll::before`), so snapping never adds up.
   Notes past the end of a clip are kept, and not played.
 
+<<<<<<< HEAD
 **A song can follow the game**, which tells it seven things in every frame, each from 0 to 1 (`sound::GameSignal`:
 daylight, rain, wind, cold, season, speed and danger). They are lvl-sound's names, and what each is measured from is
 gft's business (`system/signals.hpp` there), so a change to that is a change to `signal_help` here.
@@ -2008,6 +2013,8 @@ gft's business (`system/signals.hpp` there), so a change to that is a change to 
   wired to it. They go by a seed, so it is the same every time. Trying out a note leaves them out (`make_audition`).
 - A sound follows nothing, since the game renders it as it loads. The tab says so.
 
+=======
+>>>>>>> origin/main
 **Playing** (`audio::Output`): the device is miniaudio's, opened when there is first something to hear and rested when
 there has been nothing for a while. One song is played as it is edited, and one other thing beside it: a note tried out,
 or a file. The audio callback allocates nothing. A changed song is copied and handed over whole
@@ -2863,10 +2870,16 @@ one check to mark required:
 - `//audio`: a song saved and read back, by its ending and with every kind of element; a file that is none, or bigger
   than there is room for, refused; a MIDI file made into a song; undo steps, the oldest dropped when there is no more
   room, and "saved" following along through undoing; notes moved, stretched, put on the grid and picked in a box, none
+<<<<<<< HEAD
   leaving the keyboard or the clip; elements laid out, renamed and told to be heard or not; a note tried out with all that the song does by itself left out; a soundfont of plain tones
   trimmed to some of its instruments, which sound as they did, and a damaged one refused; and the output: a song heard,
   changed and moved about in while it plays, going by what it is told of a game (told before or
   while it plays, kept when the song is changed, and nothing of it heard beside it), recordings of each format, a MIDI file, variants, and the whole of it with
+=======
+  leaving the keyboard or the clip; elements laid out, renamed and told to be heard or not; a soundfont of plain tones
+  trimmed to some of its instruments, which sound as they did, and a damaged one refused; and the output: a song heard,
+  changed and moved about in while it plays, recordings of each format, a MIDI file, variants, and the whole of it with
+>>>>>>> origin/main
   a thread of its own that takes the sound.
 - `//render`: tile colors, compose with seasons and overlays, size refusal, mini-preview, PNG export,
   one layer exported as a pixel per cell, a retired catalog entry drawing as nothing, and what the weather
@@ -3077,9 +3090,12 @@ a layer written to the project's artifacts folder as a PNG; an atlas chosen from
   there, a song made of a MIDI file, a soundfont that is not there reported, the window drawn under a job, steps of the
   drums dragged over, and a soundfont copied into the project, played, and exported with only what is used (steps
   213-276; `up_down_test.sh` makes the soundfont with `//audio:make_font`, and without it that part is skipped);
+<<<<<<< HEAD
   a scene added by its button, a rule by its own that has it play while there is danger, and a speaker that fades out
   with it, both heard as the danger is turned up and the scene going back once the rules are not gone by, the elements
   that write notes of their own drawn with their fields, and all of it in the song's file (steps 277-294);
+=======
+>>>>>>> origin/main
   then "Save and quit"
   ends the session, writing an edit that only the project held and one that only the song did. It requires no
   errors logged; the final frame and exports are kept as test outputs. The script gives the

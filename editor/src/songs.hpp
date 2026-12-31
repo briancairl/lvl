@@ -4,8 +4,13 @@
  * @file songs.hpp
  *
  * What the parts of the Songs window share: the window itself is songs.cpp, the notes are piano_roll.cpp, the wires
+<<<<<<< HEAD
  * song_graph.cpp, what it does about the game song_game.cpp, and everything about playing any of it sound.cpp. What the
  * rest of the editor needs of them is in internal.hpp.
+=======
+ * song_graph.cpp, and everything about playing any of it sound.cpp. What the rest of the editor needs of them is in
+ * internal.hpp.
+>>>>>>> origin/main
  */
 #pragma once
 
@@ -51,6 +56,7 @@ void show_clip(App& app);
 /// Everything under the "Wiring" tab
 void song_graph(App& app);
 
+<<<<<<< HEAD
 /// Everything under the "Game" tab
 void song_game(App& app);
 
@@ -69,6 +75,8 @@ void follow_signal(App& app, std::size_t element, std::size_t param, sound::Game
 /// Adds a rule for the scene shown
 void add_scene_rule(App& app);
 
+=======
+>>>>>>> origin/main
 /// The colour of a kind of element
 [[nodiscard]] ImU32 element_color(sound::ElementType type);
 

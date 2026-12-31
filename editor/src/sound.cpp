@@ -198,7 +198,10 @@ void update_sound(App& app)
 {
   SoundPlayer& s = app.sound;
   audio::update_output(*s.output);
+<<<<<<< HEAD
   audio::set_game(*s.output, app.song.signals, app.song.follow_rules);
+=======
+>>>>>>> origin/main
   s.peak = std::max(audio::take_peak(*s.output), s.peak * 0.9F);
   if (!audio::is_playing_beside(*s.output))
   {

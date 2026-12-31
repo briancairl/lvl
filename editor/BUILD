@@ -87,7 +87,10 @@ cc_library(
         "src/recent.cpp",
         "src/piano_roll.cpp",
         "src/selection.cpp",
+<<<<<<< HEAD
         "src/song_game.cpp",
+=======
+>>>>>>> origin/main
         "src/song_graph.cpp",
         "src/songs.cpp",
         "src/songs.hpp",

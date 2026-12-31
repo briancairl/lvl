@@ -420,6 +420,7 @@ TEST_F(SongTest, TriesOutOneNoteWithEverythingElseStill)
   EXPECT_FALSE(make_audition(song, 0, drone, 60, 100, 240, other).ok);
 }
 
+<<<<<<< HEAD
 TEST_F(SongTest, TriesOutANoteWhateverTheSongDoesByItself)
 {
   // Things that write their own notes, one by way of an arpeggiator, and an instrument that only danger brings in
@@ -453,6 +454,8 @@ TEST_F(SongTest, TriesOutANoteWhateverTheSongDoesByItself)
   }
 }
 
+=======
+>>>>>>> origin/main
 TEST_F(SongTest, KnowsWhatAPlayerCanGoOnWith)
 {
   ASSERT_TRUE(sound::copy(song, other).ok());

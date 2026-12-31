@@ -8525,6 +8525,7 @@ void smoke(App& app)
   case 275:
   case 276:
     break;
+<<<<<<< HEAD
   case 277:
     // Another scene, which a rule has play while there is danger, when the speaker also fades out. Both are made with
     // the buttons for it.
@@ -8653,6 +8654,8 @@ void smoke(App& app)
     break;
   case 294:
     break;
+=======
+>>>>>>> origin/main
   default:
     // Finish through "Save and quit": the editor exits once the save succeeds
     LVL_LOG_INFO() << "Smoke test complete";

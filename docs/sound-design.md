@@ -1,8 +1,13 @@
 # Generated sound for gft, composed in lvl
 
+<<<<<<< HEAD
 Status, 2026-12-31: phases 1 to 4 are done. The engine is [lvl-sound](https://github.com/briancairl/lvl-sound), gft
 plays what it makes wherever a recording can be named and tells it what is happening there, and lvl has the editor for it. Phase 5 is not
 begun.
+=======
+Status, 2026-12-31: phases 1 to 3 are done. The engine is [lvl-sound](https://github.com/briancairl/lvl-sound), gft
+plays what it makes wherever a recording can be named, and lvl has the editor for it. Phases 4 and 5 are not begun.
+>>>>>>> origin/main
 How the editor's part works is in `CLAUDE.md`, under "Songs and sounds".
 
 **Goal.** One sound engine, used by lvl to compose and by gft to play. Songs, MIDI files and designed sounds
@@ -94,12 +99,20 @@ keeps SFML until the last phase.
 
 ## Dynamic music
 
+<<<<<<< HEAD
 gft measures a few named signals, each from 0 to 1: `daylight`, `rain`, `wind`, `cold`, `season`, `speed`, `danger`.
 A song can use them in three ways, all authored in lvl:
 
 - **Modulation**: a signal drives any parameter over a range, such as rain opening a filter.
 - **Scenes**: as a bar begins, the first of the song's rules that holds says which scene plays. A rule is a signal and a
   range for it.
+=======
+gft publishes a few named signals, each from 0 to 1: `daylight`, `rain`, `wind`, `cold`, `season`, `speed`, `danger`.
+A song can use them in three ways, all authored in lvl:
+
+- **Modulation**: a signal drives any parameter over a range, such as rain opening a filter.
+- **Scenes**: a signal crossing a threshold changes scene at the next bar.
+>>>>>>> origin/main
 - **Generators**: elements that write notes instead of holding them: a random walk in key, an arpeggiator, a Euclidean
   rhythm, a drone. They are seeded, so the same seed gives the same music.
 
@@ -127,8 +140,12 @@ Each is useful by itself and gets its own pull request.
 2. **gft slots** (done): `.mid`, songs and sounds in the existing slots, natively and in the browser.
 3. **lvl editor** (done): sound output, play buttons, the Songs window, MIDI import, soundfont trimming. The game
    names its soundfont in its own `root.json`, so a trimmed one still has to be put there by hand.
+<<<<<<< HEAD
 4. **Dynamics** (done): signals, modulation, scene rules and generators. How hard the game says that it rains, blows or
    is dangerous was chosen by reading its numbers, and is to be tuned by ear once there is a song to do it with. Sounds
    follow nothing, as the game renders them once.
+=======
+4. **Dynamics**: signals, modulation, scene rules and generators.
+>>>>>>> origin/main
 5. **Unify**: move recorded tracks and sounds onto the same mixer, with one full-rate reverb and delay for the region
    instead of one per track. Last, because it touches sound that works today, and distance falloff has to match.
