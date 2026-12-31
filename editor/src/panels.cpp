@@ -2514,48 +2514,6 @@ bool weather_cell_edit(Settings& settings)
 
 }  // namespace
 
-AudioRequest audio_file_field(App& app, const Path& path, const char* none)
-{
-  const project::Project& pr = *app.project;
-  AudioRequest request = AudioRequest::kNone;
-  if (path.empty())
-  {
-    return ImGui::Button(format<96>("%s##pick", none)) ? AudioRequest::kChoose : AudioRequest::kNone;
-  }
-  Path absolute;
-  const bool missing = !project::resolve(pr.root.view(), path.view(), absolute).ok or !file::exists(absolute.c_str());
-  if (missing)
-  {
-    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4{0.95F, 0.45F, 0.40F, 1.0F});
-  }
-  const std::string_view name = project::file_name(path.view());
-  if (ImGui::Button(format<160>("%.*s##pick", static_cast<int>(name.size()), name.data())))
-  {
-    request = AudioRequest::kChoose;
-  }
-  if (missing)
-  {
-    ImGui::PopStyleColor();
-  }
-  ImGui::SetItemTooltip("%s%s", path.c_str(), missing ? "\nThere is no such file." : "");
-  ImGui::SameLine();
-  if (ImGui::SmallButton("x##clear"))
-  {
-    request = AudioRequest::kClear;
-  }
-  ImGui::SetItemTooltip("Take the sound away");
-  if (!missing and !app.project_path.empty() and project::points_outside(pr.root.view(), path.view()))
-  {
-    ImGui::SameLine();
-    if (ImGui::SmallButton("Copy in"))
-    {
-      request = AudioRequest::kCopyIn;
-    }
-    ImGui::SetItemTooltip("It is outside the project, which will not have it if its folder is moved");
-  }
-  return request;
-}
-
 bool material_sounds(App& app, MaterialId id)
 {
   // What each MaterialEvent is, in the order they are declared
@@ -2609,7 +2567,7 @@ bool material_sounds(App& app, MaterialId id)
       ImGui::TextUnformatted(kRows[i].label);
       ImGui::SetItemTooltip("%s", kRows[i].tooltip);
       ImGui::TableNextColumn();
-      switch (audio_file_field(app, sound.sound, "(the game's)..."))
+      switch (audio_file_field(app, sound.sound, "(the game's)...", AudioUse::kSound))
       {
       case AudioRequest::kNone:
         break;
@@ -2617,6 +2575,11 @@ bool material_sounds(App& app, MaterialId id)
         app.sound_material = id;
         app.sound_event = event;
         open_file_dialog(app, FileAction::kMaterialSound);
+        break;
+      case AudioRequest::kMade:
+        app.sound_material = id;
+        app.sound_event = event;
+        file_action(app, FileAction::kMaterialSound, app.sound.chosen.c_str());
         break;
       case AudioRequest::kCopyIn:
         app.sound_material = id;
@@ -3423,17 +3386,26 @@ bool region_tracks(App& app, Entity region)
     }
     ImGui::SameLine();
     // An outside file is copied into assets/audio, so the project stays movable as one folder
-    const std::string_view name = project::file_name(track.track.view());
-    if (ImGui::Button(
-          track.track.empty() ? "(no track)...##pick"
-                              : format<160>("%.*s##pick", static_cast<int>(name.size()), name.data())))
+    switch (audio_file_field(app, track.track, "(no track)...", AudioUse::kTrack))
     {
+    case AudioRequest::kNone:
+      break;
+    case AudioRequest::kChoose:
       app.track_target = e;
       open_file_dialog(app, FileAction::kRegionTrack);
-    }
-    if (!track.track.empty() and ImGui::IsItemHovered())
-    {
-      ImGui::SetTooltip("%s", track.track.c_str());
+      break;
+    case AudioRequest::kMade:
+      app.track_target = e;
+      file_action(app, FileAction::kRegionTrack, app.sound.chosen.c_str());
+      break;
+    case AudioRequest::kCopyIn:
+      app.track_target = e;
+      copy_asset_into_project(app, FileAction::kRegionTrack, track.track.view());
+      break;
+    case AudioRequest::kClear:
+      track.track.clear();
+      changed = true;
+      break;
     }
     ImGui::SameLine();
     ImGui::SetNextItemWidth(110.0F);

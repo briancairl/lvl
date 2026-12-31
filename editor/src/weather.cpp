@@ -155,13 +155,16 @@ bool effect_fields(App& app, WeatherEffect& e)
   ImGui::SetItemTooltip("Gaps between repeats, so a sparse effect need not be a sparse sheet");
 
   ImGui::PushID("sound");
-  switch (audio_file_field(app, e.sound, "(the game's)..."))
+  switch (audio_file_field(app, e.sound, "(the game's)...", AudioUse::kTrack))
   {
   case AudioRequest::kNone:
     break;
   case AudioRequest::kChoose:
     // The effect it is for is the selected one, which stays so while the dialog and the prompt are up
     open_file_dialog(app, FileAction::kWeatherSound);
+    break;
+  case AudioRequest::kMade:
+    file_action(app, FileAction::kWeatherSound, app.sound.chosen.c_str());
     break;
   case AudioRequest::kCopyIn:
     copy_asset_into_project(app, FileAction::kWeatherSound, e.sound.view());

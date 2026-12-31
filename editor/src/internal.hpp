@@ -182,6 +182,17 @@ enum class AudioRequest : std::uint8_t
   kCopyIn,
   /// No file
   kClear,
+  /// The song or sound in <code>App::sound.chosen</code>
+  kMade,
+};
+
+/// What a place for an audio file plays
+enum class AudioUse : std::uint8_t
+{
+  /// Something that goes on, for which a song is made
+  kTrack,
+  /// Something that plays once, for which a sound is made
+  kSound,
 };
 
 /**
@@ -189,9 +200,80 @@ enum class AudioRequest : std::uint8_t
  *
  * The name is red where no such file is there, since the game will not start without a sound it is told of.
  * One outside the project has a "Copy in" button. <code>none</code> is what the button says when there is no file.
- * The caller pushes an id around it, and does what is asked for.
+ * One that is there can be heard, and one made in the Songs window opened in it. The caller pushes an id around it, and
+ * does what is asked for.
  */
-AudioRequest audio_file_field(App& app, const Path& path, const char* none);
+AudioRequest audio_file_field(App& app, const Path& path, const char* none, AudioUse use);
+
+// Sound (sound.cpp)
+
+/// Divides up the memory there is for sound. The device itself is opened when there is first something to hear.
+void create_sound(App& app);
+void destroy_sound(App& app);
+
+/// Once a frame
+void update_sound(App& app);
+
+/// The project's soundfont, read in if it has not been, or nullptr: see <code>SoundPlayer::font_problem</code>
+const sound::Soundfont* soundfont(App& app);
+
+/// Forgets the soundfont as it was read, to read it again when it is next needed
+void reload_soundfont(App& app);
+
+/// Makes a file the project's soundfont, or nothing
+void set_soundfont(App& app, std::string_view stored);
+
+/// Writes the soundfont with only what the project's songs, sounds and MIDI files play
+void export_soundfont(App& app, const char* path);
+
+/// The button that names the soundfont, and what can be done with it
+void soundfont_field(App& app);
+
+/// Plays a sound file of any kind, given as the project stores it, in place of whatever is playing. False if it cannot.
+bool play_file(App& app, std::string_view stored);
+void stop_file(App& app);
+
+/// Looks at which songs and sounds there are, if that may have changed (<code>SongFiles::stale</code>)
+void refresh_song_files(App& app);
+
+/// If the open song is playing, goes on with it as it is now
+void sync_song(App& app);
+
+/// The button that plays the open song or stops it; true when it is pressed
+bool transport_button(App& app);
+
+// Songs (songs.cpp)
+
+/// The Songs window, if it is open
+void songs_window(App& app);
+
+/// Whether the open song has changes that its file does not
+[[nodiscard]] bool song_modified(const App& app);
+
+/// Makes a new song, or opens one, asking first about what is unsaved of the one that is open
+void request_song(App& app, SongRequest request, std::string_view path = {});
+
+/// Asks that, once a frame
+void song_prompt(App& app);
+
+/// Whether the open song can be saved without asking where
+[[nodiscard]] bool song_has_place(const App& app);
+
+/// Where in the project the open song would go, relative to its root, under a name that is not taken
+Status song_file(const App& app, Path& out);
+
+/// Saves the open song, if there is one. False if it was not: that failed, or the user is being asked where to.
+bool save_song(App& app);
+bool save_song_as(App& app, std::string_view path);
+
+/// Goes on with whatever was waiting for it to be saved
+void song_saved(App& app);
+
+/// Reads the open song again, as its file has been replaced, or closes it if that has gone
+void reread_song(App& app);
+
+/// What the keys do while the Songs window has the focus; true if they are not to do anything else
+bool song_shortcuts(App& app);
 
 /// The sounds of one material of the project, as the catalogs panel shows them; true if one was changed
 bool material_sounds(App& app, level::MaterialId id);

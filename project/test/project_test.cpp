@@ -104,6 +104,9 @@ TEST(Paths, FolderPaths)
   EXPECT_EQ(project::folder_path(project::Folder::kAtlases), "assets/atlases");
   EXPECT_EQ(project::folder_path(project::Folder::kImages), "assets/images");
   EXPECT_EQ(project::folder_path(project::Folder::kAudio), "assets/audio");
+  EXPECT_EQ(project::folder_path(project::Folder::kSoundfonts), "assets/soundfonts");
+  EXPECT_EQ(project::folder_path(project::Folder::kSongs), "songs");
+  EXPECT_EQ(project::folder_path(project::Folder::kSounds), "sounds");
   EXPECT_EQ(project::folder_path(project::Folder::kArtifacts), "artifacts");
 }
 
@@ -1424,6 +1427,28 @@ TEST(Manifest, NamesTheSectorsALevelIsExportedIn)
   {
     EXPECT_TRUE(read.levels[i].sectors.empty());
   }
+}
+
+TEST(Manifest, NamesTheSoundfontOnlyWhereThereIsOne)
+{
+  Fixture f;
+  const std::string root = temp_dir("manifest_soundfont");
+  project::Project p{f.project_arena};
+  populate(p, f.scratch, root);
+  const std::string manifest = root + "/project.json";
+  const auto text = [&] {
+    std::ifstream in{manifest};
+    return std::string{std::istreambuf_iterator<char>{in}, {}};
+  };
+  ASSERT_TRUE(project::save_project(manifest.c_str(), p, f.ctx).ok);
+  EXPECT_EQ(text().find("soundfont"), std::string::npos);
+  p.soundfont.assign("assets/soundfonts/a.sf2");
+  ASSERT_TRUE(project::save_project(manifest.c_str(), p, f.ctx).ok);
+  memory::Arena other;
+  memory::push(f.shared, other, 4UL << 20, "project-b");
+  project::Project read{other};
+  ASSERT_TRUE(project::load_project(manifest.c_str(), read, f.ctx).ok);
+  EXPECT_EQ(read.soundfont, std::string_view{"assets/soundfonts/a.sf2"});
 }
 
 TEST(Manifest, TwoLevelsNeverShareASectorsFolder)

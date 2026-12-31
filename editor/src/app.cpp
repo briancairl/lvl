@@ -19,6 +19,8 @@
 
 // LVL
 #include "internal.hpp"
+#include "lvl/audio/song_edit.hpp"
+#include "lvl/audio/song_io.hpp"
 #include "lvl/core/file.hpp"
 #include "lvl/core/json.hpp"
 #include "lvl/core/logging.hpp"
@@ -34,6 +36,7 @@
 #include "lvl/project/game_objects.hpp"
 #include "lvl/project/io.hpp"
 #include "lvl/project/paths.hpp"
+#include "songs.hpp"
 
 namespace lvl::editor
 {
@@ -48,8 +51,10 @@ constexpr bool vcs_ui = !web::kAvailable;
 void reserve_memory(App& app)
 {
   Memory& m = app.memory;
-  const std::size_t total = app.config.total;
-  memory::create(m.root, total, "editor");
+  memory::create(m.root, app.config.total, "editor");
+  // What there is to hear, most of it for a soundfont (see create_sound). The rest are parts of what is left.
+  memory::push(m.root, m.sound, app.config.total / 5, "sound");
+  const std::size_t total = app.config.total - app.config.total / 5;
   memory::push(m.root, m.documents[0], total / 100 * 15, "document-a");
   memory::push(m.root, m.documents[1], total / 100 * 15, "document-b");
   // The catalogs, seasons, tilesets and rule sets the levels share (paired like the documents)
@@ -67,7 +72,7 @@ void reserve_memory(App& app)
   // The version history the Version control window shows: names and short lines of text
   memory::push(m.root, m.vcs, total / 1000 * 4, "vcs");
   memory::push(m.root, m.jobs, "jobs");
-  LVL_LOG_INFO() << "Reserved " << memory::Bytes{total} << " for the editor";
+  LVL_LOG_INFO() << "Reserved " << memory::Bytes{app.config.total} << " for the editor";
 }
 
 /// Uploads freshly decoded atlases (now in asset arena <code>index</code>) and computes tile colors
@@ -110,8 +115,8 @@ void apply_atlases(App& app, AtlasImages& atlases, std::size_t index)
 
 void update_title(App& app)
 {
-  // The project and the level are saved separately, so the star means "either has changes"
-  const bool dirty = app.modified or app.project_modified;
+  // The project, the level and the open song are saved separately, so the star means "one of them has changes"
+  const bool dirty = app.modified or app.project_modified or song_modified(app);
   if (app.project_path.empty())
   {
     set_title(format<600>("lvl - %s%s", app.path.empty() ? "untitled" : app.path.c_str(), dirty ? " *" : ""));
@@ -847,6 +852,8 @@ void finish_job(App& app)
     app.version.reopen_after_job = false;
     app.reopen_level = app.level->settings.name;
     const Path manifest = app.project_path;
+    reread_song(app);
+    reload_soundfont(app);
     file_action(app, FileAction::kOpenProject, manifest.c_str());
   }
   // Whatever the job was, it may have written into the project folder
@@ -1015,14 +1022,23 @@ void exit_prompt(App& app)
     return;
   }
   const bool switching = app.switch_to != project::kNoLevel or app.new_after_save;
-  ImGui::Text("'%s' has unsaved changes.", app.path.empty() ? app.level->settings.name.c_str() : app.path.c_str());
+  const bool level_too = app.modified or app.project_modified;
+  if (level_too)
+  {
+    ImGui::Text("'%s' has unsaved changes.", app.path.empty() ? app.level->settings.name.c_str() : app.path.c_str());
+  }
+  if (!switching and song_modified(app))
+  {
+    ImGui::Text(
+      "The %s '%s' has unsaved changes.", app.song.song.one_shot ? "sound" : "song", app.song.song.name.c_str());
+  }
   ImGui::TextUnformatted(
     !switching             ? "Save them before quitting?"
       : app.new_after_save ? "Save them before starting a new level?"
                            : "Save them before opening the other level?");
   ImGui::Spacing();
   const char* save_label = switching ? (app.path.empty() ? "Save as... and switch" : "Save and switch")
-                                     : (app.path.empty() ? "Save as... and quit" : "Save and quit");
+                                     : (level_too and app.path.empty() ? "Save as... and quit" : "Save and quit");
   if (ImGui::Button(save_label) or ImGui::IsKeyPressed(ImGuiKey_Enter))
   {
     ImGui::CloseCurrentPopup();
@@ -1103,6 +1119,11 @@ void apply_import(App& app, FileAction action, std::string_view stored)
   case FileAction::kSeedImage:
     app.generators.seed_image.assign(stored);
     break;
+  case FileAction::kSoundfont:
+    set_soundfont(app, stored);
+    // At once, so that one that will not do says so
+    static_cast<void>(soundfont(app));
+    break;
   case FileAction::kRegionTrack:
     // The row that asked for a track is remembered, because the dialog and the prompt both outlive
     // the frame that drew it
@@ -1134,8 +1155,11 @@ void apply_import(App& app, FileAction action, std::string_view stored)
   }
 }
 
+/// For reading what is copied into the project, which may be a soundfont and so more than a frame has room for
+[[nodiscard]] memory::Arena& copy_scratch(App& app) { return busy(app) ? app.memory.frame : app.memory.jobs; }
+
 /**
- * @brief Takes an image the user chose, asking first if it is outside the project
+ * @brief Takes an image or a sound the user chose, asking first if it is outside the project
  *
  * A file already inside the tree is simply relativized, which is what makes a project portable
  * without the user thinking about it. One outside raises the prompt below; with no project folder
@@ -1153,11 +1177,15 @@ void request_import(App& app, FileAction action, const char* path)
     action == FileAction::kAtlasImage or action == FileAction::kSpriteAtlas or action == FileAction::kSpriteSnowMask;
   const bool audio =
     action == FileAction::kRegionTrack or action == FileAction::kMaterialSound or action == FileAction::kWeatherSound;
-  const project::Folder folder = atlas ? project::Folder::kAtlases
-    : audio                            ? project::Folder::kAudio
-                                       : project::Folder::kImages;
+  const audio::SoundKind kind = audio::sound_kind(std::string_view{path});
+  const project::Folder folder = atlas   ? project::Folder::kAtlases
+    : (action == FileAction::kSoundfont) ? project::Folder::kSoundfonts
+    : !audio                             ? project::Folder::kImages
+    : (kind == audio::SoundKind::kSong)  ? project::Folder::kSongs
+    : (kind == audio::SoundKind::kSound) ? project::Folder::kSounds
+                                         : project::Folder::kAudio;
   project::CopyPlan plan;
-  if (const Status s = project::plan_copy(pr.root.view(), folder, std::string_view{path}, app.memory.frame, plan);
+  if (const Status s = project::plan_copy(pr.root.view(), folder, std::string_view{path}, copy_scratch(app), plan);
       !s.ok)
   {
     report(app, s);
@@ -1353,7 +1381,7 @@ void import_prompt(App& app)
   if (ImGui::Button("Copy into the project") or ImGui::IsKeyPressed(ImGuiKey_Enter))
   {
     const Status s =
-      project::apply_copy(app.project->root.view(), pending.plan, pending.source.view(), app.memory.frame);
+      project::apply_copy(app.project->root.view(), pending.plan, pending.source.view(), copy_scratch(app));
     // The relative path is what the project file stores, so a moved folder still works
     const Path stored = pending.plan.destination;
     app.pending_import = PendingImport{};
@@ -1426,6 +1454,11 @@ void redo(App& app)
 
 void save(App& app)
 {
+  // The open song too, unless that would mean asking where to put it
+  if (song_modified(app) and song_has_place(app))
+  {
+    static_cast<void>(save_song(app));
+  }
   // The manifest first, and synchronously: a member level is written in project scope, so its file
   // means nothing without the manifest that holds the catalogs, tilesets and rules its cells name.
   // Writing the manifest before the level job starts also keeps the two out of each other's way.
@@ -1450,6 +1483,11 @@ void shortcuts(App& app)
   const bool popup_was_open =
     std::exchange(app.popup_open, ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel));
   if (io.WantTextInput or !std::holds_alternative<std::monostate>(app.job))
+  {
+    return;
+  }
+  // The Songs window has notes to delete and a song to undo, which are not to be the level's
+  if (song_shortcuts(app))
   {
     return;
   }
@@ -2179,6 +2217,8 @@ void main_menu(App& app)
       ImGui::SetItemTooltip("The collision box and baseline of many frames, of many animations, at once");
       ImGui::MenuItem("Game objects", nullptr, &app.game_object.open);
       ImGui::SetItemTooltip("The characters, items, trees, doors and lights placed in this project's levels");
+      ImGui::MenuItem("Songs", nullptr, &app.song.open);
+      ImGui::SetItemTooltip("Music and sounds, made here and played by the game");
       ImGui::MenuItem("Weather", nullptr, &app.weather.open);
       ImGui::SetItemTooltip("The full-screen effects this project draws, and the patterns a region follows");
       if constexpr (vcs_ui)
@@ -2355,6 +2395,65 @@ void smoke_drag_on_atlas(App& app, int from_x, int from_y, int to_x, int to_y)
   ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Left, true);
   post(to_x, to_y);
   ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+}
+
+/// Drags over the piano roll the same way, from the one tick and pitch to the other
+void smoke_drag_on_roll(App& app, float from_tick, int from_pitch, float to_tick, int to_pitch)
+{
+  const PianoRoll& r = app.song.roll;
+  const auto post = [&r](float tick, int pitch) {
+    ImGui::GetIO().AddMousePosEvent(
+      r.origin_x + (tick - r.left) * r.beat_width / static_cast<float>(sound::kTicksPerBeat),
+      r.origin_y + (r.top - static_cast<float>(pitch) - 0.5F) * r.row_height);
+  };
+  post(from_tick, from_pitch);
+  ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+  post(to_tick, to_pitch);
+  ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+}
+
+void smoke_press(ImGuiKey key, bool ctrl)
+{
+  ImGuiIO& io = ImGui::GetIO();
+  if (ctrl)
+  {
+    io.AddKeyEvent(ImGuiMod_Ctrl, true);
+  }
+  io.AddKeyEvent(key, true);
+  io.AddKeyEvent(key, false);
+  if (ctrl)
+  {
+    io.AddKeyEvent(ImGuiMod_Ctrl, false);
+  }
+}
+
+/// The loudest there is in the next second of whatever is playing
+float smoke_listen(App& app)
+{
+  memory::Scope scope{app.memory.frame};
+  constexpr std::size_t kSamples = 2UL * sound::kSampleRate;
+  const std::span<float> heard{memory::allocate<float>(app.memory.frame, kSamples, 0.0F), kSamples};
+  audio::render(*app.sound.output, heard);
+  float peak = 0.0F;
+  for (const float s : heard)
+  {
+    peak = std::max(peak, std::abs(s));
+  }
+  return peak;
+}
+
+/// The only note of the clip that is shown, or an error if it has another number of them
+sound::Note smoke_only_note(App& app, const char* after)
+{
+  const SongWindow& w = app.song;
+  const auto notes =
+    (w.notes < w.song.element_count) ? sound::notes_of(w.song, w.scene, w.notes) : std::span<const sound::Note>{};
+  if (notes.size() != 1)
+  {
+    report(app, Status::error("there are %zu notes in the piano roll after %s, and not one", notes.size(), after));
+    return {};
+  }
+  return notes[0];
 }
 
 /// One scripted action per idle frame (see App::smoke); closes the editor when done
@@ -7924,6 +8023,440 @@ void smoke(App& app)
   case 200:
   case 201:
     break;
+  case 203:
+    // A song, from an empty window to a file that something names, with the mouse and the keys
+    app.view.fit = true;
+    request_song(app, SongRequest::kNewSong);
+    if (!app.song.open or !app.song.loaded or song_modified(app) or app.song.song.element_count != 3)
+    {
+      report(app, Status::error("a new song is not a piano roll, an instrument and a speaker, or has changes"));
+    }
+    ImGui::SetWindowFocus("Songs");
+    break;
+  case 204:
+  case 205:
+    break;
+  case 206:
+    if (!app.song.focused or !app.song.notes_shown)
+    {
+      report(app, Status::error("the Songs window does not show the notes of the new song"));
+    }
+    app.modified = false;
+    smoke_drag_on_roll(app, 10.0F, 60, 480.0F, 60);
+    break;
+  case 207:
+  case 208:
+    // The press and the release each take a frame
+    break;
+  case 209: {
+    const sound::Note n = smoke_only_note(app, "drawing one");
+    if (n.start != 0 or n.length != 480 or n.pitch != 60 or !song_modified(app) or app.song.pick.count() != 1)
+    {
+      report(
+        app,
+        Status::error("a note drawn over the first beat of C4 is %d ticks at %d, of %d", n.length, n.start, n.pitch));
+    }
+    // Trying it out is what drawing it does as well
+    if (smoke_listen(app) < 0.01F)
+    {
+      report(app, Status::error("the note that was drawn was not heard"));
+    }
+    smoke_drag_on_roll(app, 240.0F, 60, 730.0F, 64);
+    break;
+  }
+  case 210:
+  case 211:
+    break;
+  case 212: {
+    const sound::Note n = smoke_only_note(app, "moving it");
+    if (n.start != 480 or n.length != 480 or n.pitch != 64)
+    {
+      report(app, Status::error("the note was moved to %d, %d, and not a beat on and to E4", n.start, n.pitch));
+    }
+    // By its end, to half of what it was
+    smoke_drag_on_roll(app, 955.0F, 64, 715.0F, 64);
+    break;
+  }
+  case 213:
+  case 214:
+    break;
+  case 215: {
+    const sound::Note n = smoke_only_note(app, "making it shorter");
+    if (n.start != 480 or n.length != 240)
+    {
+      report(app, Status::error("the note is %d ticks long, and not half of what it was", n.length));
+    }
+    smoke_press(ImGuiKey_D, true);
+    break;
+  }
+  case 216:
+  case 217:
+  case 218:
+    break;
+  case 219: {
+    const auto notes = sound::notes_of(app.song.song, app.song.scene, app.song.notes);
+    if (notes.size() != 2 or notes[1].start != 720 or app.song.pick.count() != 1 or !app.song.pick.test(1))
+    {
+      report(app, Status::error("Ctrl+D did not put the note after itself, or did not pick the new one"));
+    }
+    smoke_press(ImGuiKey_Z, true);
+    break;
+  }
+  case 220:
+  case 221:
+  case 222:
+    break;
+  case 223:
+    // The song's step alone, and nothing of the level's
+    if (const sound::Note n = smoke_only_note(app, "undoing"); n.start != 480 or app.modified)
+    {
+      report(app, Status::error("Ctrl+Z in the Songs window did not undo only what Ctrl+D did"));
+    }
+    smoke_press(ImGuiKey_Space, false);
+    break;
+  case 224:
+  case 225:
+    break;
+  case 226: {
+    const float peak = smoke_listen(app);
+    const audio::SongPosition at = audio::song_position(*app.sound.output);
+    if (peak < 0.01F or !at.playing or at.tick < 900.0)
+    {
+      report(app, Status::error("the song is not heard: it is at tick %.0f, and as loud as %.3f", at.tick, peak));
+    }
+    // Changed while it plays, and heard so without starting over
+    SongWindow& w = app.song;
+    w.song.elements[2].params[sound::speaker::kGain] = 0.0F;
+    song_changed(app, "Speaker off");
+    static_cast<void>(smoke_listen(app));
+    if (const float after = smoke_listen(app); after > 0.001F or audio::song_position(*app.sound.output).tick < 2700.0)
+    {
+      report(app, Status::error("turning the speaker down while the song plays left it as loud as %.3f", after));
+    }
+    smoke_press(ImGuiKey_Space, false);
+    break;
+  }
+  case 227:
+  case 228:
+    break;
+  case 229:
+    if (audio::song_position(*app.sound.output).playing)
+    {
+      report(app, Status::error("Space did not stop the song"));
+    }
+    smoke_press(ImGuiKey_Z, true);
+    break;
+  case 230:
+  case 231:
+  case 232:
+    break;
+  case 233:
+    if (app.song.song.elements[2].params[sound::speaker::kGain] == 0.0F)
+    {
+      report(app, Status::error("the speaker is still off after undoing that"));
+    }
+    smoke_press(ImGuiKey_S, true);
+    break;
+  case 234:
+  case 235:
+  case 236:
+    break;
+  case 237: {
+    // In the project, under its name, with nothing asked
+    if (song_modified(app) or !file::exists("smoke_project/songs/new-song.song.json"))
+    {
+      report(app, Status::error("Ctrl+S in the Songs window did not save the song into the project"));
+    }
+    // An effect, to be wired up by hand: the oscillator to it, and it to the speaker
+    SongWindow& w = app.song;
+    const std::size_t echo = sound::add_element(w.song, sound::ElementType::kDelay);
+    if (!sound::disconnect(w.song, 1, 2) or echo != 3)
+    {
+      report(app, Status::error("the new song's oscillator was not wired to its speaker"));
+    }
+    w.song.elements[echo].x = 360.0F;
+    w.song.elements[echo].y = 150.0F;
+    song_changed(app, "Add delay");
+    w.show_wires = true;
+    break;
+  }
+  case 238:
+  case 239:
+    break;
+  case 240: {
+    if (audio::is_heard(app.song.song, 1))
+    {
+      report(app, Status::error("the oscillator is said to be heard with nothing leading from it to the speaker"));
+    }
+    const SongGraph& g = app.song.graph;
+    const auto post = [&](std::size_t element, float x) {
+      const sound::Element& e = app.song.song.elements[element];
+      ImGui::GetIO().AddMousePosEvent(
+        g.origin_x + e.x - g.x + x * audio::kElementWidth, g.origin_y + e.y - g.y + audio::kElementHeight * 0.5F);
+    };
+    post(1, 1.0F);
+    ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+    post(3, 0.0F);
+    ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+    post(3, 1.0F);
+    ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+    // Anywhere on the element will do
+    post(2, 0.5F);
+    ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+    break;
+  }
+  case 241:
+  case 242:
+  case 243:
+  case 244:
+  case 245:
+    break;
+  case 246: {
+    const sound::Song& song = app.song.song;
+    if (!audio::is_heard(song, 1) or !audio::is_heard(song, 3) or song.wire_count != 3)
+    {
+      report(app, Status::error("dragging from port to port left %zu wires, and not three", song.wire_count));
+    }
+    static_cast<void>(save_song(app));
+    // Something else, with the song changed: that is asked about first
+    song_changed(app, "Nothing");
+    app.song.song.bpm = 133.0F;
+    request_song(app, SongRequest::kNewSound);
+    break;
+  }
+  case 247:
+    if (!ImGui::IsPopupOpen("Unsaved song") or app.song.song.one_shot)
+    {
+      report(app, Status::error("nothing was asked before a changed song made way for another"));
+    }
+    smoke_press(ImGuiKey_Enter, false);
+    break;
+  case 248:
+  case 249:
+    break;
+  case 250: {
+    SongWindow& w = app.song;
+    if (!w.song.one_shot or song_modified(app) or ImGui::IsPopupOpen("Unsaved song"))
+    {
+      report(app, Status::error("saving the song did not go on to the new sound"));
+    }
+    const sound::Note note{.start = 0, .length = 240, .pitch = 69, .velocity = 100};
+    if (!sound::set_notes(w.song, 0, 0, std::span{&note, 1}, sound::kTicksPerBeat).ok())
+    {
+      report(app, Status::error("the new sound has no piano roll"));
+    }
+    w.song.variants = 2;
+    w.song.vary_pitch = 1.0F;
+    song_changed(app, "Note");
+    static_cast<void>(save_song(app));
+    // Where a recording could be
+    app.sound_material = 1;
+    app.sound_event = level::MaterialEvent::kWalking;
+    file_action(app, FileAction::kMaterialSound, "smoke_project/sounds/new-sound.sound.json");
+    const auto& step_sound =
+      app.project->materials[1].sounds[static_cast<std::size_t>(level::MaterialEvent::kWalking)].sound;
+    if (step_sound != std::string_view{"sounds/new-sound.sound.json"})
+    {
+      report(
+        app, Status::error("the material sounds like '%s', and not like the sound made for it", step_sound.c_str()));
+    }
+    if (!play_file(app, step_sound.view()) or smoke_listen(app) < 0.01F)
+    {
+      report(app, Status::error("the sound made for the material is not heard"));
+    }
+    if (!play_file(app, "songs/new-song.song.json") or smoke_listen(app) < 0.01F)
+    {
+      report(app, Status::error("the song is not heard where it is named"));
+    }
+    stop_file(app);
+    app.sound.files.stale = true;
+    refresh_song_files(app);
+    if (app.sound.files.count != 2)
+    {
+      report(app, Status::error("the project has %zu songs and sounds, and not two", app.sound.files.count));
+    }
+    break;
+  }
+  case 251: {
+    // A MIDI file: a beat of middle C and then one of G, at 96 ticks to the beat
+    constexpr std::array<std::uint8_t, 45> kMidi{
+      'M',  'T', 'h', 'd',  0,  0,   0,  6,    0,  0, 0, 1,    0,  96,  'M', 'T',  'r', 'k', 0, 0,    0,    23, 0,
+      0xC0, 0,   0,   0x90, 60, 100, 96, 0x80, 60, 0, 0, 0x90, 67, 100, 96,  0x80, 67,  0,   0, 0xFF, 0x2F, 0};
+    if (!file::write("smoke_tune.mid", kMidi.data(), kMidi.size()).ok)
+    {
+      report(app, Status::error("the MIDI file was not written"));
+    }
+    file_action(app, FileAction::kImportMidi, "smoke_tune.mid");
+    const SongWindow& w = app.song;
+    const auto notes =
+      (w.notes < w.song.element_count) ? sound::notes_of(w.song, 0, w.notes) : std::span<const sound::Note>{};
+    if (w.song.one_shot or notes.size() != 2 or notes[1].start != 480 or notes[1].pitch != 67 or !song_modified(app))
+    {
+      report(app, Status::error("the MIDI file's two notes did not make a song that is not saved yet"));
+    }
+    // A soundfont that is not there is said to be so, where it is chosen, and is no more than silence
+    set_soundfont(app, "assets/soundfonts/none.sf2");
+    if (soundfont(app) != nullptr or app.sound.font_problem.empty())
+    {
+      report(app, Status::error("a soundfont that is not there is not reported"));
+    }
+    set_soundfont(app, {});
+    if (soundfont(app) != nullptr or !app.sound.font_problem.empty())
+    {
+      report(app, Status::error("a soundfont that was taken away is still said not to load"));
+    }
+    break;
+  }
+  case 252:
+    // Drawn with a job running, which has a window that ends itself twice abort
+    app.song.request = SongRequest::kNone;
+    save(app);
+    songs_window(app);
+    break;
+  case 253: {
+    // The song from before, to be left open with a change for "Save and quit" to write
+    song_changed(app, "Nothing");
+    request_song(app, SongRequest::kOpen, "smoke_project/songs/new-song.song.json");
+    static_cast<void>(save_song(app));
+    song_saved(app);
+    if (app.song.song.bpm != 133.0F or app.song.song.wire_count != 3)
+    {
+      report(app, Status::error("the song did not come back from its file as it was saved"));
+    }
+    app.song.song.bpm = 87.0F;
+    song_changed(app, "Tempo");
+    app.song.show_notes = true;
+    break;
+  }
+  case 254: {
+    // Drums beside it, whose first beat is dragged over
+    SongWindow& w = app.song;
+    const std::size_t drums = audio::add_lane(w.song, sound::ElementType::kDrums, sound::ElementType::kOscillator);
+    if (drums == sound::kNoElement)
+    {
+      report(app, Status::error("there was no room for drums"));
+      break;
+    }
+    song_changed(app, "Add lane");
+    select_element(app, drums);
+    // And the material that has the sound, with its play button
+    if (ImGuiWindow* win = ImGui::FindWindowByName("Catalogs & seasons"); win != nullptr)
+    {
+      win->StateStorage.SetInt(material_sounds_id(win->ID, 1), 1);
+    }
+    break;
+  }
+  case 255:
+  case 256:
+    break;
+  case 257: {
+    const PianoRoll& r = app.song.roll;
+    const auto post = [&r](float at, float row) {
+      ImGui::GetIO().AddMousePosEvent(r.origin_x + at * r.step_width, r.origin_y + row * r.step_height);
+    };
+    // The kick is the first row, which is at the bottom
+    post(0.5F, 3.5F);
+    ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+    post(3.5F, 3.5F);
+    ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+    break;
+  }
+  case 258:
+  case 259:
+    break;
+  case 260: {
+    const SongWindow& w = app.song;
+    const sound::Pattern& pattern = w.song.parts[w.scene][w.notes].pattern;
+    if (!pattern.test(0, 0) or !pattern.test(3, 0) or pattern.test(4, 0) or pattern.test(0, 1))
+    {
+      report(app, Status::error("dragging over the first four steps of the kick did not turn on those"));
+    }
+    if (smoke_listen(app) < 0.01F)
+    {
+      report(app, Status::error("the drum was not heard as it was put in"));
+    }
+    // One of plain tones, which up_down_test.sh makes. It is outside the project, so that is asked about
+    if (file::exists("smoke_font.sf2"))
+    {
+      file_action(app, FileAction::kSoundfont, "smoke_font.sf2");
+    }
+    else
+    {
+      LVL_LOG_INFO() << "There is no smoke_font.sf2: playing with a soundfont is not tested";
+    }
+    break;
+  }
+  case 261:
+    if (app.pending_import.action == FileAction::kSoundfont)
+    {
+      smoke_press(ImGuiKey_Enter, false);
+    }
+    break;
+  case 262:
+  case 263:
+    break;
+  case 264: {
+    if (!file::exists("smoke_font.sf2"))
+    {
+      break;
+    }
+    SongWindow& w = app.song;
+    const sound::Soundfont* const font = soundfont(app);
+    if (font == nullptr or app.project->soundfont != std::string_view{"assets/soundfonts/smoke_font.sf2"})
+    {
+      report(app, Status::error("the soundfont was not copied into the project and loaded"));
+      break;
+    }
+    const std::size_t roll = audio::add_lane(w.song, sound::ElementType::kPianoRoll, sound::ElementType::kSoundfont);
+    const sound::Note note{.start = 0, .length = 480, .pitch = 69, .velocity = 100};
+    if (
+      roll == sound::kNoElement or
+      !sound::set_notes(w.song, w.scene, roll, std::span{&note, 1}, 4 * sound::kTicksPerBeat).ok())
+    {
+      report(app, Status::error("there was no room for a lane with a soundfont instrument"));
+      break;
+    }
+    w.song.elements[roll + 1].params[sound::soundfont::kProgram] = 5.0F;
+    song_changed(app, "Add lane");
+    // Its fields have the names of the instruments
+    select_element(app, roll + 1);
+    hear_note(app, roll, 69, 100, sound::kTicksPerBeat);
+    if (smoke_listen(app) < 0.01F)
+    {
+      report(app, Status::error("a note of the soundfont's was not heard"));
+    }
+    // A MIDI file is played with all of its instruments, and that is one more to be kept
+    std::error_code ec;
+    std::filesystem::copy_file("smoke_tune.mid", "smoke_project/assets/audio/smoke_tune.mid", ec);
+    if (ec or !play_file(app, "assets/audio/smoke_tune.mid") or smoke_listen(app) < 0.01F)
+    {
+      report(app, Status::error("the MIDI file was not heard"));
+    }
+    stop_file(app);
+    file_action(app, FileAction::kExportSoundfont, "smoke_project/assets/soundfonts/small.sf2");
+    std::size_t all = 0;
+    std::size_t some = 0;
+    if (
+      !file::size("smoke_font.sf2", all).ok or !file::size("smoke_project/assets/soundfonts/small.sf2", some).ok or
+      some >= all)
+    {
+      report(app, Status::error("the soundfont for the game is %zu bytes, of the %zu that all of it is", some, all));
+    }
+    // It is one that can be used in the place of the other
+    set_soundfont(app, "assets/soundfonts/small.sf2");
+    const sound::Soundfont* const small = soundfont(app);
+    if (
+      small == nullptr or sound::preset_count(*small) != 2 or sound::preset_name(*small, 0, 5)[0] == '\0' or
+      sound::preset_name(*small, 0, 9)[0] != '\0')
+    {
+      report(app, Status::error("the soundfont for the game does not have just what is played"));
+    }
+    app.modified = false;
+    break;
+  }
+  case 265:
+  case 266:
+    break;
   default:
     // Finish through "Save and quit": the editor exits once the save succeeds
     LVL_LOG_INFO() << "Smoke test complete";
@@ -8073,6 +8606,7 @@ Status initialize(App& app, const MemoryConfig& config, const char* path)
   app.project = new (app.project_storage[0]) project::Project{app.memory.projects[0]};
   app.spare_project = new (app.project_storage[1]) project::Project{app.memory.projects[1]};
   app.undo.initialize(app.memory.undo);
+  create_sound(app);
   app.generators.heightmap.layer_count = 2;
   app.generators.heightmap.layers[1] = procgen::NoiseLayer{
     .kind = procgen::NoiseKind::kRidged,
@@ -8157,6 +8691,7 @@ void shutdown(App& app)
     release(t);
   }
   release(app.minimap_texture);
+  destroy_sound(app);
   save_file_dialog_places(app);
   // Whatever moved in the last few seconds has not been written yet
   save_layout(app, true);
@@ -8179,8 +8714,14 @@ void frame(App& app)
     cancel_close();
     request_exit(app);
   }
-  // Either flag arms the browser's "leave site?" prompt, as either arms the editor's own
-  web::set_unsaved_changes(app.modified or app.project_modified);
+  // Any of them arms the browser's "leave site?" prompt, as any arms the editor's own
+  web::set_unsaved_changes(app.modified or app.project_modified or song_modified(app));
+  if (app.song.in_title != song_modified(app))
+  {
+    app.song.in_title = !app.song.in_title;
+    update_title(app);
+  }
+  update_sound(app);
   const ImGuiID dockspace = ImGui::DockSpaceOverViewport(0, nullptr, ImGuiDockNodeFlags_PassthruCentralNode);
   // A layout the last session left (load_layout) already has the dock tree, so it is built only
   // on a first run -- or when View > Reset layout asks for the first run's layout back
@@ -8243,6 +8784,7 @@ void frame(App& app)
   boxes_window(app);
   game_objects_window(app);
   weather_window(app);
+  songs_window(app);
   version_window(app);
   if (kWfcUi and app.panels.neighbors)
   {
@@ -8272,6 +8814,7 @@ void frame(App& app)
   file_dialog(app);
   welcome_prompt(app);
   exit_prompt(app);
+  song_prompt(app);
   import_prompt(app);
   adopt_sprite_mask(app);
   process_deletes(app);
@@ -8325,7 +8868,7 @@ void request_new_level(App& app, const level::Settings& settings)
 
 void request_exit(App& app, bool force)
 {
-  if (force or (!app.modified and !app.project_modified))
+  if (force or (!app.modified and !app.project_modified and !song_modified(app)))
   {
     app.exit = true;
     return;
@@ -8351,6 +8894,20 @@ void save_and_switch(App& app)
 void save_and_exit(App& app)
 {
   app.confirm_exit = false;
+  if (song_modified(app))
+  {
+    // Goes on once a place for it has been chosen; cancelling the dialog cancels quitting
+    app.exit_after_song = !song_has_place(app);
+    if (!save_song(app))
+    {
+      return;
+    }
+  }
+  if (!app.modified and !app.project_modified)
+  {
+    app.exit = true;
+    return;
+  }
   app.exit_after_save = true;
   if (app.path.empty())
   {
@@ -8819,9 +9376,30 @@ void file_action(App& app, FileAction action, const char* path)
   case FileAction::kRegionTrack:
   case FileAction::kMaterialSound:
   case FileAction::kWeatherSound:
+  case FileAction::kSoundfont:
     // Everything a project needs should live inside its folder, so a file from outside asks first
     // (see import_prompt). One already inside, or with no project to be inside of, is taken as is.
     request_import(app, action, path);
+    break;
+  case FileAction::kOpenSong:
+    request_song(app, SongRequest::kOpen, std::string_view{path});
+    break;
+  case FileAction::kImportMidi:
+    request_song(app, SongRequest::kImportMidi, std::string_view{path});
+    break;
+  case FileAction::kSaveSong:
+    if (save_song_as(app, std::string_view{path}))
+    {
+      song_saved(app);
+      if (std::exchange(app.exit_after_song, false))
+      {
+        save_and_exit(app);
+      }
+    }
+    app.exit_after_song = false;
+    break;
+  case FileAction::kExportSoundfont:
+    export_soundfont(app, path);
     break;
   case FileAction::kExportPng:
   case FileAction::kExportMinimap:

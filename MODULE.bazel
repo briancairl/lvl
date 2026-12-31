@@ -26,6 +26,15 @@ bazel_dep(name = "googletest", version = "1.17.0.bcr.2", dev_dependency = True)
 # WebAssembly build (//editor:web): the Emscripten toolchain + wasm_cc_binary.
 bazel_dep(name = "emsdk", version = "6.0.9")
 
+# Songs, MIDI and soundfonts, synthesized: the engine the game plays them with too, so what is heard here is what is
+# heard there. It takes no memory but what it is handed.
+bazel_dep(name = "lvl_sound", version = "0.1.0")
+git_override(
+    module_name = "lvl_sound",
+    commit = "9da5ce2f11f3bcfa2d8336f78d1fbc48fc2b9c08",
+    remote = "https://github.com/briancairl/lvl-sound.git",
+)
+
 # -- repo definitions -- #
 #
 # Libraries without a (suitable) Bazel Central Registry module, with BUILD files from //third_party.
@@ -86,4 +95,14 @@ http_archive(
     sha256 = "a39b0f2d96d9b64171ac1fd73295b7c5866f904e653b379da886d050a6900db9",
     strip_prefix = "stb-f1c79c02822848a9bed4315b12c8c8f3761e1296",
     url = "https://github.com/nothings/stb/archive/f1c79c02822848a9bed4315b12c8c8f3761e1296.tar.gz",
+)
+
+# miniaudio (sound output, and reading recorded sounds): ALSA, PulseAudio or JACK, whichever is there when it runs,
+# and Web Audio in the browser. Nothing has to be installed to build it.
+http_archive(
+    name = "miniaudio",
+    build_file = "//third_party:miniaudio.BUILD",
+    sha256 = "838ba55a21c9142adf7b76bdc4351e5cd8b7ae128f46b25ec25f94ae9969c600",
+    strip_prefix = "miniaudio-0.11.26",
+    url = "https://github.com/mackron/miniaudio/archive/refs/tags/0.11.26.tar.gz",
 )

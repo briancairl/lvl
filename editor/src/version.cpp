@@ -190,7 +190,7 @@ void changes_section(App& app)
     format<64>("Changes (%zu%s)###changes", s.change_count, s.more_changes ? "+" : ""),
     "What is different in the project's files since the last version: N new, M modified, D deleted, "
     "R renamed, U in conflict. Only files under the project folder are listed.");
-  if (app.modified or app.project_modified)
+  if (app.modified or app.project_modified or song_modified(app))
   {
     ImGui::TextColored(kWarn, "The editor has unsaved changes, which a version made now leaves out.");
     ImGui::SameLine();
@@ -326,7 +326,7 @@ void restore_prompt(App& app)
   ImGui::TextUnformatted("The history is kept: the restore becomes changes to commit, and the");
   ImGui::TextUnformatted("project is reopened from the restored files.");
   // A restore rewrites the files, so anything not in a version yet would be lost
-  const bool unsaved = app.modified or app.project_modified;
+  const bool unsaved = app.modified or app.project_modified or song_modified(app);
   const bool uncommitted = s.change_count > 0;
   if (unsaved)
   {
@@ -379,7 +379,7 @@ void add_version_remote(App& app) { start_git(app, GitOperation::kAddRemote); }
 void restore_version(App& app)
 {
   VersionWindow& w = app.version;
-  if (app.modified or app.project_modified)
+  if (app.modified or app.project_modified or song_modified(app))
   {
     report(app, Status::error("save and commit the editor's changes before restoring a version"));
     w.restore.clear();
