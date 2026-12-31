@@ -6,6 +6,7 @@
 
 // C++ Standard Library
 #include <algorithm>
+#include <array>
 #include <utility>
 
 // Dear ImGui
@@ -44,6 +45,7 @@
 #include <GLFW/glfw3.h>
 
 // LVL
+#include "icon.hpp"
 #include "lvl/core/logging.hpp"
 #include "lvl/editor/platform.hpp"
 
@@ -58,6 +60,25 @@ void on_glfw_error(int error, const char* description)
 {
   LVL_LOG_ERROR() << "GLFW error " << error << ": " << description;
 }
+
+#if !defined(__EMSCRIPTEN__)
+/// The window manager picks the size nearest to what it draws, and GLFW copies the pixels
+void set_icon()
+{
+  // GLFW takes them as mutable, and only reads them
+  static auto small = icon::rasterize<1>(icon::kSmall);
+  static auto large = icon::rasterize<1>(icon::kLarge);
+  static auto doubled = icon::rasterize<2>(icon::kLarge);
+  static auto huge = icon::rasterize<4>(icon::kLarge);
+  const std::array<GLFWimage, 4> images{
+    GLFWimage{16, 16, small.data()},
+    GLFWimage{32, 32, large.data()},
+    GLFWimage{64, 64, doubled.data()},
+    GLFWimage{128, 128, huge.data()},
+  };
+  glfwSetWindowIcon(window, static_cast<int>(images.size()), images.data());
+}
+#endif  // !defined(__EMSCRIPTEN__)
 
 }  // namespace
 
@@ -91,8 +112,9 @@ Status initialize(const PlatformConfig& config)
   }
   glfwMakeContextCurrent(window);
 #if !defined(__EMSCRIPTEN__)
-  // The browser paces frames itself (requestAnimationFrame)
+  // The browser paces frames itself (requestAnimationFrame), and has the page's icon
   glfwSwapInterval(1);
+  set_icon();
 #endif  // !defined(__EMSCRIPTEN__)
 
   IMGUI_CHECKVERSION();

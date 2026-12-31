@@ -77,6 +77,7 @@ cc_library(
         "src/game_object_list.cpp",
         "src/game_objects.cpp",
         "src/generate.cpp",
+        "src/icon.hpp",
         "src/internal.hpp",
         "src/mask_brush.hpp",
         "src/layout.cpp",
