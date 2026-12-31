@@ -2306,6 +2306,31 @@ ImGuiID material_sounds_id(ImGuiID window, level::MaterialId id)
   return ImHashStr("sounds", 0, ImHashData(&row, sizeof(row), ImHashStr("Materials", 0, window)));
 }
 
+/// The child <code>name</code> of a window, or nullptr if that is not on screen
+ImGuiWindow* smoke_child(const char* window_name, const char* name)
+{
+  ImGuiWindow* const window = ImGui::FindWindowByName(window_name);
+  for (int i = 0; window != nullptr and window->Active and i < window->DC.ChildWindows.Size; ++i)
+  {
+    ImGuiWindow* const child = window->DC.ChildWindows[i];
+    if (child->ChildId == window->GetID(name))
+    {
+      return child;
+    }
+  }
+  return nullptr;
+}
+
+/// Whether all of a rectangle of the image that <code>view</code> scrolls over is in view, at <code>zoom</code>
+bool smoke_in_view(const ImGuiWindow& view, const level::PixelRect& r, float zoom)
+{
+  const ImVec2 from{
+    view.DC.CursorStartPos.x + static_cast<float>(r.x) * zoom,
+    view.DC.CursorStartPos.y + static_cast<float>(r.y) * zoom};
+  const ImVec2 to{from.x + static_cast<float>(r.w) * zoom, from.y + static_cast<float>(r.h) * zoom};
+  return view.InnerRect.Contains(ImRect{from, to});
+}
+
 /**
  * @brief Drags the left button over the atlas of the Sprite sheets window, from one of its pixels to another
  *
@@ -2314,13 +2339,7 @@ ImGuiID material_sounds_id(ImGuiID window, level::MaterialId id)
  */
 void smoke_drag_on_atlas(App& app, int from_x, int from_y, int to_x, int to_y)
 {
-  ImGuiWindow* const window = ImGui::FindWindowByName("Sprite sheets");
-  const ImGuiWindow* atlas = nullptr;
-  for (int i = 0; window != nullptr and window->Active and i < window->DC.ChildWindows.Size; ++i)
-  {
-    const ImGuiWindow* const child = window->DC.ChildWindows[i];
-    atlas = (child->ChildId == window->GetID("##atlas")) ? child : atlas;
-  }
+  const ImGuiWindow* const atlas = smoke_child("Sprite sheets", "##atlas");
   if (atlas == nullptr)
   {
     report(app, Status::error("the atlas of the Sprite sheets window is not on screen"));
@@ -7801,6 +7820,110 @@ void smoke(App& app)
     process_deletes(app);
     break;
   }
+  case 185: {
+    // Frames all along the bottom of the atlas, too big to see at once: selecting one scrolls to it
+    SpriteWindow& w = app.sprite;
+    const level::SpriteSheet& sheet = app.project->sprites[w.sheet];
+    w.open = true;
+    w.zoom = 8.0F;
+    w.new_rows = 1;
+    w.new_cols = sheet.image_width / 16;
+    w.new_sequence.assign("smoke_wide");
+    take_drawn_rect(app, level::PixelRect{0, sheet.image_height - 16, sheet.image_width, 16});
+    w.ask_name = false;
+    cut_sequence(app);
+    ImGui::SetWindowFocus("Sprite sheets");
+    break;
+  }
+  case 186:
+  case 187:
+  case 188:
+    // One frame for the dock to bring the window to the front, one to ask for the scrolling and one to do it
+    break;
+  case 189:
+  case 192: {
+    SpriteWindow& w = app.sprite;
+    const level::SpriteSheet& sheet = app.project->sprites[w.sheet];
+    const level::SpriteSequence& sequence = sheet.sequences[w.sequence];
+    ImGuiWindow* const atlas = smoke_child("Sprite sheets", "##atlas");
+    const std::size_t last = level::frame_count(sheet, sequence) - 1;
+    const bool first_time = step == 189;
+    level::SpriteFrame frame;
+    level::SpriteFrame far_away;
+    if (
+      atlas == nullptr or !level::sequence_frame(sheet, sequence, w.frame, frame) or
+      !level::sequence_frame(sheet, sequence, first_time ? last : 0, far_away))
+    {
+      report(app, Status::error("no atlas or no frames to scroll to"));
+      break;
+    }
+    if (!smoke_in_view(*atlas, frame.rect, w.zoom) or smoke_in_view(*atlas, far_away.rect, w.zoom))
+    {
+      report(app, Status::error("the atlas is not scrolled to frame %zu, which was selected", w.frame));
+    }
+    if (first_time)
+    {
+      w.frame = last;
+      break;
+    }
+    // Scrolled away from by hand, it stays where it was put
+    ImGui::SetScrollX(atlas, 0.0F);
+    ImGui::SetScrollY(atlas, 0.0F);
+    break;
+  }
+  case 190:
+  case 191:
+  case 193:
+  case 194:
+    break;
+  case 195: {
+    if (const ImGuiWindow* const atlas = smoke_child("Sprite sheets", "##atlas");
+        atlas == nullptr or atlas->Scroll.x != 0.0F or atlas->Scroll.y != 0.0F)
+    {
+      report(app, Status::error("the atlas cannot be scrolled away from the selected frame"));
+    }
+    app.sprite.open = false;
+    // The palette follows a tile taken from the map the same way
+    ImGui::SetWindowFocus("Tilesets");
+    break;
+  }
+  case 196:
+    break;
+  case 197: {
+    ImGuiWindow* const palette = smoke_child("Tilesets", "atlas");
+    if (palette == nullptr)
+    {
+      report(app, Status::error("the palette is not on screen"));
+      break;
+    }
+    ImGui::SetScrollX(palette, 0.0F);
+    ImGui::SetScrollY(palette, 0.0F);
+    break;
+  }
+  case 198:
+    break;
+  case 199:
+  case 202: {
+    const level::TileSet& ts = app.project->tilesets[app.tileset];
+    const Texture& tex = app.assets.textures[app.tileset];
+    ImGuiWindow* const palette = smoke_child("Tilesets", "atlas");
+    const auto last = static_cast<level::TileIndex>(ts.tiles.size() - 1);
+    const level::TileRect r = level::tile_rect(ts.slice, tex.width, tex.height, last);
+    const bool picked = step == 202;
+    // The zoom it starts out with, which nothing here changes
+    if (palette == nullptr or smoke_in_view(*palette, level::PixelRect{r.x, r.y, r.width, r.height}, 2.0F) != picked)
+    {
+      report(app, Status::error("the palette is %s to its last tile", picked ? "not scrolled" : "already scrolled"));
+    }
+    if (!picked)
+    {
+      pick_tile_into_palette(app, level::TileRef{static_cast<level::TileSetId>(app.tileset), last});
+    }
+    break;
+  }
+  case 200:
+  case 201:
+    break;
   default:
     // Finish through "Save and quit": the editor exits once the save succeeds
     LVL_LOG_INFO() << "Smoke test complete";

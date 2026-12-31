@@ -1593,6 +1593,11 @@ otherwise visible only by running the game. Below it: the sequence list with a `
 row, the per-group fields, and playback at an editor fps, labelled as an approximation of gft's tick
 rather than a promise of it.
 
+The atlas scrolls both ways, and **to the selected frame** when another is selected, as the palette does to the
+chosen tile (`scroll_into_view`; `SpriteWindow::shown_*` and `App::palette_shown` say what that was last done for).
+It is done once for each, so either can then be scrolled away from, and only if some of it is out of view. Playing
+an animation does not scroll the atlas, and nor does a click in the palette move it from under the mouse.
+
 **Frames are cut by drawing them.** Dragging over the atlas draws a rectangle, on whole pixels of it, and
 `take_drawn_rect` is where every one ends up:
 
@@ -2966,6 +2971,8 @@ a layer written to the project's artifacts folder as a PNG; an atlas chosen from
   the point a portal is come out of at put in front of it and dragged on the map by real mouse events, leaving the
   portal as it was, and its door told from one that is not there, renamed with the portal following, and deleted
   (steps 179-184);
+  the atlas scrolled across to a selected frame that was out of view and left alone once scrolled away from, and the
+  palette scrolled to a tile taken from the map (steps 185-202);
   then "Save and quit"
   ends the session, writing an edit that only the project held. It requires no
   errors logged; the final frame and exports are kept as test outputs. The script gives the

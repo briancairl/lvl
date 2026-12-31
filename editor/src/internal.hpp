@@ -1142,6 +1142,15 @@ bool tile_uv(const App& app, level::TileRef tile, ImTextureID& texture, ImVec2& 
 void tile_image(const App& app, level::TileRef tile, float size);
 
 /**
+ * @brief Scrolls the window being drawn so that <code>from</code>..<code>to</code>, on screen, is in the middle of it
+ *
+ * Along each axis only if it is not all in view, and never the windows around it.
+ *
+ * @return false if the window is not being drawn, so that it is still to be done
+ */
+bool scroll_into_view(const ImVec2& from, const ImVec2& to);
+
+/**
  * @brief Draws tile group <code>group</code> of tileset <code>tileset</code> as one picture, as it is stamped
  *
  * The cells are drawn edge to edge at the tiles' own aspect, each over the ground part split out

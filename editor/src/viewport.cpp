@@ -1929,6 +1929,8 @@ void pick_tile_into_palette(App& app, const TileRef t)
   app.paint.stamp_height = 1;
   app.tileset = t.tileset;
   app.tile = t.tile;
+  // Even if it is the tile that was chosen already, since the palette may have been scrolled away from it
+  app.palette_shown = kEmptyTile;
   // A multi-tile selection would otherwise keep being what painting writes
   app.selection.clear();
   app.selection.retarget(t.tileset);
