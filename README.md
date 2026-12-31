@@ -32,8 +32,8 @@ portal and a spawn marker, the tileset palette and tile metadata with seasonal v
   and scalar brushes (set/raise/lower/smooth/flatten) for heights. Layer edits have undo/redo.
 - **Tile slicer**: cut atlas images into tiles (tile size, margin, spacing, grid limits) and pick
   tiles or stamps from a palette.
-- **Sounds**: what each material sounds like to run into, stop on, walk over and run over, and what each weather
-  effect sounds like while it falls.
+- **Sounds**: what each material sounds like to run into, stop on, walk over and run over, what a door made of it
+  sounds like, and what a weapon sounds like used on it; and what each weather effect sounds like while it falls.
 - **Tile metadata**: semantic type, material, collision quadrants and flags, free-form properties.
 - **Seasons**: a level has one or more seasons with climate (duration, temperature, precipitation,
   humidity, wind, snow line, tint). Tiles can name a **seasonal alternate tile and material** per

@@ -599,7 +599,7 @@ void game_object_fields(App& app, std::size_t index)
     text_field(app, "Label", index, &GameObject::label, kMaxObjectLabel);
     ImGui::SetItemTooltip("What the player is shown");
     text_field(app, "Material", index, &GameObject::material, kMaxObjectWord);
-    ImGui::SetItemTooltip("One of the game's materials: what it sounds like");
+    ImGui::SetItemTooltip("What it sounds like: one of the project's materials, or of the game's own");
     if (carrier == kNoGameObject)
     {
       text_field(app, "Spawn at", index, &GameObject::spawn, kMaxObjectWord);

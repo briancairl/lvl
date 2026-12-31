@@ -7,6 +7,7 @@
  */
 
 // C++ Standard Library
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -1750,6 +1751,43 @@ TEST(MaterialSounds, WhatIsLeftOutIsTheDefaultForTheEvent)
   level::set_material_sound(p.materials[1], level::MaterialEvent::kCollisionHard, "");
   EXPECT_TRUE(hit.sound.empty());
   EXPECT_FLOAT_EQ(hit.pitch, 1.0F);
+}
+
+TEST(MaterialSounds, EveryOneThatTheGameHasIsReadByTheGamesNameForIt)
+{
+  // gft's EventAudioType, in its own order: what is in its materials.json is what can be in a project
+  std::string audio = "{";
+  constexpr std::array kGameEvents = {
+    "CollisionHard",
+    "CollisionSoft",
+    "StoppingHard",
+    "OpenPortal",
+    "ClosePortal",
+    "Running",
+    "Walking",
+    "EquipAmmo",
+    "LoadingRangedWeapon1",
+    "RangedWeapon1ProjectileHit",
+    "PlayerStaminaDepleted",
+    "MeleeWeapon1Prepare",
+    "MeleeWeapon1Swing1",
+    "MeleeWeapon1Swing2"};
+  static_assert(kGameEvents.size() == level::kMaterialEventCount);
+  for (const char* event : kGameEvents)
+  {
+    audio += std::string{audio.size() > 1 ? "," : ""} + '"' + event + R"(": {"sound": ")" + event + R"(.ogg"})";
+  }
+  Fixture f;
+  project::Project p{f.project_arena};
+  const Status status = load_with_audio("lvl-material-sounds-all", audio + '}', p, f);
+  ASSERT_TRUE(status.ok) << status.message.c_str();
+  for (std::size_t i = 0; i < level::kMaterialEventCount; ++i)
+  {
+    const auto event = static_cast<level::MaterialEvent>(i);
+    const level::MaterialSound& sound = level::sound_of(p.materials[1], event);
+    EXPECT_EQ(sound.sound, std::string_view{std::string{enum_name(event)} + ".ogg"});
+    EXPECT_EQ(sound.loop, event == level::MaterialEvent::kWalking or event == level::MaterialEvent::kRunning);
+  }
 }
 
 TEST(MaterialSounds, WhatTheGameCouldNotPlayIsRefused)

@@ -2529,15 +2529,26 @@ bool material_sounds(App& app, MaterialId id)
   // What each MaterialEvent is, in the order they are declared
   struct Row
   {
+    // Drawn above it where it is the first of some
+    const char* heading;
     const char* label;
     const char* tooltip;
   };
   constexpr std::array<Row, kMaterialEventCount> kRows = {{
-    {"Hard hit", "Something runs into it at speed"},
-    {"Soft hit", "Something runs into it slowly"},
-    {"Sudden stop", "Something moving fast on it comes to a stop"},
-    {"Walking", "Something is walking over it"},
-    {"Running", "Something is running over it"},
+    {"Contact", "Hard hit", "Something runs into it at speed"},
+    {nullptr, "Soft hit", "Something runs into it slowly"},
+    {nullptr, "Sudden stop", "Something moving fast on it comes to a stop"},
+    {nullptr, "Walking", "Something is walking over it"},
+    {nullptr, "Running", "Something is running over it"},
+    {"As a door", "Opening", "A door, or any other static, that is made of it is opened"},
+    {nullptr, "Closing", "A door, or any other static, that is made of it is closed"},
+    {"Underfoot", "Arrow to bow", "Someone standing on it puts an arrow to a bow"},
+    {nullptr, "Bow drawn", "Someone standing on it draws a bow"},
+    {nullptr, "Arrow hit", "An arrow hits something. The game has this sound but does not play it yet"},
+    {nullptr, "Out of breath", "Someone standing on it runs out of stamina"},
+    {nullptr, "Sword ready", "Someone standing on it makes a sword ready"},
+    {nullptr, "Sword swing", "Someone standing on it swings a sword: every other swing"},
+    {nullptr, "Sword swing 2", "Someone standing on it swings a sword: the swings between those"},
   }};
   Material& material = app.project->materials[id];
   const auto set = std::count_if(
@@ -2554,6 +2565,12 @@ bool material_sounds(App& app, MaterialId id)
       const auto event = static_cast<MaterialEvent>(i);
       MaterialSound& sound = material.sounds[i];
       ImGui::PushID(static_cast<int>(i));
+      if (kRows[i].heading != nullptr)
+      {
+        ImGui::TableNextRow();
+        ImGui::TableNextColumn();
+        ImGui::TextDisabled("%s", kRows[i].heading);
+      }
       ImGui::TableNextRow();
       ImGui::TableNextColumn();
       ImGui::AlignTextToFramePadding();
