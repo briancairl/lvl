@@ -87,6 +87,7 @@ cc_library(
         "src/recent.cpp",
         "src/piano_roll.cpp",
         "src/selection.cpp",
+        "src/song_game.cpp",
         "src/song_graph.cpp",
         "src/songs.cpp",
         "src/songs.hpp",

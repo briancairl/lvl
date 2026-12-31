@@ -188,9 +188,17 @@ Status make_audition(
     {
       LVL_RETURN_IF_ERROR(to_status(sound::set_notes(out, 0, e, {}, clip_length)));
     }
+    // What writes notes of its own would play them over this one
+    const sound::ElementDesc& other = sound::describe(out.elements[e].type);
+    part.muted = part.muted or
+      (other.input == SignalKind::kNone and other.output == SignalKind::kNotes and other.rows == 0 and
+       out.elements[e].type != ElementType::kPianoRoll);
     // It drones with nothing wired to it
     part.muted = part.muted or (out.elements[e].type == ElementType::kOscillator and !has_input(out, e));
   }
+  // As it is set, and not silent because nothing is happening in the game
+  out.modulation_count = 0;
+  out.scene_rule_count = 0;
   out.one_shot = true;
   out.variants = 1;
   out.vary_pitch = 0.0F;

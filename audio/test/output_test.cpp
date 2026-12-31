@@ -161,6 +161,90 @@ TEST_F(OutputTest, TakesScenesAwayFromUnderItself)
   static_cast<void>(hear(100000));
 }
 
+TEST_F(OutputTest, HasTheSongGoByWhatItIsToldOfAGame)
+{
+  // Another scene an octave up while there is danger, and nothing at all while it rains
+  const std::size_t like = 0;
+  ASSERT_TRUE(sound::add_scene(song, "B", &like).ok());
+  const Note higher{0, 1920, 81, 127};
+  ASSERT_TRUE(sound::set_notes(song, 1, roll, {&higher, 1}, 1920).ok());
+  ASSERT_TRUE(sound::add_scene_rule(song, {.signal = sound::GameSignal::kDanger, .scene = 1}).ok());
+  ASSERT_TRUE(sound::set_modulation(
+                song,
+                {.signal = sound::GameSignal::kRain,
+                 .element = 1,
+                 .param = static_cast<std::uint8_t>(sound::oscillator::kGain),
+                 .from = 0.6F,
+                 .to = 0.0F})
+                .ok());
+  auto signals = sound::default_game_signals();
+  const auto set = [&](sound::GameSignal signal, float value, bool follow_rules = true) {
+    signals[static_cast<std::size_t>(signal)] = value;
+    set_game(*out, signals, follow_rules);
+  };
+  constexpr std::size_t kBar = 2 * 44100;
+
+  // Told before it is played, it begins that way
+  set(sound::GameSignal::kDanger, 1.0F);
+  ASSERT_TRUE(play_song(*out, song, nullptr, 0, 0.0).ok);
+  EXPECT_NEAR(test::frequency(hear(kBar / 4)), 880.0, 4.0);
+  EXPECT_TRUE(song_position(*out).ruled);
+  EXPECT_EQ(song_position(*out).scene, 1U);
+
+  // Or while it plays, and it goes on from there with another player
+  set(sound::GameSignal::kDanger, 0.0F);
+  EXPECT_EQ(song_position(*out).queued, 0U);
+  EXPECT_EQ(song_position(*out).scene, 1U);
+  sound::add_element(song, ElementType::kReverb);
+  ASSERT_TRUE(change_song(*out, song, nullptr).ok);
+  static_cast<void>(hear(kBar));
+  EXPECT_FALSE(song_position(*out).ruled);
+  EXPECT_EQ(song_position(*out).scene, 0U);
+  EXPECT_NEAR(test::frequency(hear(kBar / 4)), 440.0, 2.0);
+
+  set(sound::GameSignal::kRain, 1.0F);
+  static_cast<void>(hear(kBar));
+  EXPECT_LT(test::peak(hear(kBar)), 0.001F);
+  // What is tried out beside it is not in the game
+  sound::Song beside;
+  create_song(beside, memory.arena);
+  ASSERT_TRUE(sound::copy(song, beside).ok());
+  stop_song(*out);
+  ASSERT_TRUE(play_beside(*out, beside, nullptr).ok);
+  EXPECT_GT(test::peak(hear(kBar / 4)), 0.05F);
+  stop_beside(*out);
+
+  // The rules can be left out of it
+  set(sound::GameSignal::kDanger, 1.0F, false);
+  ASSERT_TRUE(play_song(*out, song, nullptr, 0, 0.0).ok);
+  static_cast<void>(hear(2 * kBar));
+  EXPECT_EQ(song_position(*out).scene, 0U);
+  EXPECT_FALSE(song_position(*out).ruled);
+}
+
+TEST_F(OutputTest, GoesOnWritingNotesInASceneThatARuleChose)
+{
+  // As when it is built in the window: a lane that writes its notes, and a copy of the scene
+  const std::size_t walk = add_lane(song, ElementType::kRandomWalk, ElementType::kOscillator);
+  ASSERT_NE(walk, sound::kNoElement);
+  song.parts[0][roll].muted = true;
+  const std::size_t like = 0;
+  ASSERT_TRUE(sound::add_scene(song, "B", &like).ok());
+  ASSERT_TRUE(sound::add_scene_rule(song, {.signal = sound::GameSignal::kDanger, .scene = 1}).ok());
+  constexpr std::size_t kBar = 2 * 44100;
+  auto signals = sound::default_game_signals();
+  ASSERT_TRUE(play_song(*out, song, nullptr, 0, 0.0).ok);
+  EXPECT_GT(test::peak(hear(kBar)), 0.02F);
+  signals[static_cast<std::size_t>(sound::GameSignal::kDanger)] = 1.0F;
+  set_game(*out, signals, true);
+  static_cast<void>(hear(kBar));
+  for (int bar = 0; bar < 6; ++bar)
+  {
+    EXPECT_GT(test::peak(hear(kBar)), 0.02F) << "in bar " << bar << " of the scene";
+  }
+  EXPECT_EQ(song_position(*out).scene, 1U);
+}
+
 TEST_F(OutputTest, PlaysASoundBesideTheSongUntilItHasRungOut)
 {
   sound::Song sound;

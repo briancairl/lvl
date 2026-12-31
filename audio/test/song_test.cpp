@@ -420,6 +420,39 @@ TEST_F(SongTest, TriesOutOneNoteWithEverythingElseStill)
   EXPECT_FALSE(make_audition(song, 0, drone, 60, 100, 240, other).ok);
 }
 
+TEST_F(SongTest, TriesOutANoteWhateverTheSongDoesByItself)
+{
+  // Things that write their own notes, one by way of an arpeggiator, and an instrument that only danger brings in
+  for (const auto type : {ElementType::kRandomWalk, ElementType::kEuclidean, ElementType::kDrone})
+  {
+    const std::size_t lane = add_lane(song, type, ElementType::kOscillator);
+    ASSERT_NE(lane, sound::kNoElement);
+    EXPECT_EQ(song.elements[lane].type, type);
+    EXPECT_TRUE(is_heard(song, lane));
+  }
+  ASSERT_TRUE(sound::set_modulation(
+                song,
+                {.signal = sound::GameSignal::kDanger,
+                 .element = 1,
+                 .param = static_cast<std::uint8_t>(sound::oscillator::kGain),
+                 .from = 0.0F,
+                 .to = 1.0F})
+                .ok());
+  ASSERT_TRUE(sound::add_scene(song, "B").ok());
+  ASSERT_TRUE(sound::add_scene_rule(song, {.signal = sound::GameSignal::kDaylight, .scene = 1}).ok());
+
+  ASSERT_TRUE(make_audition(song, 0, element(), 72, 100, 240, other).ok);
+  EXPECT_EQ(other.modulation_count, 0U);
+  EXPECT_EQ(other.scene_rule_count, 0U);
+  for (std::size_t e = 0; e < other.element_count; ++e)
+  {
+    const ElementType type = other.elements[e].type;
+    const bool writes =
+      type == ElementType::kRandomWalk or type == ElementType::kEuclidean or type == ElementType::kDrone;
+    EXPECT_EQ(other.parts[0][e].muted, writes) << other.elements[e].name.c_str();
+  }
+}
+
 TEST_F(SongTest, KnowsWhatAPlayerCanGoOnWith)
 {
   ASSERT_TRUE(sound::copy(song, other).ok());

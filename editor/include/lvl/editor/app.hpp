@@ -1356,6 +1356,13 @@ struct SongWindow
   /// Has the tab with the notes, or else the one with the wires, come to the front
   bool show_notes = false;
   bool show_wires = false;
+  bool show_game = false;
+  /// Whether the last of those was on screen as of the last frame
+  bool game_shown = false;
+
+  /// What the song goes by instead of a game, and whether it goes by its rules for its scenes. No part of it.
+  sound::GameSignals signals = sound::default_game_signals();
+  bool follow_rules = true;
 
   /// What was asked for, while there is something to be saved first
   SongRequest request = SongRequest::kNone;
