@@ -161,7 +161,6 @@ TEST_F(OutputTest, TakesScenesAwayFromUnderItself)
   static_cast<void>(hear(100000));
 }
 
-<<<<<<< HEAD
 TEST_F(OutputTest, HasTheSongGoByWhatItIsToldOfAGame)
 {
   // Another scene an octave up while there is danger, and nothing at all while it rains
@@ -246,8 +245,6 @@ TEST_F(OutputTest, GoesOnWritingNotesInASceneThatARuleChose)
   EXPECT_EQ(song_position(*out).scene, 1U);
 }
 
-=======
->>>>>>> origin/main
 TEST_F(OutputTest, PlaysASoundBesideTheSongUntilItHasRungOut)
 {
   sound::Song sound;

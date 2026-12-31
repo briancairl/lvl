@@ -93,11 +93,8 @@ struct Output
   SongPlayer beside;
   RecordingPlayer recording;
   MidiFilePlayer midi;
-<<<<<<< HEAD
   sound::GameSignals signals = sound::default_game_signals();
   bool follow_rules = true;
-=======
->>>>>>> origin/main
   float volume = 1.0F;
   std::atomic<float> peak = 0.0F;
   std::array<float, 2 * kChunk> chunk = {};
@@ -290,15 +287,12 @@ Status start(
   sound::set_variant(player, variant);
   player.scene = player.queued = scene;
   player.tick = tick;
-<<<<<<< HEAD
   // What is tried out beside the song is heard as it is without a game
   if (&p == &o.song)
   {
     player.follow_rules = o.follow_rules;
     sound::set_signals(player, o.signals);
   }
-=======
->>>>>>> origin/main
   {
     const std::lock_guard lock{o.mutex};
     p.song = s;
@@ -505,14 +499,11 @@ Status change_song(Output& o, const sound::Song& song, const sound::Soundfont* f
     to.tick = from.tick;
     to.scene = std::min(from.scene, song.scene_count - 1);
     to.queued = std::min(from.queued, song.scene_count - 1);
-<<<<<<< HEAD
     to.follow_rules = from.follow_rules;
     to.rule = from.rule;
     to.said = from.said;
     to.now = from.now;
     to.may_jump = from.may_jump;
-=======
->>>>>>> origin/main
     p.song = s;
     p.player = n;
   }
@@ -549,7 +540,6 @@ void queue_scene(Output& o, std::size_t scene)
   }
 }
 
-<<<<<<< HEAD
 void set_game(Output& o, const sound::GameSignals& signals, bool follow_rules)
 {
   const std::lock_guard lock{o.mutex};
@@ -563,8 +553,6 @@ void set_game(Output& o, const sound::GameSignals& signals, bool follow_rules)
   }
 }
 
-=======
->>>>>>> origin/main
 SongPosition song_position(const Output& o)
 {
   const std::lock_guard lock{o.mutex};
@@ -573,16 +561,12 @@ SongPosition song_position(const Output& o)
     return {};
   }
   const sound::Player& player = o.song.players[o.song.player];
-<<<<<<< HEAD
   return {
     .playing = true,
     .tick = player.tick,
     .scene = player.scene,
     .queued = sound::next_scene(player),
     .ruled = player.rule != sound::Player::kNoRule};
-=======
-  return {.playing = true, .tick = player.tick, .scene = player.scene, .queued = player.queued};
->>>>>>> origin/main
 }
 
 Status play_beside(Output& o, const sound::Song& song, const sound::Soundfont* font, int variant)
