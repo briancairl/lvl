@@ -140,6 +140,30 @@ void open_file_dialog(App& app, FileAction action);
  */
 void copy_asset_into_project(App& app, FileAction action, std::string_view path);
 
+/// What was asked for of an audio file by the controls of <code>audio_file_field</code>
+enum class AudioRequest : std::uint8_t
+{
+  kNone,
+  /// Another file: open the dialog
+  kChoose,
+  /// The same file, copied into the project
+  kCopyIn,
+  /// No file
+  kClear,
+};
+
+/**
+ * @brief Draws the button that names the audio file <code>path</code>, and what else can be done with it
+ *
+ * The name is red where no such file is there, since the game will not start without a sound it is told of.
+ * One outside the project has a "Copy in" button. <code>none</code> is what the button says when there is no file.
+ * The caller pushes an id around it, and does what is asked for.
+ */
+AudioRequest audio_file_field(App& app, const Path& path, const char* none);
+
+/// The sounds of one material of the project, as the catalogs panel shows them; true if one was changed
+bool material_sounds(App& app, level::MaterialId id);
+
 /// True while the file dialog is open
 bool file_dialog_open();
 

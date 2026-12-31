@@ -730,7 +730,10 @@ void populate(project::Project& p, memory::Arena& scratch, const std::string& ro
   project::create_default(p, "shoreline", root);
   p.semantics[project::intern_semantic(p, "grass")].color = {10, 200, 30, 255};
   project::intern_semantic(p, "road");
-  p.materials[project::intern_material(p, "stone")].friction = 0.5F;
+  level::Material& stone = p.materials[project::intern_material(p, "stone")];
+  stone.friction = 0.5F;
+  level::set_material_sound(stone, level::MaterialEvent::kRunning, "assets/audio/clatter.ogg");
+  level::sound_of(stone, level::MaterialEvent::kRunning).volume = 80.0F;
   p.seasons.clear();
   p.seasons.push_back(level::Season{.name = "summer", .duration_days = 120, .temperature = 24.0F});
   p.seasons.push_back(level::Season{.name = "winter", .duration_days = 60, .temperature = -4.0F});
@@ -988,6 +991,11 @@ TEST(Manifest, RoundTrips)
   ASSERT_EQ(read.materials.size(), 2U);
   EXPECT_EQ(read.materials[1].name, std::string_view{"stone"});
   EXPECT_FLOAT_EQ(read.materials[1].friction, 0.5F);
+  const level::MaterialSound& running = level::sound_of(read.materials[1], level::MaterialEvent::kRunning);
+  EXPECT_EQ(running.sound, std::string_view{"assets/audio/clatter.ogg"});
+  EXPECT_FLOAT_EQ(running.volume, 80.0F);
+  EXPECT_TRUE(running.loop);
+  EXPECT_TRUE(level::sound_of(read.materials[1], level::MaterialEvent::kWalking).sound.empty());
   ASSERT_EQ(read.seasons.size(), 2U);
   EXPECT_EQ(read.seasons[0].name, std::string_view{"summer"});
   EXPECT_EQ(read.seasons[1].duration_days, 60U);
@@ -1696,6 +1704,70 @@ TEST(Sprites, TwoFilesHoldingASheetOfOneNameRefuseTheProject)
   EXPECT_FALSE(status.ok);
   EXPECT_NE(std::string_view{status.message.c_str()}.find("same name"), std::string_view::npos)
     << status.message.c_str();
+}
+
+// -------------------------------------------------------------------------------------------------
+// Material sounds
+// -------------------------------------------------------------------------------------------------
+
+namespace
+{
+
+/// Loads a project whose one material has <code>audio</code> for its "audio"
+Status load_with_audio(const char* folder, const std::string& audio, project::Project& p, Fixture& f)
+{
+  const std::string root = temp_dir(folder);
+  write_text_file(
+    root + "/project.json",
+    R"({"format": "lvl-project", "version": 100, "name": "world", "semantics": [],
+        "materials": [{"name": "dirt", "audio": )" +
+      audio + R"(}], "seasons": [{"name": "default"}], "tilesets": [], "rules": [], "levels": []})");
+  return project::load_project((root + "/project.json").c_str(), p, f.ctx);
+}
+
+}  // namespace
+
+TEST(MaterialSounds, WhatIsLeftOutIsTheDefaultForTheEvent)
+{
+  Fixture f;
+  project::Project p{f.project_arena};
+  const Status status = load_with_audio(
+    "lvl-material-sounds", R"({"Walking": {"sound": "a.ogg"}, "CollisionHard": {"sound": "b.ogg", "pitch": 2}})", p, f);
+  ASSERT_TRUE(status.ok) << status.message.c_str();
+  ASSERT_EQ(p.materials.size(), 2UL);
+  // Footsteps go on for as long as the walking does, and a knock is heard once
+  const level::MaterialSound& walking = level::sound_of(p.materials[1], level::MaterialEvent::kWalking);
+  EXPECT_EQ(walking.sound, std::string_view{"a.ogg"});
+  EXPECT_FLOAT_EQ(walking.volume, level::kMaxSoundVolume);
+  EXPECT_TRUE(walking.loop);
+  const level::MaterialSound& hit = level::sound_of(p.materials[1], level::MaterialEvent::kCollisionHard);
+  EXPECT_FLOAT_EQ(hit.pitch, 2.0F);
+  EXPECT_FALSE(hit.loop);
+
+  // Another file keeps how the sound was set, and no file starts it afresh
+  level::set_material_sound(p.materials[1], level::MaterialEvent::kCollisionHard, "c.ogg");
+  EXPECT_FLOAT_EQ(hit.pitch, 2.0F);
+  level::set_material_sound(p.materials[1], level::MaterialEvent::kCollisionHard, "");
+  EXPECT_TRUE(hit.sound.empty());
+  EXPECT_FLOAT_EQ(hit.pitch, 1.0F);
+}
+
+TEST(MaterialSounds, WhatTheGameCouldNotPlayIsRefused)
+{
+  for (const char* audio :
+       {R"([])",
+        R"({"Swimming": {"sound": "a.ogg"}})",
+        R"({"Walking": "a.ogg"})",
+        R"({"Walking": {"volume": 10}})",
+        R"({"Walking": {"sound": "a.ogg", "volume": 101}})",
+        R"({"Walking": {"sound": "a.ogg", "volume": -1}})",
+        R"({"Walking": {"sound": "a.ogg", "pitch": 0}})",
+        R"({"Walking": {"sound": "a.ogg", "loop": 1}})"})
+  {
+    Fixture f;
+    project::Project p{f.project_arena};
+    EXPECT_FALSE(load_with_audio("lvl-material-sounds-bad", audio, p, f).ok) << audio;
+  }
 }
 
 // -------------------------------------------------------------------------------------------------
