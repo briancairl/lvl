@@ -116,6 +116,20 @@ inline bool skip_while_busy(const App& app)
   return "";
 }
 
+/// Whether <code>part</code> is somewhere in <code>text</code>, in whichever case
+[[nodiscard]] bool contains_no_case(std::string_view text, std::string_view part);
+
+/**
+ * @brief What is wrong with the door <code>portal</code> names, or an empty string
+ *
+ * A door that is not there leaves the way open in the game, and one that has nothing to show for being open
+ * never does.
+ */
+[[nodiscard]] FixedString<192> door_problem(const App& app, const level::Portal& portal);
+
+/// The first thing wrong with <code>portal</code>, its link before its door, or an empty string
+[[nodiscard]] FixedString<192> portal_problem(const App& app, const level::Portal& portal);
+
 /// Points <code>portal</code> at member <code>entry</code>, and at the portal there if it has just the one
 inline void aim_portal(const project::Project& project, const project::LevelEntry& entry, level::Portal& portal)
 {
@@ -537,7 +551,8 @@ void stop_placing(App& app);
 /// Copies game object <code>index</code>, and all it carries, to one cell beside it
 std::size_t duplicate_game_object(App& app, std::size_t index);
 
-/// project::equip and project::rename_game_object, reporting a refusal
+/// project::equip and project::rename_game_object, reporting a refusal. A static that is the door of a portal of
+/// the open level is still so under its new name
 bool equip_game_object(App& app, std::size_t carrier, std::size_t child, std::size_t slot);
 bool rename_game_object(App& app, std::size_t index, std::string_view name);
 

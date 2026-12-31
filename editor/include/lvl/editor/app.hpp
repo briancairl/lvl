@@ -300,7 +300,9 @@ struct View
   bool center = false;
   float center_x = 0.0F;
   float center_y = 0.0F;
-  /// The canvas's size in screen pixels as of the last frame it was drawn
+  /// Where on the screen the canvas was as of the last frame it was drawn, and its size, in pixels
+  float canvas_x = 0.0F;
+  float canvas_y = 0.0F;
   float canvas_w = 0.0F;
   float canvas_h = 0.0F;
 };

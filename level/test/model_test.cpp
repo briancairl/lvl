@@ -1249,6 +1249,21 @@ TEST_F(LevelModel, PortalsAndPathGraphs)
   EXPECT_TRUE(level.registry.view<PathEdge>().empty());
 }
 
+TEST_F(LevelModel, APortalIsComeOutOfInItsMiddleOrSoFarOffIt)
+{
+  Portal portal{.exit = Direction::kSouth};
+  EXPECT_EQ(arrival_of({2, 3}, {4, 2}, portal).x, 4.0F);
+  EXPECT_EQ(arrival_of({2, 3}, {4, 2}, portal).y, 4.0F);
+
+  // A cell past the edge on the side that is faced, however big it is
+  portal.arrival_offset = offset_in_front({4, 2}, portal.exit);
+  EXPECT_EQ(arrival_of({2, 3}, {4, 2}, portal).x, 4.0F);
+  EXPECT_EQ(arrival_of({2, 3}, {4, 2}, portal).y, 6.0F);
+  portal.arrival_offset = offset_in_front({4, 2}, Direction::kNorthWest);
+  EXPECT_EQ(arrival_of({2, 3}, {4, 2}, portal).x, 1.0F);
+  EXPECT_EQ(arrival_of({2, 3}, {4, 2}, portal).y, 2.0F);
+}
+
 TEST_F(LevelModel, RegionsAreNotPickedWithTheObjectsStandingInThem)
 {
   Level level{arena};

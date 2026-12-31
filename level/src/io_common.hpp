@@ -230,6 +230,12 @@ template <typename S> void serialize(S& s, PortalRecord& r)
   s.object(r.portal.target_portal);
   s.value1b(r.portal.exit);
   s.value1b(r.portal.interact);
+  // Appended in 0.24: before it, everyone was put in the middle and no portal had a door
+  if (binary::has_version(s, 2400))
+  {
+    s.object(r.portal.arrival_offset);
+    s.object(r.portal.door);
+  }
 }
 
 template <typename S> void serialize(S& s, MarkerRecord& r)

@@ -64,8 +64,9 @@ struct Label
 /**
  * @brief A transition to another level (or another place in this one)
  *
- * The game moves the player arriving in this portal's area to portal <code>target_portal</code> of
- * level <code>target_level</code>, facing <code>exit</code>.
+ * The game moves the player stepping into this portal's area to portal <code>target_portal</code> of
+ * level <code>target_level</code>. Where they are put there, and the way they face, is the business of the
+ * portal they come out of: its <code>arrival_offset</code> and its <code>exit</code>.
  */
 struct Portal
 {
@@ -85,7 +86,35 @@ struct Portal
   Direction exit = Direction::kSouth;
   /// Requires an interaction (e.g. a door) rather than triggering on overlap
   bool interact = false;
+  /**
+   * @brief Where whoever comes out of this portal is put, in cells from the middle of its area
+   *
+   * From the middle rather than a place on the map, so that it goes along when the portal is moved.
+   */
+  Position arrival_offset;
+  /**
+   * @brief Name of the static that is this portal's door, or empty for one that is always open
+   *
+   * The game lets nobody in while it is anything but Active, and shuts it behind whoever comes out.
+   */
+  Name door;
 };
+
+/// Where on the map whoever comes out of a portal is put, in cells
+[[nodiscard]] constexpr Position arrival_of(Position position, Extent extent, const Portal& portal)
+{
+  return Position{
+    position.x + extent.width * 0.5F + portal.arrival_offset.x,
+    position.y + extent.height * 0.5F + portal.arrival_offset.y};
+}
+
+/// The arrival offset that is a cell clear of a portal of size <code>extent</code>, on the side <code>exit</code> faces
+[[nodiscard]] constexpr Position offset_in_front(Extent extent, Direction exit)
+{
+  const Cell d = step(Cell{0, 0}, exit);
+  return Position{
+    static_cast<float>(d.x) * (extent.width * 0.5F + 1.0F), static_cast<float>(d.y) * (extent.height * 0.5F + 1.0F)};
+}
 
 /// Feedback delay-line parameters (mirrors gft's data::DelayParams). wet == 0 disables the stage.
 struct DelayParams

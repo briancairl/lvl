@@ -157,14 +157,6 @@ void append_object(
   }
 }
 
-bool contains_no_case(std::string_view text, std::string_view part)
-{
-  const auto lower = [](char c) { return (c >= 'A' and c <= 'Z') ? static_cast<char>(c - 'A' + 'a') : c; };
-  return std::search(text.begin(), text.end(), part.begin(), part.end(), [&lower](char a, char b) {
-           return lower(a) == lower(b);
-         }) != text.end();
-}
-
 /// Whether an object, or anything it carries, is what the filter is after
 bool passes(const project::Project& pr, std::size_t index, std::string_view filter, std::size_t steps = 0)
 {

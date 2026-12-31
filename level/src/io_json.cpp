@@ -1029,6 +1029,14 @@ void save_objects(Json& j, const ObjectRecords& records)
     json::write(e, "target_portal", p.portal.target_portal);
     json::write(e, "exit", p.portal.exit);
     json::write(e, "interact", p.portal.interact);
+    if (p.portal.arrival_offset.x != 0.0F or p.portal.arrival_offset.y != 0.0F)
+    {
+      write_position(e, "arrival_offset", p.portal.arrival_offset);
+    }
+    if (!p.portal.door.empty())
+    {
+      json::write(e, "door", p.portal.door);
+    }
     portals.push_back(std::move(e));
   }
   j["portals"] = std::move(portals);
@@ -1120,6 +1128,11 @@ bool load_objects(json::Reader& r, const Json& j, ObjectRecords& records)
       r.get_optional(e, "target_portal", p.portal.target_portal);
       r.get_optional(e, "exit", p.portal.exit);
       r.get_optional(e, "interact", p.portal.interact);
+      if (e.contains("arrival_offset"))
+      {
+        read_position(r, e, "arrival_offset", p.portal.arrival_offset);
+      }
+      r.get_optional(e, "door", p.portal.door);
       p.extent = Extent{extent[0], extent[1]};
       records.portals.push_back(p);
     }

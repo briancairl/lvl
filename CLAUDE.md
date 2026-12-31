@@ -392,6 +392,23 @@ the game goes to a portal and never to a level as such, so it leads nowhere. It 
 link. Choosing a level therefore chooses its portal too where there is only one (`aim_portal`). A portal with
 neither is only arrived at, and the list says so.
 
+**Where the player ends up is the business of the portal they come out of**, as the way they face is
+(`Portal::exit`): `Portal::arrival_offset`, in cells from the middle of its area (`arrival_of`), so it goes
+along when the portal is moved. It is the middle until something else is said. A portal's properties have it as
+numbers, with "In front" for a cell clear of it on the side it faces (`offset_in_front`); once it is not the
+middle it is drawn as a point joined to the portal, and the selected portal's can be dragged. In JSON it is an
+optional `"arrival_offset"`, left out at the middle, and in binary it is behind `binary::has_version(s, 2400)`.
+
+**A portal may have a door** (`Portal::door`), which is a static of its level by name: the game lets nobody in while
+that is anything but `Active`, and shuts it behind whoever comes *out of* the portal. It is an optional `"door"`
+beside the offset, in both formats. It is chosen from the level's statics of type `Portal`, nearest first, or from
+any of them by typing some of the name, and the selected portal is joined to its door on the map.
+
+- `door_problem` says what is wrong with one: no such static, one in another level, or one that starts shut and has
+  no `Active` animation, so never opens. The portal is then red as a dangling one is (`portal_problem` is both).
+- Renaming the static takes the portals of the **open** level along (`editor::rename_game_object`). Those of
+  another level are not in memory to be changed, and are red when it is next opened. Deleting it leaves them dangling.
+
 **The Project panel** (View > Project) lists the members -- each with its grid size, portal count
 and file, red when the file is not where the manifest says -- with Open, rename, and a delete button
 that removes the member from the index and leaves its file on disk. The open level is shown as
@@ -2654,6 +2671,8 @@ one check to mark required:
   and in whole steps, with partial sectors
   at the far edges, blank layers left out and hidden ones handled as the game needs, a re-export with
   fewer sectors leaving no stale one behind, and sectors that cannot be made a `Status`.
+  Where a portal is come out of and its door travel through both formats, beside a portal with neither and no key for
+  them, and a binary level from before them still reads.
 - `//project:game_objects_test`: names unique among a kind, the equipment tree (no cycles, one carrier
   each, slots ordered and limited by type and bonus), renaming and removing followed through, what
   `check_game_object` reports (floating text the game has no letters for among it), the resting sprite, gft's own config read and written back with
@@ -2944,6 +2963,9 @@ a layer written to the project's artifacts folder as a PNG; an atlas chosen from
   a sequence cut by dragging over the atlas in the Sprite sheets window and typing its name, its frame group then
   drawn somewhere else, and a click taking a drawn rectangle away, all of it by real mouse and key events (steps
   164-178; `smoke_drag_on_atlas` has the whole drag in ImGui's queue at once, ahead of the real cursor);
+  the point a portal is come out of at put in front of it and dragged on the map by real mouse events, leaving the
+  portal as it was, and its door told from one that is not there, renamed with the portal following, and deleted
+  (steps 179-184);
   then "Save and quit"
   ends the session, writing an edit that only the project held. It requires no
   errors logged; the final frame and exports are kept as test outputs. The script gives the

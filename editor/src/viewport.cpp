@@ -89,6 +89,8 @@ struct Stroke
   bool moving = false;
   /// Select tool: dragging the selected area object's bottom-right corner
   bool resizing = false;
+  /// Select tool: dragging the point that the selected portal is come out of at
+  bool moving_arrival = false;
   ImVec2 grab_offset = {0, 0};
   /// Select tool: a game object is held, and whether the mouse has gone far enough to be dragging it
   bool moving_object = false;
@@ -99,6 +101,15 @@ struct Stroke
 
 /// How near the bottom-right corner of an area object counts as grabbing its resize handle, in px
 constexpr float kHandlePixels = 10.0F;
+
+/// How near the point a portal is come out of at counts as grabbing it, in px
+constexpr float kArrivalPixels = 8.0F;
+
+/// Whether a portal is come out of anywhere but in its middle, where there is no telling the point from the portal
+bool has_arrival_offset(const Portal& portal)
+{
+  return portal.arrival_offset.x != 0.0F or portal.arrival_offset.y != 0.0F;
+}
 
 Stroke stroke;
 
@@ -970,17 +981,42 @@ void draw_objects(App& app, const Canvas& cv)
   {
     const ImVec2 p0 = cv.to_screen(v, pos.x, pos.y);
     const ImVec2 p1 = cv.to_screen(v, pos.x + ext.width, pos.y + ext.height);
-    // A destination the project cannot follow is drawn red here as well as in the objects list, so
-    // a broken link is visible where the level is being edited
-    const auto link = portal_link_of(app, portal);
-    const bool dangling = link != project::LinkState::kResolved and link != project::LinkState::kSelf;
+    // A destination the project cannot follow, or a door that is not one, is drawn red here as well as in the
+    // objects list, so it is visible where the level is being edited
+    const bool dangling = !portal_problem(app, portal).empty();
     const ImU32 edge = dangling ? IM_COL32(245, 115, 100, 255) : IM_COL32(80, 220, 255, 255);
     const ImU32 text = dangling ? IM_COL32(255, 180, 170, 255) : IM_COL32(200, 245, 255, 255);
     cv.draw->AddRectFilled(p0, p1, dangling ? IM_COL32(245, 115, 100, 40) : IM_COL32(80, 220, 255, 50));
     cv.draw->AddRect(p0, p1, e == app.entity ? IM_COL32(255, 255, 255, 255) : edge, 0, 0, 2.0F);
     cv.draw->AddText(ImVec2{p0.x + 2, p0.y - 16}, text, label.name.c_str());
-    // Exit direction tick
-    const ImVec2 c{(p0.x + p1.x) * 0.5F, (p0.y + p1.y) * 0.5F};
+    if (e == app.entity and !portal.door.empty())
+    {
+      // Which of the doors about it is its own
+      const std::size_t door =
+        project::find_game_object(*app.project, level::GameObjectKind::kStatic, portal.door.view());
+      if (door != kNoGameObject and app.project->game_objects[door].level == app.level->settings.name)
+      {
+        const GameObject& at = app.project->game_objects[door];
+        const Settings& s = app.level->settings;
+        const ImVec2 p =
+          cv.to_screen(v, at.x / static_cast<float>(s.cell_width), at.y / static_cast<float>(s.cell_height));
+        cv.draw->AddLine(ImVec2{(p0.x + p1.x) * 0.5F, (p0.y + p1.y) * 0.5F}, p, IM_COL32(255, 200, 90, 255), 1.0F);
+        cv.draw->AddCircle(p, 6.0F, IM_COL32(255, 200, 90, 255), 0, 2.0F);
+      }
+    }
+    // Where whoever comes out of it is put, with a tick the way they face
+    const Position arrival = level::arrival_of(pos, ext, portal);
+    const ImVec2 c = cv.to_screen(v, arrival.x, arrival.y);
+    if (has_arrival_offset(portal))
+    {
+      cv.draw->AddLine(ImVec2{(p0.x + p1.x) * 0.5F, (p0.y + p1.y) * 0.5F}, c, edge, 1.0F);
+      cv.draw->AddCircleFilled(c, 4.0F, edge);
+      if (e == app.entity)
+      {
+        // Which can be taken hold of
+        cv.draw->AddCircle(c, kArrivalPixels, IM_COL32(255, 255, 255, 255), 0, 2.0F);
+      }
+    }
     const Cell d = step(Cell{0, 0}, portal.exit);
     cv.draw->AddLine(c, ImVec2{c.x + d.x * 12.0F, c.y + d.y * 12.0F}, text, 2.0F);
     if (e == app.entity)
@@ -1010,6 +1046,17 @@ bool near_resize_handle(const Registry& reg, Entity e, ImVec2 cells, float scale
   const float x1 = pos.x + ext.width;
   const float y1 = pos.y + ext.height;
   return cells.x >= x1 - reach and cells.x <= x1 + reach and cells.y >= y1 - reach and cells.y <= y1 + reach;
+}
+
+/// Whether <code>cells</code> is on the point that <code>e</code>, if it is a portal, is come out of at
+bool near_arrival(const Registry& reg, Entity e, ImVec2 cells, float scale)
+{
+  if (!reg.valid(e) or !reg.all_of<Position, Extent, Portal>(e) or !has_arrival_offset(reg.get<Portal>(e)))
+  {
+    return false;
+  }
+  const Position at = level::arrival_of(reg.get<Position>(e), reg.get<Extent>(e), reg.get<Portal>(e));
+  return std::hypot(cells.x - at.x, cells.y - at.y) * scale <= kArrivalPixels;
 }
 
 /// The node nearest a point (within a few screen pixels), or null
@@ -1134,6 +1181,17 @@ void handle_tools(App& app, const Canvas& cv, bool hovered)
     }
     if (tool == Tool::kSelect and pressed)
     {
+      // The point the selected portal is come out of at is over anything else, being drawn over it
+      if (app.view.objects and near_arrival(lv.registry, app.entity, mouse_cells, cv.scale))
+      {
+        const Position at = level::arrival_of(
+          lv.registry.get<Position>(app.entity),
+          lv.registry.get<Extent>(app.entity),
+          lv.registry.get<Portal>(app.entity));
+        stroke.moving_arrival = true;
+        stroke.grab_offset = ImVec2{at.x - mouse_cells.x, at.y - mouse_cells.y};
+        break;
+      }
       // The selected area object's own bottom-right handle comes first, because it sits inside the
       // object and would otherwise only ever start a move
       if (
@@ -1201,6 +1259,28 @@ void handle_tools(App& app, const Canvas& cv, bool hovered)
         stroke.moving_object = false;
         stroke.dragged_object = false;
       }
+      break;
+    }
+    if (stroke.moving_arrival)
+    {
+      if (
+        (down or released) and lv.registry.valid(app.entity) and
+        lv.registry.all_of<Position, Extent, Portal>(app.entity))
+      {
+        // On the map, since there is nowhere to stand off it
+        const Extents map = lv.settings.extents;
+        const float x = std::clamp(snapped(mouse_cells.x + stroke.grab_offset.x), 0.0F, static_cast<float>(map.width));
+        const float y = std::clamp(snapped(mouse_cells.y + stroke.grab_offset.y), 0.0F, static_cast<float>(map.height));
+        const Position middle =
+          level::arrival_of(lv.registry.get<Position>(app.entity), lv.registry.get<Extent>(app.entity), Portal{});
+        Position& offset = lv.registry.get<Portal>(app.entity).arrival_offset;
+        if (x - middle.x != offset.x or y - middle.y != offset.y)
+        {
+          offset = Position{x - middle.x, y - middle.y};
+          app.modified = true;
+        }
+      }
+      stroke.moving_arrival = down;
       break;
     }
     if (stroke.resizing)
@@ -1958,6 +2038,8 @@ void viewport_window(App& app)
     v.y = v.center_y - cv.size.y / v.cell_pixels * 0.5F;
     v.center = false;
   }
+  v.canvas_x = cv.origin.x;
+  v.canvas_y = cv.origin.y;
   v.canvas_w = cv.size.x;
   v.canvas_h = cv.size.y;
   cv.scale = v.cell_pixels;
