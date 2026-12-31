@@ -17,6 +17,11 @@ namespace lvl
  * rather than beside the other objects, because the block is positional and putting them where they
  * belong by kind would move every byte after them -- so a 0.4 file simply has none.
  *
+ * 0.24 gives a portal the place whoever comes out of it is put, as a way off its middle, and the door that has
+ * to be open for it to be gone into. They are the last fields of a portal's binary record, and an
+ * "arrival_offset" and a "door" in JSON that are left out where it is the middle and where there is none, which
+ * is what every older file's portals have.
+ *
  * 0.23 gives a material the rest of the sounds that gft has by material: doors, bows, swords and running out
  * of breath. In binary they follow the five of 0.21, so an older file has those and leaves the others to the
  * game; in JSON they are more keys of the same "audio" object.
@@ -128,7 +133,7 @@ namespace lvl
  * happening quietly. Every 0.1 file still loads: it carries them, as they all did.
  */
 inline constexpr int kVersionMajor = 0;
-inline constexpr int kVersionMinor = 23;
+inline constexpr int kVersionMinor = 24;
 inline constexpr int kVersionPatch = 0;
 
 /// Packed version number: <code>major * 10000 + minor * 100 + patch</code>

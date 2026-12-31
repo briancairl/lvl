@@ -7670,6 +7670,114 @@ void smoke(App& app)
     }
     app.sprite.open = false;
     break;
+  case 179: {
+    // The place a portal is come out of at: put in front of it, then dragged on the map
+    level::Registry& reg = app.level->registry;
+    const level::Entity door =
+      level::create_portal(reg, "smoke_arrival", {3, 3}, {2, 2}, level::Portal{.exit = level::Direction::kSouth});
+    reg.get<level::Portal>(door).arrival_offset = level::offset_in_front({2, 2}, level::Direction::kSouth);
+    // And its door, which is joined to it on the map and stays its door under another name
+    app.game_object.prototype = level::make_game_object(level::GameObjectKind::kStatic, "Portal");
+    app.game_object.prototype.name = "smoke_way_in";
+    const std::size_t leaf = place_game_object(app, 4.0F, 3.0F);
+    if (leaf == level::kNoGameObject)
+    {
+      report(app, Status::error("could not place a door for a portal"));
+      break;
+    }
+    level::Portal& portal = reg.get<level::Portal>(door);
+    portal.door.assign("smoke_way_out");
+    const bool missing = !portal_problem(app, portal).empty();
+    portal.door = app.project->game_objects[leaf].name;
+    const bool found = portal_problem(app, portal).empty();
+    const Name here = app.project->game_objects[leaf].level;
+    app.project->game_objects[leaf].level.assign("elsewhere");
+    const bool elsewhere = !portal_problem(app, portal).empty();
+    app.project->game_objects[leaf].level = here;
+    if (!missing or !found or !elsewhere)
+    {
+      report(app, Status::error("a portal's door is not told from one that is not there, or not in its level"));
+    }
+    if (
+      !rename_game_object(app, leaf, "smoke_way_through") or portal.door != std::string_view{"smoke_way_through"} or
+      !portal_problem(app, portal).empty())
+    {
+      report(app, Status::error("renaming a static did not take the portal it is the door of along"));
+    }
+    app.entity = door;
+    app.game_object.selected = level::kNoGameObject;
+    app.tool = Tool::kSelect;
+    app.view.objects = true;
+    app.properties_window = true;
+    center_view_on(app, door);
+    ImGui::SetWindowFocus("Viewport");
+    break;
+  }
+  case 180:
+    // One frame for the view to get there
+    break;
+  case 181: {
+    // From the cell in front of it to one further off, past the corner it would be resized by
+    const auto post = [&](float x, float y) {
+      ImGui::GetIO().AddMousePosEvent(
+        app.view.canvas_x + (x - app.view.x) * app.view.cell_pixels,
+        app.view.canvas_y + (y - app.view.y) * app.view.cell_pixels);
+    };
+    app.modified = false;
+    post(4.0F, 6.0F);
+    ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+    post(6.05F, 6.95F);
+    ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+    break;
+  }
+  case 182:
+  case 183:
+    // The press and the release each take a frame
+    break;
+  case 184: {
+    level::Registry& reg = app.level->registry;
+    const level::Entity door = level::find_portal(reg, "smoke_arrival");
+    if (door == level::kNullEntity)
+    {
+      report(app, Status::error("the portal to come out of has gone"));
+      break;
+    }
+    const level::Position offset = reg.get<level::Portal>(door).arrival_offset;
+    const level::Position at = reg.get<level::Position>(door);
+    const level::Extent size = reg.get<level::Extent>(door);
+    if (offset.x != 2.0F or offset.y != 3.0F or !app.modified)
+    {
+      report(
+        app,
+        Status::error(
+          "dragging the place a portal is come out of at put it %.2f, %.2f off its middle", offset.x, offset.y));
+    }
+    if (at.x != 3.0F or at.y != 3.0F or size.width != 2.0F or size.height != 2.0F)
+    {
+      report(app, Status::error("dragging the place a portal is come out of at changed the portal itself"));
+    }
+    if (const ImGuiWindow* window = ImGui::FindWindowByName("###Object properties");
+        window == nullptr or !window->Active or app.entity != door)
+    {
+      report(app, Status::error("the properties window was not drawn for the portal"));
+    }
+    if (const std::size_t leaf =
+          project::find_game_object(*app.project, level::GameObjectKind::kStatic, "smoke_way_through");
+        leaf != level::kNoGameObject)
+    {
+      app.pending_delete =
+        PendingDelete{.kind = DeleteKind::kGameObject, .index = leaf, .what = "door", .confirmed = true};
+      process_deletes(app);
+    }
+    if (door_problem(app, reg.get<level::Portal>(door)).empty())
+    {
+      report(app, Status::error("a portal whose door was deleted says nothing of it"));
+    }
+    app.pending_delete =
+      PendingDelete{.kind = DeleteKind::kObject, .entity = door, .what = "portal", .confirmed = true};
+    process_deletes(app);
+    break;
+  }
   default:
     // Finish through "Save and quit": the editor exits once the save succeeds
     LVL_LOG_INFO() << "Smoke test complete";

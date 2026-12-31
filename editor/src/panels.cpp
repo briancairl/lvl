@@ -3680,6 +3680,136 @@ void object_context_menu(App& app, Entity e, const char* kind, const char* name)
  * walks the properties along with it, and so a path node -- which has no row in that panel at
  * all, only a presence on the canvas -- is reachable the same way as everything else.
  */
+namespace
+{
+
+/**
+ * @brief The static that is a portal's door
+ *
+ * Doors are named by number as often as not, so they are listed nearest first. Those are the statics of
+ * type Portal; any other of the level is found by typing some of its name.
+ */
+bool door_field(App& app, Portal& portal, Position position, Extent extent)
+{
+  static FixedString<64> filter;
+  const FixedString<192> problem = door_problem(app, portal);
+  if (!problem.empty())
+  {
+    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4{0.95F, 0.45F, 0.40F, 1.0F});
+  }
+  const bool open = ImGui::BeginCombo("Door", portal.door.empty() ? "(none)" : portal.door.c_str());
+  if (!problem.empty())
+  {
+    ImGui::PopStyleColor();
+  }
+  if (!open)
+  {
+    if (ImGui::IsItemHovered())
+    {
+      ImGui::SetTooltip(
+        "%s%s",
+        problem.empty() ? "" : format<200>("%s\n\n", problem.c_str()),
+        "A static of this level that has to be open (Active) for the portal to be\n"
+        "gone into. It is shut behind whoever comes out of the portal.");
+    }
+    return false;
+  }
+  bool changed = false;
+  if (ImGui::IsWindowAppearing())
+  {
+    filter.clear();
+  }
+  ImGui::SetNextItemWidth(-1.0F);
+  ImGui::InputTextWithHint("##filter", "Any static, by name", filter.data, sizeof(filter.data));
+  if (ImGui::Selectable("(none)", portal.door.empty()))
+  {
+    portal.door.clear();
+    changed = true;
+  }
+
+  struct Candidate
+  {
+    float distance;
+    std::uint32_t index;
+  };
+  const project::Project& pr = *app.project;
+  const Settings& s = app.level->settings;
+  const Position middle = level::arrival_of(position, extent, Portal{});
+  memory::Scope scope{app.memory.frame};
+  auto found = memory::make_vector<Candidate>(app.memory.frame);
+  for (std::size_t i = 0; i < pr.game_objects.size(); ++i)
+  {
+    const level::GameObject& object = pr.game_objects[i];
+    if (
+      object.kind != level::GameObjectKind::kStatic or object.level != s.name or
+      (filter.empty() ? object.type != "Portal" : !contains_no_case(object.name.view(), filter.view())))
+    {
+      continue;
+    }
+    found.push_back(Candidate{
+      .distance = std::hypot(
+        object.x / static_cast<float>(s.cell_width) - middle.x,
+        object.y / static_cast<float>(s.cell_height) - middle.y),
+      .index = static_cast<std::uint32_t>(i)});
+  }
+  std::sort(found.begin(), found.end(), [](const Candidate& a, const Candidate& b) { return a.distance < b.distance; });
+  // As many as anyone would read through
+  constexpr std::size_t kMostListed = 100;
+  for (std::size_t i = 0; i < found.size() and i < kMostListed; ++i)
+  {
+    const Name& name = pr.game_objects[found[i].index].name;
+    ImGui::PushID(static_cast<int>(found[i].index));
+    if (ImGui::Selectable(format<128>("%s  (%.0f cells away)", name.c_str(), found[i].distance), portal.door == name))
+    {
+      portal.door = name;
+      changed = true;
+    }
+    ImGui::PopID();
+  }
+  if (found.empty())
+  {
+    ImGui::TextDisabled(filter.empty() ? "No statics of type Portal in this level" : "No static of that name here");
+  }
+  ImGui::EndCombo();
+  return changed;
+}
+
+/// Where whoever comes out of a portal is put
+bool arrival_fields(const App& app, Portal& portal, Position position, Extent extent)
+{
+  bool changed = ImGui::DragFloat2("Arrival offset", &portal.arrival_offset.x, 0.05F, -1000.0F, 1000.0F, "%.2f");
+  if (ImGui::IsItemHovered())
+  {
+    ImGui::SetTooltip("Where the player is put on coming out of this portal, in cells from its middle.\n"
+                      "Once it is not the middle it can be dragged on the map. If something solid is\n"
+                      "in the way there, the game puts them at the nearest place that is clear.");
+  }
+  if (ImGui::SmallButton("In front"))
+  {
+    portal.arrival_offset = level::offset_in_front(extent, portal.exit);
+    changed = true;
+  }
+  if (ImGui::IsItemHovered())
+  {
+    ImGui::SetTooltip("A cell clear of the portal, on the side that \"Exit facing\" faces");
+  }
+  ImGui::SameLine();
+  if (ImGui::SmallButton("In the middle"))
+  {
+    portal.arrival_offset = Position{};
+    changed = true;
+  }
+  const Position at = level::arrival_of(position, extent, portal);
+  const Extents map = app.level->settings.extents;
+  if (at.x < 0.0F or at.y < 0.0F or at.x > static_cast<float>(map.width) or at.y > static_cast<float>(map.height))
+  {
+    ImGui::TextColored(ImVec4{1.0F, 0.75F, 0.3F, 1.0F}, "That is off the map.");
+  }
+  return changed;
+}
+
+}  // namespace
+
 void object_properties_window(App& app)
 {
   if (!app.properties_window)
@@ -3768,6 +3898,8 @@ void object_properties_window(App& app)
         {
           ImGui::SetTooltip("The way the player faces on coming out of this portal");
         }
+        changed |= door_field(app, *portal, reg.get<Position>(e), reg.get<Extent>(e));
+        changed |= arrival_fields(app, *portal, reg.get<Position>(e), reg.get<Extent>(e));
         changed |= ImGui::Checkbox("Requires interaction", &portal->interact);
         if (ImGui::IsItemHovered())
         {
@@ -4059,9 +4191,8 @@ void objects_panel(App& app)
       ImGui::PopID();
       // A link the project cannot follow is drawn red, with what is missing in the tooltip, so a
       // typo is not indistinguishable from a working link
-      const auto link = portal_link_of(app, portal);
-      const bool dangling = link != project::LinkState::kResolved and link != project::LinkState::kSelf;
-      if (dangling)
+      const FixedString<192> problem = portal_problem(app, portal);
+      if (!problem.empty())
       {
         ImGui::PushStyleColor(ImGuiCol_Text, ImVec4{0.95F, 0.45F, 0.40F, 1.0F});
       }
@@ -4083,12 +4214,12 @@ void objects_panel(App& app)
           app.properties_window = true;
         }
       }
-      if (dangling)
+      if (!problem.empty())
       {
         ImGui::PopStyleColor();
         if (ImGui::IsItemHovered())
         {
-          ImGui::SetTooltip("%s", link_message(link, portal));
+          ImGui::SetTooltip("%s", problem.c_str());
         }
       }
       object_context_menu(app, e, "portal", label.name.c_str());

@@ -409,17 +409,79 @@ bool equip_game_object(App& app, std::size_t carrier, std::size_t child, std::si
   return true;
 }
 
+bool contains_no_case(std::string_view text, std::string_view part)
+{
+  const auto lower = [](char c) { return (c >= 'A' and c <= 'Z') ? static_cast<char>(c - 'A' + 'a') : c; };
+  return std::search(text.begin(), text.end(), part.begin(), part.end(), [&lower](char a, char b) {
+           return lower(a) == lower(b);
+         }) != text.end();
+}
+
+FixedString<192> door_problem(const App& app, const Portal& portal)
+{
+  FixedString<192> out;
+  if (portal.door.empty())
+  {
+    return out;
+  }
+  const project::Project& pr = *app.project;
+  const std::size_t index = project::find_game_object(pr, GameObjectKind::kStatic, portal.door.view());
+  if (index == kNoGameObject)
+  {
+    out.assign(format<192>("This project has no static named '%s' to be its door.", portal.door.c_str()));
+    return out;
+  }
+  const GameObject& door = pr.game_objects[index];
+  if (door.level != app.level->settings.name)
+  {
+    out.assign(format<192>(
+      "Its door '%s' is in %s, not in this level.",
+      door.name.c_str(),
+      door.level.empty() ? "no level" : format<96>("'%s'", door.level.c_str())));
+    return out;
+  }
+  // One that starts open has no need to be able to
+  const std::size_t set = project::find_animation_set(pr, door.animations.view());
+  const bool starts_open = door.action.empty() or door.action == "Active";
+  if (
+    !starts_open and set != project::kNoAnimationSet and
+    level::find_binding(pr.animations[set], "Active", {}) == level::kNoBinding)
+  {
+    out.assign(format<192>("Its door '%s' never opens: it has no animation for being Active.", door.name.c_str()));
+  }
+  return out;
+}
+
+FixedString<192> portal_problem(const App& app, const Portal& portal)
+{
+  FixedString<192> out;
+  out.assign(link_message(portal_link_of(app, portal), portal));
+  return out.empty() ? door_problem(app, portal) : out;
+}
+
 bool rename_game_object(App& app, std::size_t index, std::string_view name)
 {
   if (index >= app.project->game_objects.size() or app.project->game_objects[index].name == name)
   {
     return true;
   }
+  const Name old = app.project->game_objects[index].name;
   const Status s = project::rename_game_object(*app.project, index, name);
   if (!s.ok)
   {
     report(app, s);
     return false;
+  }
+  if (app.project->game_objects[index].kind == GameObjectKind::kStatic)
+  {
+    for (auto [e, portal] : app.level->registry.view<Portal>().each())
+    {
+      if (portal.door == old)
+      {
+        portal.door.assign(name);
+        app.modified = true;
+      }
+    }
   }
   app.project_modified = true;
   return true;

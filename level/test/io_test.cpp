@@ -203,7 +203,15 @@ protected:
       "cave",
       {3, 4},
       {2, 1},
-      Portal{.target_level = "cave", .target_portal = "exit", .exit = Direction::kWest, .interact = true});
+      Portal{
+        .target_level = "cave",
+        .target_portal = "exit",
+        .exit = Direction::kWest,
+        .interact = true,
+        .arrival_offset = {-1.5F, 0.25F},
+        .door = "cave_door"});
+    // One that is come out of in the middle and has no door, as all were before 0.24
+    create_portal(level.registry, "plain", {6, 6}, {1, 1}, Portal{});
     create_marker(level.registry, "spawn", "player", {10.5F, 11.25F});
     // Two regions that deliberately overlap -- a catch-all and a box inside it -- because the game
     // mixes them by proximity rather than choosing one, which is why they are not cell semantics
@@ -450,6 +458,14 @@ protected:
     EXPECT_EQ(b.registry.get<Portal>(cave).exit, Direction::kWest);
     EXPECT_TRUE(b.registry.get<Portal>(cave).interact);
     EXPECT_FLOAT_EQ(b.registry.get<Extent>(cave).width, 2.0F);
+    EXPECT_EQ(b.registry.get<Portal>(cave).arrival_offset.x, -1.5F);
+    EXPECT_EQ(b.registry.get<Portal>(cave).arrival_offset.y, 0.25F);
+    EXPECT_EQ(b.registry.get<Portal>(cave).door, std::string_view{"cave_door"});
+    const Entity plain = find_portal(b.registry, "plain");
+    ASSERT_NE(plain, kNullEntity);
+    EXPECT_EQ(b.registry.get<Portal>(plain).arrival_offset.x, 0.0F);
+    EXPECT_EQ(b.registry.get<Portal>(plain).arrival_offset.y, 0.0F);
+    EXPECT_TRUE(b.registry.get<Portal>(plain).door.empty());
     EXPECT_EQ(b.registry.view<Marker>().size(), 1UL);
 
     ASSERT_EQ(b.registry.view<Region>().size(), 2UL);
@@ -851,6 +867,64 @@ TEST_F(LevelIo, ABinaryLevelFromBeforeTheWeatherGridStillReads)
   ASSERT_TRUE(status.ok) << status;
   EXPECT_EQ(loaded.settings.seed, kSeed);
   EXPECT_EQ(loaded.settings.weather_cell, 0);
+  EXPECT_EQ(loaded.layers.size(), original.layers.size());
+}
+
+TEST_F(LevelIo, ABinaryLevelFromBeforePortalsHadDoorsStillReads)
+{
+  Level original{doc_a};
+  create_default(original, Settings{.name = "old", .extents = {5, 4}});
+  for (const char* name : {"first_door", "second_door"})
+  {
+    create_portal(
+      original.registry,
+      name,
+      {1, 2},
+      {1, 1},
+      Portal{
+        .target_portal = "beyond",
+        .exit = Direction::kEast,
+        .interact = true,
+        .arrival_offset = {2, 3},
+        .door = "shut"});
+  }
+  create_marker(original.registry, "after", "spawn", {4, 3});
+  const auto path = temp("old_portals.lvlb");
+  ASSERT_TRUE(save_level(path.c_str(), *pr_a, original, ctx).ok);
+  char* text = nullptr;
+  std::size_t size = 0;
+  ASSERT_TRUE(file::read(path.c_str(), workers[0].scratch, text, size).ok);
+  std::string bytes{text, size};
+  memory::clear(workers[0].scratch);
+
+  // The offset and the door are the last of each portal, after the name of its target portal and two bytes
+  std::size_t at = 0;
+  for (int i = 0; i < 2; ++i)
+  {
+    at = bytes.find("beyond", at);
+    ASSERT_NE(at, std::string::npos);
+    at += std::string_view{"beyond"}.size() + 2;
+    bytes.erase(at, sizeof(Position) + sizeof(std::uint16_t) + std::string_view{"shut"}.size());
+  }
+  const std::uint32_t older = 2300;
+  std::memcpy(bytes.data() + 4, &older, sizeof(older));
+  std::ofstream{path, std::ios::binary}.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+
+  Level loaded{doc_b};
+  const auto status = load_level(path.c_str(), *pr_b, loaded, ctx);
+  ASSERT_TRUE(status.ok) << status;
+  for (const char* name : {"first_door", "second_door"})
+  {
+    const Entity door = find_portal(loaded.registry, name);
+    ASSERT_NE(door, kNullEntity);
+    const Portal& portal = loaded.registry.get<Portal>(door);
+    EXPECT_EQ(portal.exit, Direction::kEast);
+    EXPECT_TRUE(portal.interact);
+    EXPECT_EQ(portal.arrival_offset.x, 0.0F);
+    EXPECT_EQ(portal.arrival_offset.y, 0.0F);
+    EXPECT_TRUE(portal.door.empty());
+  }
+  EXPECT_EQ(loaded.registry.view<Marker>().size(), 1UL);
   EXPECT_EQ(loaded.layers.size(), original.layers.size());
 }
 
@@ -1812,6 +1886,11 @@ TEST_F(LevelIo, SectorsHoldEveryCellTheGameReads)
     EXPECT_EQ(j["sectors"][0].get<int>(), 4);
     EXPECT_EQ(j["sectors"][1].get<int>(), 3);
     EXPECT_EQ(j["portals"].size(), original.registry.view<Portal>().size());
+    // Which is there for the one that has it, and only there
+    EXPECT_EQ(j["portals"][0]["arrival_offset"][0], -1.5F);
+    EXPECT_FALSE(j["portals"][1].contains("arrival_offset"));
+    EXPECT_EQ(j["portals"][0]["door"], "cave_door");
+    EXPECT_FALSE(j["portals"][1].contains("door"));
     for (const auto& layer : j["layers"])
     {
       const auto name = layer["name"].get<std::string>();
