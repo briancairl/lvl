@@ -5710,6 +5710,9 @@ void smoke(App& app)
   case 94: {
     // The UI layout: a window closed and another opened is a change ImGui cannot see for itself,
     // so it has to mark the layout as wanting a write -- or closing a panel would never be saved
+    // Whatever else has changed is written first: a write that came due on this very frame would clear the
+    // mark as soon as it was made, and one still to come would pass for it.
+    save_layout(app, true);
     app.panels.log = false;
     app.weather.open = true;
     save_layout(app);
