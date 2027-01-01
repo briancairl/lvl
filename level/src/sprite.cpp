@@ -372,11 +372,13 @@ std::size_t validate_sequences(SpriteSheet& sheet)
   return dropped;
 }
 
-std::size_t find_binding(const AnimationSet& set, std::string_view action, std::string_view direction)
+std::size_t
+find_binding(const AnimationSet& set, std::string_view action, std::string_view direction, std::string_view season)
 {
   for (std::size_t i = 0; i < set.bindings.size(); ++i)
   {
-    if (set.bindings[i].action == action and set.bindings[i].direction == direction)
+    const AnimationBinding& binding = set.bindings[i];
+    if (binding.action == action and binding.direction == direction and binding.season == season)
     {
       return i;
     }
@@ -384,13 +386,32 @@ std::size_t find_binding(const AnimationSet& set, std::string_view action, std::
   return kNoBinding;
 }
 
-bool set_binding(AnimationSet& set, std::string_view action, std::string_view direction, const AnimationEntry& entry)
+std::size_t
+binding_in_season(const AnimationSet& set, std::string_view action, std::string_view direction, std::string_view season)
+{
+  if (!season.empty())
+  {
+    if (const std::size_t own = find_binding(set, action, direction, season);
+        own != kNoBinding and !set.bindings[own].entry.frames.empty())
+    {
+      return own;
+    }
+  }
+  return find_binding(set, action, direction);
+}
+
+bool set_binding(
+  AnimationSet& set,
+  std::string_view action,
+  std::string_view direction,
+  const AnimationEntry& entry,
+  std::string_view season)
 {
   if (action.empty())
   {
     return false;
   }
-  if (const std::size_t found = find_binding(set, action, direction); found != kNoBinding)
+  if (const std::size_t found = find_binding(set, action, direction, season); found != kNoBinding)
   {
     set.bindings[found].entry = entry;
     return true;
@@ -402,14 +423,15 @@ bool set_binding(AnimationSet& set, std::string_view action, std::string_view di
   AnimationBinding binding;
   binding.action.assign(action);
   binding.direction.assign(direction);
+  binding.season.assign(season);
   binding.entry = entry;
   set.bindings.push_back(binding);
   return true;
 }
 
-void clear_binding(AnimationSet& set, std::string_view action, std::string_view direction)
+void clear_binding(AnimationSet& set, std::string_view action, std::string_view direction, std::string_view season)
 {
-  if (const std::size_t found = find_binding(set, action, direction); found != kNoBinding)
+  if (const std::size_t found = find_binding(set, action, direction, season); found != kNoBinding)
   {
     set.bindings.erase(set.bindings.begin() + static_cast<std::ptrdiff_t>(found));
   }

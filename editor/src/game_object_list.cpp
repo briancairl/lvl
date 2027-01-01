@@ -929,6 +929,12 @@ void game_object_map_menu(App& app)
   }
   TreeEdit edit;
   object_menu(app, Row{.kind = app.project->game_objects[index].kind, .index = index}, edit);
+  ImGui::Separator();
+  if (ImGui::BeginMenu("Tool"))
+  {
+    tool_menu_items(app);
+    ImGui::EndMenu();
+  }
   ImGui::EndPopup();
   apply_tree_edit(app, edit);
 }

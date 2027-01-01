@@ -1195,15 +1195,15 @@ void handle_tools(App& app, const Canvas& cv, bool hovered)
     break;
   case Tool::kRect:
   case Tool::kSelect: {
-    if (
-      tool == Tool::kSelect and hovered and app.view.objects and !io.KeyAlt and
-      ImGui::IsMouseClicked(ImGuiMouseButton_Right))
+    if (tool == Tool::kSelect and hovered and !down and !io.KeyAlt and ImGui::IsMouseClicked(ImGuiMouseButton_Right))
     {
-      if (const std::size_t object = game_object_at(app, mouse_cells.x, mouse_cells.y); object != kNoGameObject)
+      const std::size_t object = app.view.objects ? game_object_at(app, mouse_cells.x, mouse_cells.y) : kNoGameObject;
+      if (object != kNoGameObject)
       {
         select_game_object(app, object);
-        ImGui::OpenPopup(kMapMenu);
       }
+      // An object's own menu has the tools in it too
+      ImGui::OpenPopup(object != kNoGameObject ? kMapMenu : kToolMenu);
     }
     if (tool == Tool::kSelect and pressed)
     {
@@ -1623,47 +1623,58 @@ void handle_tools(App& app, const Canvas& cv, bool hovered)
   }
 }
 
+/// A tool as the toolbar and the menu of a right click offer it
+struct ToolButton
+{
+  Tool tool;
+  const char* label;
+  /// The key it is also chosen with (see shortcuts)
+  const char* key;
+  const char* tip;
+};
+constexpr ToolButton kTools[] = {
+  {Tool::kPan, "Pan", "H", "Pan (H; or middle mouse / Space+drag)"},
+  {Tool::kPaint, "Paint", "B", "Paint (B)"},
+  {Tool::kAutoTile,
+   "Auto",
+   "T",
+   "Auto-tile (T): paints the tile as a shape's center; the tile adjacency rules fill in the edges "
+   "and corners around it (water gets its shore, a path its sides), and painting more centers "
+   "re-fills around the larger shape"},
+  {Tool::kErase, "Erase", "E", "Erase (E)"},
+  {Tool::kFill, "Fill", "G", "Flood fill (G)"},
+  {Tool::kRect, "Rect", "R", "Rectangle fill (R; Alt to erase)"},
+  {Tool::kPick, "Pick", "I", "Eyedropper (I)"},
+  {Tool::kSelect,
+   "Select",
+   "V",
+   "Select/move objects; drag a region for WFC (V, or a right click on the map with any other tool). A right click "
+   "with this one offers the others"},
+  {Tool::kPortal, "Portal", "P", "Place portal (P)"},
+  {Tool::kMarker, "Marker", "M", "Place marker (M)"},
+  {Tool::kRegion,
+   "Region",
+   "W",
+   "Draw a region (W): drag a rectangle over the map. A region's right-click menu in the Objects "
+   "panel redraws one"},
+  {Tool::kObject,
+   "Object",
+   "O",
+   "Place a game object (O): a character, an item, a tree, a light. What, the Game objects window says; Shift "
+   "places it off the half-cell grid. Escape or a right click stops"},
+  {Tool::kPathNode,
+   "Node",
+   "N",
+   "Path nodes (N): click to add (chains from selected; Alt starts a new chain), right-click deletes one"},
+  {Tool::kPathEdge,
+   "Edge",
+   "K",
+   "Path edges (K): click two nodes to toggle an edge (Shift: one-way, Ctrl: keep chaining)"},
+};
+
 void toolbar(App& app)
 {
-  struct Button
-  {
-    Tool tool;
-    const char* label;
-    const char* tip;
-  };
-  static constexpr Button kButtons[] = {
-    {Tool::kPan, "Pan", "Pan (H; or middle mouse / Space+drag)"},
-    {Tool::kPaint, "Paint", "Paint (B)"},
-    {Tool::kAutoTile,
-     "Auto",
-     "Auto-tile (T): paints the tile as a shape's center; the tile adjacency rules fill in the edges "
-     "and corners around it (water gets its shore, a path its sides), and painting more centers "
-     "re-fills around the larger shape"},
-    {Tool::kErase, "Erase", "Erase (E)"},
-    {Tool::kFill, "Fill", "Flood fill (G)"},
-    {Tool::kRect, "Rect", "Rectangle fill (R; Alt to erase)"},
-    {Tool::kPick, "Pick", "Eyedropper (I)"},
-    {Tool::kSelect,
-     "Select",
-     "Select/move objects; drag a region for WFC (V, or a right click on the map with any other tool)"},
-    {Tool::kPortal, "Portal", "Place portal (P)"},
-    {Tool::kMarker, "Marker", "Place marker (M)"},
-    {Tool::kRegion,
-     "Region",
-     "Draw a region (W): drag a rectangle over the map. A region's right-click menu in the Objects "
-     "panel redraws one"},
-    {Tool::kObject,
-     "Object",
-     "Place a game object (O): a character, an item, a tree, a light. What, the Game objects window says; Shift "
-     "places it off the half-cell grid. Escape or a right click stops"},
-    {Tool::kPathNode,
-     "Node",
-     "Path nodes (N): click to add (chains from selected; Alt starts a new chain), right-click deletes one"},
-    {Tool::kPathEdge,
-     "Edge",
-     "Path edges (K): click two nodes to toggle an edge (Shift: one-way, Ctrl: keep chaining)"},
-  };
-  for (const auto& b : kButtons)
+  for (const auto& b : kTools)
   {
     const bool active = (app.tool == b.tool);
     if (active)
@@ -1960,6 +1971,63 @@ void pick_tile_into_palette(App& app, const TileRef t)
   app.group = GroupSelection{};
 }
 
+bool tool_suits_layer(const App& app, Tool tool)
+{
+  const Level& lv = *app.level;
+  const Layer* const layer = app.layer < lv.layers.size() ? &lv.layers[app.layer] : nullptr;
+  switch (tool)
+  {
+  case Tool::kPaint:
+  case Tool::kErase:
+  case Tool::kFill:
+  case Tool::kRect:
+    return layer != nullptr and !layer->locked;
+  case Tool::kAutoTile:
+    return layer != nullptr and !layer->locked and layer->kind == LayerKind::kTiles;
+  case Tool::kPick:
+    // Which only reads it
+    return layer != nullptr;
+  case Tool::kPan:
+  case Tool::kSelect:
+  case Tool::kPortal:
+  case Tool::kMarker:
+  case Tool::kPathNode:
+  case Tool::kPathEdge:
+  case Tool::kRegion:
+  case Tool::kObject:
+    return true;
+  }
+  return false;
+}
+
+void tool_menu_items(App& app)
+{
+  const Level& lv = *app.level;
+  if (app.layer < lv.layers.size())
+  {
+    const Layer& layer = lv.layers[app.layer];
+    ImGui::TextDisabled(
+      "Layer '%s' (%s)%s", layer.name.c_str(), enum_name(layer.kind).data(), layer.locked ? " [locked]" : "");
+  }
+  else
+  {
+    ImGui::TextDisabled("No layer selected");
+  }
+  ImGui::Separator();
+  for (const ToolButton& b : kTools)
+  {
+    if (b.tool == app.tool or !tool_suits_layer(app, b.tool))
+    {
+      continue;
+    }
+    if (ImGui::MenuItem(b.label, b.key))
+    {
+      app.tool = b.tool;
+    }
+    ImGui::SetItemTooltip("%s", b.tip);
+  }
+}
+
 void paint_rect(App& app, Cell a, Cell b, bool erase)
 {
   Level& lv = *app.level;
@@ -2137,6 +2205,11 @@ void viewport_window(App& app)
   // Over the world and its objects, as gft draws its own overlay pass
   draw_weather(app, cv);
   game_object_map_menu(app);
+  if (ImGui::BeginPopup(kToolMenu))
+  {
+    tool_menu_items(app);
+    ImGui::EndPopup();
+  }
   const Generators& g = app.generators;
   if (g.region_w > 0 and g.region_h > 0)
   {

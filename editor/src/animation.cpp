@@ -74,6 +74,15 @@ std::size_t preview_frame(const AnimationWindow& w, const AnimationEntry& entry,
 }
 
 
+/// How what is bound to a cell plays, as a start for binding it anew: the season's own, or as all year
+AnimationEntry
+entry_to_edit(const AnimationSet& set, std::string_view action, std::string_view direction, std::string_view season)
+{
+  std::size_t at = find_binding(set, action, direction, season);
+  at = (at == kNoBinding) ? find_binding(set, action, direction) : at;
+  return (at == kNoBinding) ? AnimationEntry{} : set.bindings[at].entry;
+}
+
 /// The selected cell's own fields, beside the grid rather than as more columns of it
 void entry_fields(App& app, AnimationSet& set, AnimationEntry& entry)
 {
@@ -140,7 +149,7 @@ void entry_preview(App& app, const AnimationWindow& w, const AnimationEntry& ent
 }  // namespace
 
 /// The combo over every sequence the project defines, plus "(none)" and whatever is already named
-bool sequence_combo(App& app, const char* label, Name& frames)
+bool sequence_combo(App& app, const char* label, Name& frames, const char* none)
 {
   const project::Project& pr = *app.project;
   bool changed = false;
@@ -149,9 +158,9 @@ bool sequence_combo(App& app, const char* label, Name& frames)
   {
     ImGui::PushStyleColor(ImGuiCol_Text, kBad);
   }
-  if (ImGui::BeginCombo(label, frames.empty() ? "(none)" : frames.c_str()))
+  if (ImGui::BeginCombo(label, frames.empty() ? none : frames.c_str()))
   {
-    if (ImGui::Selectable("(none)", frames.empty()))
+    if (ImGui::Selectable(none, frames.empty()))
     {
       frames.clear();
       changed = true;
@@ -200,17 +209,44 @@ void edit_animation_set(App& app, std::size_t set)
   ImGui::SetWindowFocus("Object animations");
 }
 
-void fill_static_animations(App& app, AnimationSet& set, const Name& sequence)
+void animation_season_combo(App& app)
+{
+  const project::Project& pr = *app.project;
+  Name& season = app.animation.season;
+  if (!season.empty() and project::find_season(pr, season.view()) >= pr.seasons.size())
+  {
+    season.clear();
+  }
+  if (ImGui::BeginCombo("Season", season.empty() ? "(all year)" : season.c_str()))
+  {
+    if (ImGui::Selectable("(all year)", season.empty()))
+    {
+      season.clear();
+    }
+    ImGui::PushID("seasons");
+    for (std::size_t i = 0; i < pr.seasons.size(); ++i)
+    {
+      ImGui::PushID(static_cast<int>(i));
+      if (ImGui::Selectable(pr.seasons[i].name.c_str(), season == pr.seasons[i].name))
+      {
+        season = pr.seasons[i].name;
+      }
+      ImGui::PopID();
+    }
+    ImGui::PopID();
+    ImGui::EndCombo();
+  }
+  ImGui::SetItemTooltip("Which season to say what is played in. A season only has to say what is different about\n"
+                        "it: anything else is as it is all year. The map shows the season chosen in the menu bar.");
+}
+
+void fill_static_animations(App& app, AnimationSet& set, const Name& sequence, std::string_view season)
 {
   for (const std::string_view state : kActivityNames)
   {
-    AnimationEntry entry;
-    if (const std::size_t at = find_binding(set, state, {}); at != kNoBinding)
-    {
-      entry = set.bindings[at].entry;
-    }
+    AnimationEntry entry = entry_to_edit(set, state, {}, season);
     entry.frames = sequence;
-    set_binding(set, state, {}, entry);
+    set_binding(set, state, {}, entry, season);
   }
   app.project_modified = true;
 }
@@ -237,13 +273,9 @@ void fill_animation_row(App& app, AnimationSet& set, std::size_t row, bool whole
         ++w.fill_missing;
         continue;
       }
-      AnimationEntry entry;
-      if (const std::size_t at = find_binding(set, kActionNames[a], kDirectionNames[d]); at != kNoBinding)
-      {
-        entry = set.bindings[at].entry;
-      }
+      AnimationEntry entry = entry_to_edit(set, kActionNames[a], kDirectionNames[d], w.season.view());
       entry.frames = name;
-      if (set_binding(set, kActionNames[a], kDirectionNames[d], entry))
+      if (set_binding(set, kActionNames[a], kDirectionNames[d], entry, w.season.view()))
       {
         ++w.filled;
       }
@@ -258,13 +290,18 @@ void fill_animation_row(App& app, AnimationSet& set, std::size_t row, bool whole
 namespace
 {
 
-/// The bindings naming an action or direction this build of lvl has no row for
+/// The bindings the grid has no place for: an action, a direction or a season that is not known here
 void unknown_bindings(App& app, AnimationSet& set)
 {
+  const project::Project& pr = *app.project;
+  const auto has_a_cell = [&](const AnimationBinding& binding) {
+    return known_binding(set, binding) and
+      (binding.season.empty() or project::find_season(pr, binding.season.view()) < pr.seasons.size());
+  };
   std::size_t unknown = 0;
   for (const AnimationBinding& binding : set.bindings)
   {
-    unknown += known_binding(set, binding) ? 0 : 1;
+    unknown += has_a_cell(binding) ? 0 : 1;
   }
   if (unknown == 0)
   {
@@ -277,11 +314,11 @@ void unknown_bindings(App& app, AnimationSet& set)
   ImGui::PushID("other");
   info_button(
     "about",
-    "Actions and directions this build of lvl has no row for -- a gft that gained one, or a file written by hand. "
-    "They are kept exactly as the file had them.");
+    "Actions and directions this build of lvl has no row for -- a gft that gained one, or a file written by hand -- "
+    "and seasons the project does not have. They are kept exactly as the file had them.");
   for (std::size_t i = 0; i < set.bindings.size(); ++i)
   {
-    if (known_binding(set, set.bindings[i]))
+    if (has_a_cell(set.bindings[i]))
     {
       continue;
     }
@@ -298,6 +335,11 @@ void unknown_bindings(App& app, AnimationSet& set)
     ImGui::SameLine();
     ImGui::TextDisabled("%s", set.bindings[i].direction.c_str());
     ImGui::SameLine();
+    if (!set.bindings[i].season.empty())
+    {
+      ImGui::TextDisabled("in %s", set.bindings[i].season.c_str());
+      ImGui::SameLine();
+    }
     ImGui::SetNextItemWidth(220.0F);
     if (sequence_combo(app, "##frames", set.bindings[i].entry.frames))
     {
@@ -369,7 +411,9 @@ void animation_window(App& app)
     "kept, with the reason as its tooltip.\n\n"
     "A stem fills a row: \"red_walk\" binds red_walk_up, red_walk_down and the rest, wherever the sequence "
     "really exists.\n\n"
-    "A cell with nothing bound plays nothing; gft falls back to whatever it was already drawing.");
+    "A cell with nothing bound plays nothing; gft falls back to whatever it was already drawing.\n\n"
+    "Season says which season the grid is of. What a season has nothing of its own for is drawn dim and plays as "
+    "it does all year, so only what changes has to be bound.");
 
   if (ImGui::BeginPopupModal("New animation set", nullptr, ImGuiWindowFlags_AlwaysAutoResize))
   {
@@ -444,6 +488,9 @@ void animation_window(App& app)
     }
   }
 
+  ImGui::SetNextItemWidth(200.0F);
+  animation_season_combo(app);
+
   // ----------------------------------------------------------------------------------------------
   // Filling from a naming pattern
   // ----------------------------------------------------------------------------------------------
@@ -479,7 +526,7 @@ void animation_window(App& app)
     ImGui::SetNextItemWidth(220.0F);
     if (sequence_combo(app, "In every state", every) and !every.empty())
     {
-      fill_static_animations(app, set, every);
+      fill_static_animations(app, set, every, w.season.view());
     }
     ImGui::SetItemTooltip("Plays one sequence in all five states, as scenery does");
   }
@@ -519,18 +566,19 @@ void animation_window(App& app)
         ImGui::TableNextColumn();
         ImGui::PushID(static_cast<int>(c));
         const std::string_view direction = column_name(set, c);
-        const std::size_t at = find_binding(set, action, direction);
+        const std::size_t at = binding_in_season(set, action, direction, w.season.view());
+        const bool inherited = (at != kNoBinding) and set.bindings[at].season != w.season;
         const bool chosen = (r == w.action and c == w.direction);
         const Name& frames = (at == kNoBinding) ? Name{} : set.bindings[at].entry.frames;
         const bool dangling =
           (at != kNoBinding) and !frames.empty() and !project::find_sequence(pr, frames.view()).found();
-        if (at == kNoBinding)
-        {
-          ImGui::PushStyleColor(ImGuiCol_Text, kDim);
-        }
-        else if (dangling)
+        if (dangling)
         {
           ImGui::PushStyleColor(ImGuiCol_Text, kBad);
+        }
+        else if (at == kNoBinding or inherited)
+        {
+          ImGui::PushStyleColor(ImGuiCol_Text, kDim);
         }
         if (ImGui::Selectable(
               (at == kNoBinding) ? "--##cell" : format<96>("%s##cell", frames.c_str()),
@@ -541,13 +589,17 @@ void animation_window(App& app)
           w.direction = c;
           w.elapsed = 0.0F;
         }
-        if (at == kNoBinding or dangling)
+        if (at == kNoBinding or dangling or inherited)
         {
           ImGui::PopStyleColor();
         }
         if (dangling)
         {
           ImGui::SetItemTooltip("No sprite sheet of this project defines '%s'.", frames.c_str());
+        }
+        else if (inherited)
+        {
+          ImGui::SetItemTooltip("As all year: %s has nothing of its own here.", w.season.c_str());
         }
         ImGui::PopID();
       }
@@ -586,15 +638,16 @@ void animation_window(App& app)
   ImGui::SetItemTooltip("Give every frame this object plays for this action, facing every way, one\n"
                         "collision box and one baseline at once. Its other actions can be ticked too.");
 
-  std::size_t at = find_binding(set, action, direction);
+  std::size_t at = find_binding(set, action, direction, w.season.view());
   if (at == kNoBinding)
   {
-    if (ImGui::Button("Bind this one"))
+    const AnimationEntry start = entry_to_edit(set, action, direction, w.season.view());
+    if (ImGui::Button(w.season.empty() ? "Bind this one" : format<96>("Bind this one in %s", w.season.c_str())))
     {
-      if (set_binding(set, action, direction, AnimationEntry{}))
+      if (set_binding(set, action, direction, start, w.season.view()))
       {
         app.project_modified = true;
-        at = find_binding(set, action, direction);
+        at = find_binding(set, action, direction, w.season.view());
       }
       else
       {
@@ -602,14 +655,19 @@ void animation_window(App& app)
       }
     }
     ImGui::SameLine();
-    ImGui::TextDisabled("Nothing plays here.");
+    ImGui::TextDisabled("%s", start.frames.empty() ? "Nothing plays here." : "Plays as it does all year.");
   }
   else
   {
     if (delete_button("Unbind this cell"))
     {
       PendingDelete d{.kind = DeleteKind::kAnimationBinding, .index = at, .owner = w.set};
-      d.what.assign(format<128>("the animation bound to %.*s", static_cast<int>(action.size()), action.data()));
+      d.what.assign(format<128>(
+        "the animation bound to %.*s%s%s",
+        static_cast<int>(action.size()),
+        action.data(),
+        w.season.empty() ? "" : " in ",
+        w.season.c_str()));
       request_delete(app, d);
     }
     ImGui::SameLine();

@@ -154,8 +154,12 @@ struct RestSprite
  * the binding shown. Where the set has no such binding, or it names no sequence of the project, the
  * nearest that does is used -- idle any way round, then the set's preview, then anything -- since a
  * placement drawn slightly wrong is more use than one not drawn.
+ *
+ * What it plays during <code>season</code> comes first wherever that says, and what it plays during
+ * another only where there is nothing else at all. With no season it is what it shows all year.
  */
-[[nodiscard]] RestSprite rest_sprite(const Project& project, const level::GameObject& object);
+[[nodiscard]] RestSprite
+rest_sprite(const Project& project, const level::GameObject& object, std::string_view season = {});
 
 /**
  * @brief Points every object whose animations are a file of the game's at the set made from it

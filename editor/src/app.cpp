@@ -6820,14 +6820,80 @@ void smoke(App& app)
       report(app, Status::error("a static's floating text did not read back as it was written"));
     }
     app.game_object.open = false;
-    app.properties_window = false;
-    app.animation.open = false;
+    // One season of its own, by the command its properties have: drawn in that season and in no other, on the
+    // ground that it stands on all year
+    const std::size_t set = (clone == level::kNoGameObject)
+      ? project::kNoAnimationSet
+      : project::find_animation_set(pr, pr.game_objects[clone].animations.view());
+    if (set == project::kNoAnimationSet or pr.seasons.size() < 2)
+    {
+      report(app, Status::error("no static, or no second season, to give seasonal animations"));
+      break;
+    }
+    const project::RestSprite all_year = project::rest_sprite(pr, pr.game_objects[clone]);
+    const Name snowy = "smoke_snowy";
+    const level::FrameGroup drift{.rect = {16, 16, 16, 16}};
+    if (
+      !all_year.found() or
+      level::set_sequence(pr.sprites[all_year.sequence.sheet], snowy.view(), &drift, 1) == level::kNoSequence)
+    {
+      report(app, Status::error("no sprite for a static to have in one season"));
+      break;
+    }
+    const std::size_t viewed = app.view.season;
+    app.view.season = 0;
+    const ObjectLook before = look_of(app, pr.game_objects[clone]);
+    app.project_modified = false;
+    fill_static_animations(app, pr.animations[set], snowy, pr.seasons[1].name.view());
+    const ObjectLook same = look_of(app, pr.game_objects[clone]);
+    app.view.season = 1;
+    const ObjectLook seasonal = look_of(app, pr.game_objects[clone]);
+    app.view.season = viewed;
+    const auto drawn_alike = [](const ObjectLook& a, const ObjectLook& b) {
+      return a.texture == b.texture and a.uv0.x == b.uv0.x and a.uv0.y == b.uv0.y and a.uv1.x == b.uv1.x and
+        a.uv1.y == b.uv1.y;
+    };
+    if (!app.project_modified or !drawn_alike(before, same) or drawn_alike(before, seasonal))
+    {
+      report(app, Status::error("a static's animations for one season are not what the map shows in that one alone"));
+    }
+    if (before.ground.width != seasonal.ground.width or before.ground.top != seasonal.ground.top)
+    {
+      report(app, Status::error("the ground a static stands on changed with the season being looked at"));
+    }
+    // Both windows that edit them are drawn with the season chosen
+    select_game_object(app, clone);
+    app.properties_window = true;
+    app.animation.season = pr.seasons[1].name;
+    edit_animation_set(app, set);
     file_action(app, FileAction::kSaveProjectAs, app.project_path.c_str());
     break;
   }
   case 125: {
     // One box and one baseline over animations of three lengths, cut three ways, on two sheets
     project::Project& pr = *app.project;
+    {
+      const ImGuiWindow* const animations = ImGui::FindWindowByName("Object animations");
+      if (animations == nullptr or !animations->Active)
+      {
+        report(app, Status::error("the Object animations window is not on screen"));
+      }
+      const Name name = pr.animations[app.animation.set].name;
+      const std::size_t bound = pr.animations[app.animation.set].bindings.size();
+      file_action(
+        app, FileAction::kLoadAnimation, format<256>("smoke_project/animation/%s.animation.json", name.c_str()));
+      const std::size_t back = project::find_animation_set(pr, name.view());
+      if (
+        bound != 2 * level::kActivityNames.size() or back == project::kNoAnimationSet or
+        pr.animations[back].bindings.size() != bound or
+        level::find_binding(pr.animations[back], "Active", {}, pr.seasons[1].name.view()) == level::kNoBinding)
+      {
+        report(app, Status::error("a season's animations did not read back as they were written"));
+      }
+      app.animation.season.clear();
+      app.animation.open = false;
+      app.properties_window = false;
+    }
     const project::SequenceRef up = project::find_sequence(pr, "smoke_stride_up");
     const std::size_t sheet = project::add_sprite_sheet(pr, "smoke_boxes");
     if (!up.found() or sheet == project::kNoSpriteSheet)
@@ -8652,6 +8718,84 @@ void smoke(App& app)
     select_element(app, app.song.song.element_count - 1 - 2 * static_cast<std::size_t>(step - 290));
     break;
   case 294:
+    break;
+  case 295:
+    // The Songs window would be over the map
+    app.song.open = false;
+    ImGui::SetWindowFocus("Viewport");
+    break;
+  case 296: {
+    // With the Select tool a right click offers the others: those that suit the selected layer
+    level::Level& lv = *app.level;
+    app.tool = Tool::kSelect;
+    bool suited = true;
+    std::size_t tiles = lv.layers.size();
+    for (std::size_t i = 0; i < lv.layers.size(); ++i)
+    {
+      app.layer = i;
+      const bool on_tiles = lv.layers[i].kind == level::LayerKind::kTiles;
+      tiles = (on_tiles and tiles == lv.layers.size()) ? i : tiles;
+      const bool locked = std::exchange(lv.layers[i].locked, false);
+      suited = suited and tool_suits_layer(app, Tool::kPaint) and tool_suits_layer(app, Tool::kAutoTile) == on_tiles;
+      lv.layers[i].locked = true;
+      suited = suited and !tool_suits_layer(app, Tool::kPaint) and !tool_suits_layer(app, Tool::kAutoTile) and
+        tool_suits_layer(app, Tool::kPick) and tool_suits_layer(app, Tool::kPortal);
+      lv.layers[i].locked = locked;
+    }
+    app.layer = lv.layers.size();
+    suited = suited and !tool_suits_layer(app, Tool::kPick) and tool_suits_layer(app, Tool::kPortal);
+    if (!suited or tiles == lv.layers.size())
+    {
+      report(app, Status::error("the tools offered are not those that suit the selected layer"));
+      break;
+    }
+    app.layer = tiles;
+    lv.layers[tiles].locked = false;
+    // So that whatever stands there does not have its own menu opened
+    app.view.objects = false;
+    smoke_right_click_map(app);
+    break;
+  }
+  case 297:
+    // A frame for the menu to find its size
+    break;
+  case 298: {
+    const ImGuiContext& g = *ImGui::GetCurrentContext();
+    const ImGuiWindow* const menu = g.OpenPopupStack.empty() ? nullptr : g.OpenPopupStack.back().Window;
+    const ImVec2 at{app.view.canvas_x + app.view.canvas_w * 0.5F, app.view.canvas_y + app.view.canvas_h * 0.5F};
+    if (menu == nullptr or !menu->Active)
+    {
+      report(app, Status::error("a right click with the Select tool did not open the menu of tools"));
+      break;
+    }
+    ImRect around = menu->Rect();
+    around.Expand(8.0F);
+    if (!around.Contains(at))
+    {
+      report(app, Status::error("the menu of tools is not where the map was clicked"));
+    }
+    // It opens on the first of them, which is Pan, and Paint is the next one down
+    ImGui::GetIO().AddKeyEvent(ImGuiKey_DownArrow, true);
+    ImGui::GetIO().AddKeyEvent(ImGuiKey_DownArrow, false);
+    ImGui::GetIO().AddKeyEvent(ImGuiKey_Enter, true);
+    ImGui::GetIO().AddKeyEvent(ImGuiKey_Enter, false);
+    break;
+  }
+  case 299:
+  case 300:
+  case 301:
+  case 302:
+  case 303:
+    // Each press and release takes a frame
+    break;
+  case 304:
+    if (app.tool != Tool::kPaint or ImGui::IsPopupOpen(0U, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel))
+    {
+      report(app, Status::error("choosing Paint in the menu of tools did not take it up and close the menu"));
+    }
+    app.tool = Tool::kSelect;
+    app.view.objects = true;
+    app.song.open = true;
     break;
   default:
     // Finish through "Save and quit": the editor exits once the save succeeds

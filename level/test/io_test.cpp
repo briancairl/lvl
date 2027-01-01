@@ -1857,6 +1857,63 @@ TEST_F(LevelIo, AStaticAnimationSetIsToldFromAnObjectsByItsOwnKeys)
   EXPECT_NE(find_binding(pr_b->animations[back], "Active", ""), kNoBinding);
 }
 
+TEST_F(LevelIo, AnAnimationSetRoundTripsWhatIsPlayedInASeason)
+{
+  project::reset(*pr_a);
+  const std::size_t red = project::add_animation_set(*pr_a, "red");
+  const std::size_t oak = project::add_animation_set(*pr_a, "oak");
+  AnimationSet& object = pr_a->animations[red];
+  ASSERT_TRUE(set_binding(object, "Move", "Down", {.frames = "red_walk_down"}));
+  ASSERT_TRUE(set_binding(object, "Move", "Down", {.frames = "red_trudge_down", .frame_multiplier = 2}, "winter"));
+  ASSERT_TRUE(set_binding(object, "Move", "Up", {.frames = "red_trudge_up"}, "winter"));
+  // One the project need not have, kept as it was
+  ASSERT_TRUE(set_binding(object, "Idle", "Down", {.frames = "red_drenched"}, "monsoon"));
+  // Nothing all year, so only the season's own keys say which kind of set it is
+  pr_a->animations[oak].kind = AnimationKind::kStatic;
+  ASSERT_TRUE(set_binding(pr_a->animations[oak], "Active", "", {.frames = "oak_bare"}, "winter"));
+
+  const std::string red_path = temp("red.animation.json");
+  const std::string oak_path = temp("oak.animation.json");
+  ASSERT_TRUE(save_animation_set(red_path.c_str(), *pr_a, red, ctx).ok);
+  ASSERT_TRUE(save_animation_set(oak_path.c_str(), *pr_a, oak, ctx).ok);
+  EXPECT_NE(read_text(oak_path).find("\"seasons\""), std::string::npos);
+
+  project::reset(*pr_b);
+  std::size_t back = project::kNoAnimationSet;
+  ASSERT_TRUE(load_animation_set(red_path.c_str(), *pr_b, ctx, back).ok);
+  const AnimationSet& in = pr_b->animations[back];
+  EXPECT_EQ(in.kind, AnimationKind::kObject);
+  ASSERT_EQ(in.bindings.size(), 4U);
+  EXPECT_EQ(in.bindings[find_binding(in, "Move", "Down")].entry.frames, std::string_view{"red_walk_down"});
+  const std::size_t winter = find_binding(in, "Move", "Down", "winter");
+  ASSERT_NE(winter, kNoBinding);
+  EXPECT_EQ(in.bindings[winter].entry.frames, std::string_view{"red_trudge_down"});
+  EXPECT_EQ(in.bindings[winter].entry.frame_multiplier, 2U);
+  EXPECT_EQ(find_binding(in, "Move", "Up"), kNoBinding);
+  EXPECT_NE(find_binding(in, "Move", "Up", "winter"), kNoBinding);
+  EXPECT_NE(find_binding(in, "Idle", "Down", "monsoon"), kNoBinding);
+
+  ASSERT_TRUE(load_animation_set(oak_path.c_str(), *pr_b, ctx, back).ok);
+  EXPECT_EQ(pr_b->animations[back].kind, AnimationKind::kStatic);
+  EXPECT_NE(find_binding(pr_b->animations[back], "Active", "", "winter"), kNoBinding);
+
+  // A set that is the same all year is written as it was before there were any seasons
+  pr_a->animations[oak].bindings.clear();
+  ASSERT_TRUE(set_binding(pr_a->animations[oak], "Active", "", {.frames = "oak"}));
+  ASSERT_TRUE(save_animation_set(oak_path.c_str(), *pr_a, oak, ctx).ok);
+  EXPECT_EQ(read_text(oak_path).find("seasons"), std::string::npos);
+
+  for (const char* bad :
+       {R"({"animations": {}, "seasons": []})",
+        R"({"animations": {}, "seasons": {"": {"Active": "oak"}}})",
+        R"({"animations": {"Active": "oak"}, "seasons": {"winter": "oak_bare"}})",
+        R"({"animations": {"Active": "oak"}, "seasons": {"winter": {"Active": 3}}})"})
+  {
+    put_text(oak_path, bad);
+    EXPECT_FALSE(load_animation_set(oak_path.c_str(), *pr_b, ctx, back).ok) << bad;
+  }
+}
+
 TEST_F(LevelIo, AFileThatIsNeitherKindIsRefused)
 {
   const std::string path = temp("not-a-sheet.json");

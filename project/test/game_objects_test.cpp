@@ -330,8 +330,8 @@ TEST(GameObjects, TheRestingSpriteIsIdleFacingDown)
   {
     ASSERT_NE(level::set_sequence(p.sprites[sheet], name, &frame, 1), level::kNoSequence);
   }
-  const auto shown = [&](const level::GameObject& object) {
-    const project::RestSprite rest = project::rest_sprite(p, object);
+  const auto shown = [&](const level::GameObject& object, std::string_view season = {}) {
+    const project::RestSprite rest = project::rest_sprite(p, object, season);
     return rest.found() ? rest.entry.frames : Name{"-"};
   };
 
@@ -359,6 +359,19 @@ TEST(GameObjects, TheRestingSpriteIsIdleFacingDown)
   EXPECT_EQ(shown(fixed).view(), "open");
   fixed.action = "Inactive";
   EXPECT_EQ(shown(fixed).view(), "shut");
+
+  // A season's own is shown in that season and no other, and one naming nothing there is goes by the rest of the year
+  level::set_binding(door, "Inactive", "", {.frames = "walk"}, "winter");
+  EXPECT_EQ(shown(fixed, "winter").view(), "walk");
+  EXPECT_EQ(shown(fixed, "summer").view(), "shut");
+  EXPECT_EQ(shown(fixed).view(), "shut");
+  level::set_binding(door, "Inactive", "", {.frames = "missing"}, "winter");
+  EXPECT_EQ(shown(fixed, "winter").view(), "shut");
+  // Where it is now, since there has been a set added after it
+  level::set_binding(
+    p.animations[project::find_animation_set(p, "walker")], "Idle", "Down", {.frames = "idle_down"}, "winter");
+  EXPECT_EQ(shown(object, "winter").view(), "idle_down");
+  EXPECT_EQ(shown(object, "summer").view(), "idle_up");
 }
 
 TEST(GameObjects, ReadsTheGamesOwnConfigAndWritesItBack)

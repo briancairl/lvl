@@ -590,6 +590,14 @@ void equipment_section(App& app, std::size_t index);
 inline constexpr const char* kMapMenu = "game_object_menu";
 void game_object_map_menu(App& app);
 
+/// The menu a right click on the map opens with the Select tool, where there is no game object
+inline constexpr const char* kToolMenu = "tool_menu";
+/// What is in it: every other tool that can do something with the selected layer
+void tool_menu_items(App& app);
+/// Whether <code>tool</code> can: those that write cells need one that is not locked, and Auto one of tiles. The
+/// ones that have nothing to do with layers always can
+bool tool_suits_layer(const App& app, Tool tool);
+
 /// Combos of the types gft has for a kind, and of the project's animation sets a kind can play; each
 /// keeps what it is given that is neither, in red
 bool game_object_type_combo(const char* label, level::GameObjectKind kind, Text& type);
@@ -669,8 +677,11 @@ std::size_t give_animation_set(App& app, std::size_t index, std::size_t copied);
 /// Opens the Object animations window on a set
 void edit_animation_set(App& app, std::size_t set);
 
-/// Has every state of a static's animation set show one sequence
-void fill_static_animations(App& app, level::AnimationSet& set, const Name& sequence);
+/// Has every state of a static's animation set show one sequence, during one season or all year
+void fill_static_animations(App& app, level::AnimationSet& set, const Name& sequence, std::string_view season = {});
+
+/// The combo of which season's animations are edited (AnimationWindow::season), with all year first
+void animation_season_combo(App& app);
 
 /// Adds object <code>index</code> to the chosen scatter profile, making one if there is none, and shows it
 bool scatter_game_object(App& app, std::size_t index);
@@ -794,8 +805,8 @@ struct WeatherSpan
  */
 WeatherSpan weather_span(float origin, float size, float tile, float offset, bool tiled);
 
-/// The combo over every sequence the project's sheets define, plus "(none)" and whatever is named
-bool sequence_combo(App& app, const char* label, Name& frames);
+/// The combo over every sequence the project's sheets define, plus <code>none</code> and whatever is named
+bool sequence_combo(App& app, const char* label, Name& frames, const char* none = "(none)");
 
 /**
  * @brief Renames sequence <code>sequence</code> of the open sheet, and every binding naming it
@@ -812,7 +823,7 @@ bool rename_sequence(App& app, std::size_t sequence, std::string_view name);
  * stem answers a whole row -- which is what makes a grid of 120 cells bearable to author. Only
  * where the sequence really exists: a stem that names nothing for a direction leaves that cell as
  * it was and is counted in <code>fill_missing</code>, rather than filling the grid with names that
- * resolve to nothing.
+ * resolve to nothing. It is the row of the season being edited (<code>App::animation.season</code>).
  */
 void fill_animation_row(App& app, level::AnimationSet& set, std::size_t row, bool whole_grid);
 

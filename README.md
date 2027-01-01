@@ -30,7 +30,7 @@ portal and a spawn marker, the tileset palette and tile metadata with seasonal v
   with the wheel around the cursor; `F` fits the map.
 - **Editing tools**: brush (radius, or multi-tile stamps), erase, flood fill, rectangle, eyedropper,
   and scalar brushes (set/raise/lower/smooth/flatten) for heights. A right click on the map goes back to
-  the Select tool. Layer edits have undo/redo.
+  the Select tool, and with that opens a menu of the tools that suit the selected layer. Layer edits have undo/redo.
 - **Tile slicer**: cut atlas images into tiles (tile size, margin, spacing, grid limits) and pick
   tiles or stamps from a palette.
 - **Sounds**: what each material sounds like to run into, stop on, walk over and run over, what a door made of it
@@ -44,8 +44,8 @@ portal and a spawn marker, the tileset palette and tile metadata with seasonal v
 - **Tile metadata**: semantic type, material, collision quadrants and flags, free-form properties.
 - **Seasons**: a level has one or more seasons with climate (duration, temperature, precipitation,
   humidity, wind, tint, how cold it has to be for snow to lie and how warm for it to thaw). Tiles can
-  name a **seasonal alternate tile and material** per season. The view, collision/material derivation
-  and exports all follow the selected season.
+  name a **seasonal alternate tile and material** per season, and game objects can play **other animations** in
+  one. The view, collision/material derivation and exports all follow the selected season.
 - **Heightmaps** from up to eight layered noise generators (Perlin fBm, ridged, billow; add,
   multiply, max, min), optionally blended with a loaded **seed image**, plus island falloff and
   shaping.
