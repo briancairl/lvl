@@ -8,6 +8,7 @@
 
 // C++ Standard Library
 #include <algorithm>
+#include <cfloat>
 #include <cmath>
 #include <cstring>
 #include <new>
@@ -7950,12 +7951,15 @@ void smoke(App& app)
     post(4.0F, 6.0F);
     ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Left, true);
     post(6.05F, 6.95F);
-    ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Left, false);
     break;
   }
   case 182:
+    // The press and the drag each take a frame
+    break;
   case 183:
-    // The press and the release each take a frame
+    // Let go of outside the window, which the mouse is nowhere in: what is dragged stays where it got to
+    ImGui::GetIO().AddMousePosEvent(-FLT_MAX, -FLT_MAX);
+    ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Left, false);
     break;
   case 184: {
     level::Registry& reg = app.level->registry;

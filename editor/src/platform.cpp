@@ -7,6 +7,7 @@
 // C++ Standard Library
 #include <algorithm>
 #include <array>
+#include <cfloat>
 #include <utility>
 
 // Dear ImGui
@@ -55,6 +56,9 @@ namespace
 {
 
 GLFWwindow* window = nullptr;
+/// Where the mouse was last seen in the window, and whether it is being said to be there still (begin_frame)
+ImVec2 last_mouse{0.0F, 0.0F};
+bool mouse_is_kept = false;
 
 void on_glfw_error(int error, const char* description)
 {
@@ -158,7 +162,28 @@ void begin_frame()
   glfwPollEvents();
   ImGui_ImplOpenGL3_NewFrame();
   ImGui_ImplGlfw_NewFrame();
+
+  // A mouse that has left the window is at -FLT_MAX as far as ImGui goes, and whatever was being dragged
+  // would go there with it. While a button is held it stays where it was last seen instead
+  ImGuiIO& io = ImGui::GetIO();
+  if (std::exchange(mouse_is_kept, false))
+  {
+    io.MousePos = ImVec2{-FLT_MAX, -FLT_MAX};
+  }
   ImGui::NewFrame();
+  if (ImGui::IsMousePosValid(&io.MousePos))
+  {
+    last_mouse = io.MousePos;
+    return;
+  }
+  for (int button = 0; button < ImGuiMouseButton_COUNT; ++button)
+  {
+    mouse_is_kept = mouse_is_kept or ImGui::IsMouseDown(button) or ImGui::IsMouseReleased(button);
+  }
+  if (mouse_is_kept)
+  {
+    io.MousePos = last_mouse;
+  }
 }
 
 void end_frame()
