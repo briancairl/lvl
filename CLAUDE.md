@@ -55,7 +55,7 @@ The editor's layout (`editor/src/app.cpp`, `reserve_memory`):
 | `undo` | the undo ring (`editor::UndoStack`) |
 | `frame` | per-frame scratch, cleared every frame (overlay rebuilds, file listings, mini-preview) |
 | `sprites` | decoded sprite atlases, up to `kResidentSpriteAtlases` of them, read in on demand while a sprite window is open |
-| `split`, `sprite_mask` | what is painted in the Split tiles and Sprite snow masks windows, which has to last between frames |
+| `split`, `sprite_split`, `sprite_mask` | what is painted in the Split ground window, on tiles and on sprites, and in the Sprite snow masks window, which has to last between frames |
 | `vcs` | the project folder's version history as last read (`vcs::Snapshot`: changes, commits, remotes), kept between frames for the Version control window and cleared on every refresh |
 | `sound` | a fifth of everything, divided by `create_sound`: `songs` (the open song, its undo steps, the clipboard), `soundfont` (the project's file, which is played from there) and `output` (the device and its players) |
 | `json` | the UI thread's JSON arena |
@@ -111,12 +111,12 @@ allocations, GL/GLFW, the system's sound library (miniaudio itself is given memo
 | package | contents |
 |---|---|
 | `//core` | `logging` (`LVL_LOG_*`, `LVL_ASSERT*`, thread-safe line buffering, log history for the UI), `types` (`FixedString`, `overloaded`), `text` (`Text`: a string stored once, elsewhere), `memory`, `file` (atomic `file::Writer`), `json`, `binary`, `jobs` (`parallel_for`, `Background<Job>`, `Progress`, seeded `random`), `image`, `process` (run a program from an argument vector, output captured into an arena, cancellable) |
-| `//level` | `model`: `Level`, `Grid<T>`, `Layer` (`LayerKind` → plane type, plus `z_sorted`), tileset slicing and metadata (`TileInfo`, properties, `SeasonalVariant`, `TileGroup` multi-tile stamps), `WfcRules` (side adjacency, plus corner adjacency when `diagonals` is set), `AutoTileRules` (terrains keyed on a neighbor pattern), `StepRules` (terrains keyed on the difference in height level), EnTT objects (portals, regions and their ambient tracks, markers, path nodes/edges). A `Level` is now its settings, layers, path graphs and objects: the tilesets its cells name, the catalogs they index, the seasons it follows and all three kinds of tile rules belong to its `//project`. `for_each_id_cell`/`count_id_cells` and the four `clear_tileset_refs` overloads (one per `Level`/`WfcRules`/`AutoTileRules`/`StepRules`) are the primitives the project drives them through, and `derive_collision`/`derive_materials`/`derive_semantics` take the `TileSets` they read. `weather`: `WeatherEffect` (a sprite sequence tiled across the view, drifting, at an opacity and a rate) and `WeatherPattern` (the `rain_shed` tiers that say which effects draw in which season and what standing in them does), with `tier_at` the lookup a game reads. `sprite`: `SpriteSheet` (named frame sequences cut out of an atlas) and `AnimationSet` (which sequence a gft object plays for each action it performs), in gft's own shapes. `frame_edit`: one collision box and baseline written to some of the frames of many sequences (`FrameEdit`, `FramePick`, `edit_frames`, `summarize_frames`), cutting the grids they are in. `squash`: several tile layers made into one (`squash_layers`, `plan_squash`, `SquashPick`). `merge`: the same with new tiles drawn so the map looks as it did (`plan_merge`, `draw_merged`, `add_merged`, `squash_merged`, `grow_atlas`). `io`: level/tileset/rules/path files in JSON and binary, and sprite sheets / animation sets / game objects in gft's own JSON. `game_object`: `GameObject`, what stands in the levels, field for field as gft configures it |
+| `//level` | `model`: `Level`, `Grid<T>`, `Layer` (`LayerKind` → plane type, plus `z_sorted`), tileset slicing and metadata (`TileInfo`, properties, `SeasonalVariant`, `TileGroup` multi-tile stamps), `WfcRules` (side adjacency, plus corner adjacency when `diagonals` is set), `AutoTileRules` (terrains keyed on a neighbor pattern), `StepRules` (terrains keyed on the difference in height level), EnTT objects (portals, regions and their ambient tracks, markers, path nodes/edges). A `Level` is now its settings, layers, path graphs and objects: the tilesets its cells name, the catalogs they index, the seasons it follows and all three kinds of tile rules belong to its `//project`. `for_each_id_cell`/`count_id_cells` and the four `clear_tileset_refs` overloads (one per `Level`/`WfcRules`/`AutoTileRules`/`StepRules`) are the primitives the project drives them through, and `derive_collision`/`derive_materials`/`derive_semantics` take the `TileSets` they read. `weather`: `WeatherEffect` (a sprite sequence tiled across the view, drifting, at an opacity and a rate) and `WeatherPattern` (the `rain_shed` tiers that say which effects draw in which season and what standing in them does), with `tier_at` the lookup a game reads. `sprite`: `SpriteSheet` (named frame sequences cut out of an atlas) and `AnimationSet` (which sequence a gft object plays for each action it performs), in gft's own shapes. `frame_edit`: one collision box and baseline written to some of the frames of many sequences (`FrameEdit`, `FramePick`, `edit_frames`, `summarize_frames`), cutting the grids they are in. `sprite_ground`: the ground cut out of a sheet's sprites (`plan_sprite_ground`, `draw_sprite_ground`, `move_accumulation_mask`, `apply_sprite_ground`, `adopt_ground`). `squash`: several tile layers made into one (`squash_layers`, `plan_squash`, `SquashPick`). `merge`: the same with new tiles drawn so the map looks as it did (`plan_merge`, `draw_merged`, `add_merged`, `squash_merged`, `grow_atlas`). `io`: level/tileset/rules/path files in JSON and binary, and sprite sheets / animation sets / game objects in gft's own JSON. `game_object`: `GameObject`, what stands in the levels, field for field as gft configures it |
 | `//project` | `paths`: the folder tree a project owns (`Folder`, `subfolder`/`resolve`/`relativize`, `ensure_tree`, `plan_copy`/`apply_copy` for copying an asset in). `model`: `Project` (the tilesets its levels draw from, the `RuleSet`s they auto-tile with (`find_rules`/`add_rules`/`intern_rules`/`rules_of`/`remove_rules`), the seasons they follow and the semantic/material catalogs their cells index, the tileset/rule-set files it owns, the `ScatterProfile`s its levels are populated from (`find_scatter`/`add_scatter`/`remove_scatter`/`add_scatter_object`/`remove_scatter_object`/`validate_scatter`), the `WeatherEffect`s and `WeatherPattern`s its regions draw their weather from (`find_weather_effect`/`add_weather_effect`/`remove_weather_effect`, the four for patterns, `add_weather_tier`/`remove_weather_tier` and `weather_of`), the `SpriteSheet`s its objects are drawn from and the `AnimationSet`s that bind their actions to sequences (`find_sprite_sheet`/`add_sprite_sheet`/`intern_sprite_sheet`/`remove_sprite_sheet` and the four for sets, plus `find_sequence`/`duplicate_sequence`/`rename_sequence`), and a `LevelEntry` index of its member levels), `portal_link`. `game_objects`: the project's `GameObject`s and the tree they are carried in. `io`: the `project.json` manifest |
 | `//procgen` | `noise` (heightmaps), `watershed` (erosion, flow routing, rivers/lakes/tunnels; a river's bed widens with the flow it gathers past the threshold and tapers into the terrain over its banks), `wfc` (solver), `autotile` (`paint_terrain`: a terrain and its border; `autotile`: the WFC-scored fallback), `fill` (`fill_masked`: a whole-map fill masked by the other layers), `scatter` (`scatter`: tile groups and footprints placed over an area, whole and clear of each other; `scatter_groups`: the same for groups alone), `steps` (`terrace`: a heightmap cut into whole levels; `tidy_levels`: squaring them into shapes the tiles can draw; `tile_steps`: the cliffs between them), `shape` (`apply_pyramid`: a mound stamped over a rectangle; `smooth_scalar`/`blurred_at`: a heightmap box-blurred) |
 | `//audio` | what there is to hear, around `@lvl_sound` (the engine, a repository of its own that the game uses too). `song`: a song's file (`song_io`), its undo steps (`History`), its notes (`notes.hpp`) and its elements and wires (`song_edit.hpp`). `font_trim`: a soundfont with only some of its instruments. `output`: what plays on the sound device, which with reading recordings is `@lvl_sound//playback`, where miniaudio is |
 | `//render` | `preview` (`colorize`: a layer as one RGBA pixel per cell, used by the editor's overlays, the layer export and the mini-preview; a tile's pixel is its atlas tile's alpha-weighted mean color with its mean *coverage* as the alpha, so a part-transparent tile lets the layers under it through there as it does when drawn from the atlas), `compose` (full map PNG, mini-preview, `export_layer_png`) |
-| `//editor` | `undo`, `jobs` (background jobs, incl. `RescanProjectJob` and `CompactCatalogsJob`), `style` (ImGui style profiles <-> JSON), `editor` (UI: `app.cpp` menus/jobs/dialogs/demo level, `viewport.cpp` canvas and tools, `panels.cpp`, `generate.cpp` the Generate panel's tabs (heightmap, water-shedding, WFC, fill, scatter, height steps), `panels.cpp` (including the Project panel: members, tilesets, rule sets), `adjacency.cpp` the Tile adjacency rules window, `neighbors.cpp` the pop-out drag-and-drop neighbor editor, `platform.cpp` window/GL/ImGui, `icon.hpp` the window's icon, `file_dialog.cpp` file dialogs, `recent.cpp` the recent levels, `layout.cpp` the UI layout kept between sessions, `deletion.cpp` delete buttons, `split.cpp` the Split tiles window, `squash.cpp` the Squash tile layers dialog, `sprites.cpp` the Sprite sheets window, `sprite_mask.cpp` the Sprite snow masks window (`mask_brush.hpp` is what it shares with Split tiles), `animation.cpp` the Object animations window, `boxes.cpp` the Boxes and baselines window, `weather.cpp` the Weather window, `songs.cpp` the Songs window and the open song's file, `piano_roll.cpp` its notes, `song_graph.cpp` its wires, `song_game.cpp` what it does about the game, `sound.cpp` playing things and the field that names an audio file, `game_objects.cpp` what can be done to a game object and how one is drawn, `game_object_list.cpp` the Game objects window and the menu it shares with the map, `game_object_fields.cpp` an object's fields, `version.cpp` the Version control window, `web.cpp` browser file upload/download), `config` (`config_path`/`write_config`: per-user settings files), `lvl` binary, `web` (wasm) |
+| `//editor` | `undo`, `jobs` (background jobs, incl. `RescanProjectJob` and `CompactCatalogsJob`), `style` (ImGui style profiles <-> JSON), `editor` (UI: `app.cpp` menus/jobs/dialogs/demo level, `viewport.cpp` canvas and tools, `panels.cpp`, `generate.cpp` the Generate panel's tabs (heightmap, water-shedding, WFC, fill, scatter, height steps), `panels.cpp` (including the Project panel: members, tilesets, rule sets), `adjacency.cpp` the Tile adjacency rules window, `neighbors.cpp` the pop-out drag-and-drop neighbor editor, `platform.cpp` window/GL/ImGui, `icon.hpp` the window's icon, `file_dialog.cpp` file dialogs, `recent.cpp` the recent levels, `layout.cpp` the UI layout kept between sessions, `deletion.cpp` delete buttons, `split.cpp` the Split ground window and its tiles, `sprite_split.cpp` its sprites, `squash.cpp` the Squash tile layers dialog, `sprites.cpp` the Sprite sheets window, `sprite_mask.cpp` the Sprite snow masks window (`sprite_paint.cpp` is painting on a sheet, which it shares with splitting sprites, and `mask_brush.hpp` what both share with the tiles), `animation.cpp` the Object animations window, `boxes.cpp` the Boxes and baselines window, `weather.cpp` the Weather window, `songs.cpp` the Songs window and the open song's file, `piano_roll.cpp` its notes, `song_graph.cpp` its wires, `song_game.cpp` what it does about the game, `sound.cpp` playing things and the field that names an audio file, `game_objects.cpp` what can be done to a game object and how one is drawn, `game_object_list.cpp` the Game objects window and the menu it shares with the map, `game_object_fields.cpp` an object's fields, `version.cpp` the Version control window, `web.cpp` browser file upload/download), `config` (`config_path`/`write_config`: per-user settings files), `lvl` binary, `web` (wasm) |
 | `//vcs` | `git`: a project folder's history, kept in the user's own git and limited to the folder (`read_snapshot` and its parsers, `init`, `commit`, `add_remote`, `push`, `restore`) |
 | `//tools` | `lvl_convert` |
 | `//platform/web` | HTML shell, browser smoke test |
@@ -665,7 +665,7 @@ has changed, and once more on the way out (`shutdown`). A layout found in `./img
 else is taken over once, so nobody loses the one they had.
 
 **Which windows are open is the editor's half, and rides in the same file.** A panel being open is
-an App flag (`App::panels`, and the `open` of the Split tiles, Sprite sheets, Sprite snow masks, Object animations,
+an App flag (`App::panels`, and the `open` of the Split ground, Sprite sheets, Sprite snow masks, Object animations,
 Boxes and baselines, Weather, Songs, Version control and Game objects windows, and `App::properties_window`), which ImGui never sees -- so ImGui's own file alone
 brings every closed panel back next session. A settings handler (one of the function pointers ImGui
 demands) writes them as a `[lvl][Windows]` section, `key=0|1`, one key per window. The keys are
@@ -1562,6 +1562,9 @@ is the one thing that changes how many there are, since the later groups' spans 
 the whole motion (`offset_bounds`), and the map draws and picks an object where its resting frame is offset
 to. The weather ignores offsets, here and in gft: it has a drift of its own.
 
+**A group may say where the ground that was cut out of it is** (`"beneath"`), which is the other key lvl adds: see
+"Splitting the ground out of a sprite".
+
 The sequences span the sheet's flat `groups` table, a group's per-frame speeds its flat `speeds`
 table and a repeated frame's offsets its flat `offsets` table -- the same shape a tileset's groups
 and the level index's object names use, always packed and in listing order, with `validate_sequences` the backstop that drops all of them rather
@@ -2204,8 +2207,9 @@ would have been the other option (lvl has always drawn from many atlases at once
 and gft gives each one its own texture), and it is the wrong one here: a tile's ground part has to
 travel with the tile, and a tileset file is a thing you hand to another project.
 
-**The editor's split tool** (`editor/src/split.cpp`, View > Split tiles, or "Split tiles..." in the
-Tilesets panel, which takes the palette selection as it opens) is where the cut is made. The user
+**The editor's split tool** (`editor/src/split.cpp`, View > Split ground, or "Split tiles..." in the
+Tilesets panel, which takes the palette selection as it opens) is where the cut is made, in sprites as
+well (below), which the **Tiles / Sprites** choice at the top of the window is between. The user
 takes tiles from the palette, paints over the ground in them, and `SplitTilesJob` writes a new
 atlas with those pixels **moved** -- copied into fresh tiles and cleared where they were, so
 nothing is drawn twice -- then `finish_job` re-slices the tileset for the taller atlas (first,
@@ -2236,7 +2240,9 @@ are separate buttons for the same reason: wanting the mask back is the common on
 the working set.
 
 The original atlas is kept: the split writes `<stem>-split.png` beside it and repoints the tileset,
-and a later split overwrites that rather than making `-split-split.png`. The mask lives in an arena
+and a later split overwrites that rather than making `-split-split.png`. **Never one that another
+tileset or sprite sheet of the project draws from** (`derived_atlas`, which the snow masks go by too):
+those would lose what was cut out for them, so it is `<stem>-2-split.png` then. The mask lives in an arena
 of its own (`Memory::split`), because it is the user's work and has to survive between frames, and
 the working set is capped at `kMaxSplitTiles`.
 
@@ -2266,6 +2272,31 @@ looks the same; a part-transparent shadow is drawn twice and comes out darker. U
 part in the Tile metadata panel is what stops the source drawing it, everywhere that tile is used.
 Adding the layer clears the undo history, as any structural change does.
 
+### Splitting the ground out of a sprite
+
+A static has ground in its art just as a tile does, and the same window cuts it out (`editor/src/sprite_split.cpp`;
+"Split ground..." in the Sprite sheets window). A sheet and one of its animations are chosen, the ground in its
+frames is painted with the same brush and "Pick similar colours", and "Split" (`SplitSpritesJob`) moves it to new
+rows at the bottom of the atlas, so no frame there is moves.
+
+- **`FrameGroup::beneath_x`/`beneath_y` say where the ground of a group of frames is**: as big as the frames and laid
+  out as they are, so one corner says it for all of them (`SpriteFrame::beneath` is one frame's). In the file it is
+  an optional `"beneath": {"x", "y"}` on the group, left out where nothing was cut. **It is lvl's key**, and a gft that
+  does not know it ignores it, which draws the sprite *without* its ground.
+- **What is painted is the atlas, not the animation** (`SpritePaint::amounts`, a byte a pixel). Sequences share
+  pixels -- a still is a frame of a walk, left is right flipped -- so every group with any painted pixel in it is
+  split, whichever one it was painted in, and the window counts them before the button is pressed. Groups cut from the
+  same place, or one from part of another's, share their ground.
+- **Splitting again adds to the ground there is**, in place, and frames cut from the atlas afterwards get what was cut
+  out of there (`adopt_ground`). Moving a group's rectangle by hand takes its ground along, and drops the link once
+  it is cut from somewhere else altogether (`set_group_rect`). Editing boxes cuts and joins grids with theirs.
+- **The sheet's snow mask has to stay as big as the atlas**, so it is written again with it, the ground's part moved
+  along. Splitting is refused while that mask has unwritten paint on it.
+- **On the map the ground of all the game objects is drawn first and then the objects**, as a game would, so one
+  standing on another's ground is not under it. View > Ground parts goes for these too, and View > Full snow lies on
+  both halves. Every picture of a sprite in a window has both, and the Sprite sheets window boxes the ground of the
+  selected frame. The weather ignores it: what it draws does not stand anywhere.
+
 ### Where on a tile snow stays
 
 gft lies snow over the ground as deep as its weather has made it, and at its deepest a cell is white all over.
@@ -2285,7 +2316,7 @@ come later and go sooner, not snow that shines through. This is `level/accumulat
 - Squashing layers with their look preserved keeps what each cell's snow looked like, bringing a mask along
   from another tileset where it has to (`merge.hpp`).
 
-**Masks are painted in the Split tiles window** (`SplitMode::kAccumulation`; "Snow masks..." in the Tilesets
+**Masks are painted in the Split ground window** (`SplitMode::kAccumulation`; "Snow masks..." in the Tilesets
 panel, "Paint snow masks..." in Tile metadata). What is painted is what keeps snow *off*, tinted over the tile
 (`split_tint`): nothing painted is all of the snow, and full "Mask strength", which the brush has to begin with,
 is none. Right takes the paint away, and "Pick similar colours" masks a rock face in one go. That is the other
@@ -2321,7 +2352,7 @@ The game lies snow on what stands still too, where the sheet it is drawn from sa
   atlas's to be answered).
 
 **The Sprite snow masks window** (View > Sprite snow masks; "Paint..." in the Sprite sheets window) paints it, with
-the same brush, strength, colour picking and tint as the Split tiles window: what is painted is what keeps snow
+the same brush, strength, colour picking and tint as the Split ground window: what is painted is what keeps snow
 *off*. It holds the mask of a whole sheet, a byte a pixel (`SpriteMask::amounts`), and shows the frames of one
 animation at a time, each once however often it is played.
 
@@ -2329,7 +2360,7 @@ animation at a time, each once however often it is played.
   of its frames snow, to be painted off. What nobody ticked keeps none.
 - "Touching only" stays within a frame, as its neighbours in the atlas are the same thing at another moment.
 - "Write the mask" (`SpriteMaskJob`) writes `assets/atlases/<sheet>-snow.png`, over the one there is only if it was
-  painted here and is no other sheet's (`mask_file`). A mask with no snow left in it is taken from the sheet. What
+  painted here and is no other sheet's (`sprite_snow_file`). A mask with no snow left in it is taken from the sheet. What
   is outside the frames that were painted is written back as it was.
 - Another sheet cannot be taken while there is something not written. What is painted is not undoable; "Go back"
   returns to the mask as it was last written.
@@ -2371,7 +2402,7 @@ It is off to begin with, since it adds to the project's atlas.
   another, one is on a part-transparent layer (the result is drawn at full opacity), or one says something
   of the cell, such as that it is blocked, which the tile that is seen does not. Cells stacked alike share
   one. "Hides what is under it" is a test of every pixel in every season and frame, not of mean coverage.
-- **The new tiles are whole rows appended to the atlas** (`grow_atlas`, which Split tiles uses too), so no
+- **The new tiles are whole rows appended to the atlas** (`grow_atlas`, which splitting tiles uses too), so no
   index moves and other levels are untouched. It goes to a new file, `<stem>-merged.png`; only a file of that
   kind that the tileset already draws from is written over.
 - **Squashing again adds nothing**: a tile that looks the same and says the same is used instead of a new
@@ -2750,6 +2781,11 @@ one check to mark required:
   with tiles hidden or invisible among them, a still not starting to move, stacks of another size and a
   tileset that cannot grow kept and counted, cycles too unlike counted, the snow on each cell the same with
   masks from two tilesets and in two seasons, and an atlas grown by whole rows;
+  the ground cut out of sprites (`sprite_ground_test`): every frame whole when its two halves are drawn and no pixel
+  in both, none moved, ground shared by what is cut from the same pixels and not by what only overlaps, a second
+  split adding to the first, frames cut later finding it, paint over nothing coming to nothing, frames that reach
+  off the atlas refused, and the snow mask moved along; it travelling through the sheet's file, with no key where
+  there is none, and staying each frame's own through every way of cutting a grid;
   snow masks (`accumulation_test`): which counts at a cell, a tile standing among the objects having no say, none on what is mostly see-through, masks drawn into new rows with alike ones sharing a
   tile, one drawn over only where nothing else needs it, and an atlas that cannot grow refused; a mask
   travelling through both formats, dropped by a re-slice that loses it, and given to a row of tiles at once;
@@ -3101,7 +3137,7 @@ a layer written to the project's artifacts folder as a PNG; an atlas chosen from
   time using those of the first, and the project written; steps 135-139);
   the three layers of what the weather starts with painted over a rectangle, erased and undone, and the
   Layers panel and the map drawn with each selected (steps 140-143);
-  snow masks painted for two tiles in the Split tiles window and written, only the one that had some taken away
+  snow masks painted for two tiles in the Split ground window and written, only the one that had some taken away
   getting one, in a new row; painted on and written over it, the map drawn under full snow, the project written,
   the mask coming back when the tile is taken again, and gone once the paint is (steps 144-148), and nothing
   tinted in the window where all of the snow stays;
@@ -3137,6 +3173,10 @@ a layer written to the project's artifacts folder as a PNG; an atlas chosen from
   cursor, from which Paint is chosen with the keyboard (steps 297-306);
   soundfonts removed with the Project panel's own buttons, each asked about first: one that is not in use without
   touching the one that is, then that one, while one linked from outside the project keeps its file (steps 307-317);
+  the ground cut out of a sprite sheet whose atlas the tiles draw from too (painted in one animation, a still cut
+  from the same pixels getting it as well, the window saying what it will come to and drawn under the job, the atlas
+  written beside the one there was with a snow mask as big, a static drawn with its ground in its own flip, the links
+  read back from the sheet's file, and more of it put in the same place without the atlas growing; steps 318-323);
   then "Save and quit"
   ends the session, writing an edit that only the project held and one that only the song did. It requires no
   errors logged; the final frame and exports are kept as test outputs. The script gives the

@@ -38,6 +38,7 @@
 #include "lvl/project/io.hpp"
 #include "lvl/project/paths.hpp"
 #include "songs.hpp"
+#include "sprite_paint.hpp"
 
 namespace lvl::editor
 {
@@ -68,6 +69,7 @@ void reserve_memory(App& app)
   memory::push(m.root, m.json, total / 100 * 2, "json");
   memory::push(m.root, m.split, total / 100 * 1, "split");
   memory::push(m.root, m.sprite_mask, total / 100 * 1, "sprite-mask");
+  memory::push(m.root, m.sprite_split, total / 100 * 1, "sprite-split");
   // Sprite atlases, decoded on demand while a sprite window is open (see kResidentSpriteAtlases)
   memory::push(m.root, m.sprites, total / 100 * 5, "sprites");
   // The version history the Version control window shows: names and short lines of text
@@ -767,6 +769,7 @@ void finish_job(App& app)
         LVL_LOG_INFO_FMT("Drew %zu new mask(s) into %s", job.masks.added, job.path.c_str());
       },
       [&app](jobs::Background<SpriteMaskJob>& bg) { finish_sprite_mask(app, bg.job()); },
+      [&app](jobs::Background<SplitSpritesJob>& bg) { finish_sprite_split(app, bg.job()); },
       [&app](jobs::Background<MergeTilesJob>& bg) { apply_merge(app, bg.job()); },
       [&app](jobs::Background<GitJob>& bg) {
         auto& job = bg.job();
@@ -2209,7 +2212,7 @@ void main_menu(App& app)
       ImGui::MenuItem("Layers", nullptr, &app.panels.layers);
       ImGui::MenuItem("Tilesets", nullptr, &app.panels.tilesets);
       ImGui::MenuItem("Tile groups", nullptr, &app.panels.tile_groups);
-      ImGui::MenuItem("Split tiles", nullptr, &app.split.open);
+      ImGui::MenuItem("Split ground", nullptr, &app.split.open);
       ImGui::MenuItem("Sprite sheets", nullptr, &app.sprite.open);
       ImGui::MenuItem("Sprite snow masks", nullptr, &app.sprite_mask.open);
       ImGui::SetItemTooltip("Where on the trees, houses and other things that stand still snow stays");
@@ -8923,6 +8926,165 @@ void smoke(App& app)
       report(app, Status::error("removing the soundfont in use did not leave the project without one"));
     }
     break;
+  case 318: {
+    // The ground cut out of sprites. An animation of two frames, a still of one of them, and a static that plays
+    // the still, on a sheet with a mask for its snow
+    project::Project& pr = *app.project;
+    const std::size_t at = project::find_sprite_sheet(pr, "smoke_boxes");
+    const std::size_t tree = project::find_game_object(pr, level::GameObjectKind::kStatic, "smoke_tree_1");
+    if (at == project::kNoSpriteSheet or tree == level::kNoGameObject)
+    {
+      report(app, Status::error("no sprites to cut the ground out of"));
+      break;
+    }
+    level::SpriteSheet& sheet = pr.sprites[at];
+    const level::FrameGroup row{.layout = level::FrameLayout::kGrid, .rect = {16, 16, 16, 16}, .rows = 1, .cols = 2};
+    const level::FrameGroup still{.rect = {32, 16, 16, 16}, .flip_x = true};
+    app.sprite.sheet = at;
+    app.sprite.sequence = level::set_sequence(sheet, "smoke_ground", &row, 1);
+    level::set_sequence(sheet, "smoke_ground_still", &still, 1);
+    const std::size_t set = project::find_animation_set(pr, pr.game_objects[tree].animations.view());
+    fill_static_animations(app, pr.animations[set], "smoke_ground_still");
+    take_sprite_mask(app, "smoke_boxes", "smoke_ground");
+    set_sprite_snow(app, true);
+    write_sprite_mask(app);
+    break;
+  }
+  case 319: {
+    project::Project& pr = *app.project;
+    SpriteSplit& w = app.sprite_split;
+    open_sprite_split(app);
+    if (w.amounts == nullptr or w.sequence != std::string_view{"smoke_ground"} or !w.chosen or !app.split.open)
+    {
+      report(app, Status::error("the split tool did not take the sheet and the animation that were chosen"));
+      break;
+    }
+    const level::SpriteSheet& sheet = pr.sprites[project::find_sprite_sheet(pr, w.sheet.view())];
+    w.picking = false;
+    w.brush = 0;
+    for (int y = 28; y < 32; ++y)
+    {
+      for (int x = 32; x < 48; ++x)
+      {
+        paint_sprite(app, w, x, y, true);
+      }
+    }
+    // None of it in a frame of this animation, so not painted
+    paint_sprite(app, w, 2, 2, true);
+    if (std::count(w.amounts, w.amounts + w.width * w.height, std::uint8_t{0}) != w.width * w.height - 64)
+    {
+      report(app, Status::error("the brush did not paint the ground it was dragged over"));
+    }
+    app.smoke_atlas_height = w.height;
+    app.smoke_sprite_atlas = sheet.atlas;
+    ImGui::SetWindowFocus("Split ground");
+    break;
+  }
+  case 320: {
+    SpriteSplit& w = app.sprite_split;
+    const ImGuiWindow* window = ImGui::FindWindowByName("Split ground");
+    if (window == nullptr or !window->Active)
+    {
+      report(app, Status::error("the Split ground window is not on screen"));
+      break;
+    }
+    // Counted by the window itself: the animation that was painted, and the still cut from the same pixels
+    if (!w.planned or !w.status.ok or w.sequences < 2 or w.atlas_height <= w.height)
+    {
+      report(app, Status::error("the window does not say what the split would come to"));
+    }
+    app.project_modified = false;
+    split_sprites(app);
+    if (!busy(app))
+    {
+      report(app, Status::error("splitting the sprites did not start"));
+      break;
+    }
+    // Drawn here, while the job is running, which is when a window that ends itself twice aborts
+    split_window(app);
+    break;
+  }
+  case 321: {
+    project::Project& pr = *app.project;
+    const std::size_t at = project::find_sprite_sheet(pr, "smoke_boxes");
+    const level::SpriteSheet& sheet = pr.sprites[at];
+    const SpriteAtlas* const atlas = sprite_atlas(app, at);
+    // The one it had is the split atlas of the tiles as well, which has to stay as it is for them
+    if (
+      !atlas->status.ok or !atlas->mask.ok or !app.project_modified or
+      sheet.atlas != std::string_view{"assets/atlases/lvl_demo_atlas-2-split.png"} or
+      sheet.atlas == app.smoke_sprite_atlas or atlas->image.height <= app.smoke_atlas_height)
+    {
+      report(app, Status::error("the sheet does not draw from a taller atlas beside the one there was"));
+      break;
+    }
+    level::SpriteFrame still;
+    level::SpriteFrame second;
+    const auto frame = [&sheet](const char* name, std::size_t i, level::SpriteFrame& out) {
+      return level::sequence_frame(sheet, sheet.sequences[level::find_sequence(sheet, name)], i, out);
+    };
+    if (
+      !frame("smoke_ground_still", 0, still) or !frame("smoke_ground", 1, second) or still.beneath.empty() or
+      still.beneath != second.beneath or still.beneath.y < app.smoke_atlas_height or
+      still.rect != (level::PixelRect{32, 16, 16, 16}) or atlas->image.at(40, 30).a != 0 or
+      atlas->image.at(still.beneath.x + 8, still.beneath.y + 14).a == 0 or atlas->image.at(40, 20).a == 0)
+    {
+      report(app, Status::error("the painted ground was not moved to the bottom of the atlas for both animations"));
+    }
+    // What is on the map has its ground drawn beneath it, in each of the ways to look at it
+    const std::size_t tree = project::find_game_object(pr, level::GameObjectKind::kStatic, "smoke_tree_1");
+    app.looks = LookCache{};
+    const ObjectLook& look = look_of(app, pr.game_objects[tree]);
+    if (!look.has_beneath or look.beneath0.x <= look.beneath1.x or look.beneath0.y <= look.uv0.y)
+    {
+      report(app, Status::error("a static is not drawn with its ground, flipped as it is"));
+    }
+    // In the level that is open, so that it is drawn for a frame
+    pr.game_objects[tree].level = app.level->settings.name;
+    center_view_on_object(app, tree);
+    app.view.split_parts = SplitParts::kColoured;
+    app.view.snow = true;
+    app.sprite.open = true;
+    file_action(app, FileAction::kSaveProjectAs, app.project_path.c_str());
+    break;
+  }
+  case 322: {
+    // Read back, and split once more: that goes where the first did, and in the atlas that the editor made
+    project::Project& pr = *app.project;
+    app.view.split_parts = SplitParts::kDrawn;
+    app.view.snow = false;
+    file_action(app, FileAction::kLoadSpriteSheet, "smoke_project/sprites/smoke_boxes.sprite.json");
+    const project::SequenceRef still = project::find_sequence(pr, "smoke_ground_still");
+    SpriteSplit& w = app.sprite_split;
+    if (
+      !still.found() or
+      !pr.sprites[still.sheet].groups[pr.sprites[still.sheet].sequences[still.sequence].first].has_beneath)
+    {
+      report(app, Status::error("the sheet's file does not say where its ground is"));
+      break;
+    }
+    take_sprite_split(app, "smoke_boxes", "smoke_ground_still");
+    app.smoke_atlas_height = w.height;
+    app.smoke_sprite_atlas = pr.sprites[still.sheet].atlas;
+    paint_sprite(app, w, 40, 27, true);
+    split_sprites(app);
+    break;
+  }
+  case 323: {
+    project::Project& pr = *app.project;
+    const std::size_t at = project::find_sprite_sheet(pr, "smoke_boxes");
+    const SpriteAtlas* const atlas = sprite_atlas(app, at);
+    if (
+      pr.sprites[at].atlas != app.smoke_sprite_atlas or !atlas->status.ok or !atlas->mask.ok or
+      atlas->image.height != app.smoke_atlas_height or atlas->image.at(40, 27).a != 0)
+    {
+      report(app, Status::error("more ground of the same animation was not put with what there was"));
+    }
+    app.split.open = false;
+    app.sprite.open = false;
+    app.sprite_split.chosen = false;
+    break;
+  }
   default:
     // Finish through "Save and quit": the editor exits once the save succeeds
     LVL_LOG_INFO() << "Smoke test complete";

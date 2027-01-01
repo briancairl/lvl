@@ -13,6 +13,7 @@ cc_library(
         "src/auto_tile_rules.cpp",
         "src/step_rules.cpp",
         "src/frame_edit.cpp",
+        "src/sprite_ground.cpp",
         "src/game_object.cpp",
         "src/layer.cpp",
         "src/level.cpp",
@@ -38,6 +39,7 @@ cc_library(
         "include/lvl/level/merge.hpp",
         "include/lvl/level/objects.hpp",
         "include/lvl/level/sprite.hpp",
+        "include/lvl/level/sprite_ground.hpp",
         "include/lvl/level/squash.hpp",
         "include/lvl/level/weather.hpp",
         "include/lvl/level/tileset.hpp",
@@ -99,6 +101,18 @@ cc_test(
     name = "accumulation_test",
     size = "small",
     srcs = ["test/accumulation_test.cpp"],
+    copts = LVL_COPTS,
+    deps = [
+        ":model",
+        "//core:image",
+        "@googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "sprite_ground_test",
+    size = "small",
+    srcs = ["test/sprite_ground_test.cpp"],
     copts = LVL_COPTS,
     deps = [
         ":model",

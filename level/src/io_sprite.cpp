@@ -29,6 +29,9 @@
  * }
  * @endcode
  *
+ * Beside a "rect" there may be a "beneath": {"x": ..., "y": ...}, which is where on the atlas the ground that was
+ * cut out of the frame is, as big as the frame (FrameGroup::beneath_x). It is only there if some was.
+ *
  * Layout of an animation set (gft/game/src/data/animation_data.cpp):
  *
  * @code
@@ -146,6 +149,31 @@ void save_flags(Json& j, const FrameGroup& group)
   j["flags"] = std::move(out);
 }
 
+bool load_beneath(json::Reader& r, const Json& j, FrameGroup& group)
+{
+  const auto itr = j.find("beneath");
+  if (itr == j.end())
+  {
+    return r.ok();
+  }
+  if (!r.object(*itr, "beneath"))
+  {
+    return false;
+  }
+  r.get(*itr, "x", group.beneath_x);
+  r.get(*itr, "y", group.beneath_y);
+  group.has_beneath = r.ok();
+  return r.ok();
+}
+
+void save_beneath(Json& j, const FrameGroup& group)
+{
+  Json out = Json::object();
+  json::write(out, "x", group.beneath_x);
+  json::write(out, "y", group.beneath_y);
+  j["beneath"] = std::move(out);
+}
+
 /// The part of a group that describes its frames -- the group itself when single, "data" when grid
 bool load_frame_fields(json::Reader& r, const Json& j, FrameGroup& group)
 {
@@ -153,6 +181,7 @@ bool load_frame_fields(json::Reader& r, const Json& j, FrameGroup& group)
   load_rect(r, j, "aabb", group.aabb);
   load_flags(r, j, group);
   load_sorting(r, j, group);
+  load_beneath(r, j, group);
   if (const auto speed = j.find("speed"); r.ok() and speed != j.end())
   {
     group.has_speed = r.convert(*speed, group.speed, "speed");
@@ -168,6 +197,10 @@ void save_frame_fields(Json& j, const FrameGroup& group)
   if (group.has_sorting)
   {
     save_sorting(j, group.sorting);
+  }
+  if (group.has_beneath)
+  {
+    save_beneath(j, group);
   }
   if (group.has_speed)
   {

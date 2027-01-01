@@ -29,6 +29,7 @@
 #include "lvl/level/io.hpp"
 #include "lvl/level/level.hpp"
 #include "lvl/level/merge.hpp"
+#include "lvl/level/sprite_ground.hpp"
 #include "lvl/procgen/noise.hpp"
 #include "lvl/procgen/watershed.hpp"
 #include "lvl/procgen/wfc.hpp"
@@ -437,6 +438,35 @@ struct SpriteMaskJob
 };
 
 /**
+ * @brief Writes the atlas of a sprite sheet with the painted ground moved to the bottom of it
+ *
+ * What <code>SplitTilesJob</code> is for tiles (<code>level::plan_sprite_ground</code>), and with it the mask for the
+ * snow on the sheet, if it has one, which has to stay as big as the atlas. The sheet is only read: it is changed when
+ * the result is applied, so an atlas that could not be written leaves it as it was.
+ */
+struct SplitSpritesJob
+{
+  const level::SpriteSheet* sheet = nullptr;
+  /// The atlas there is. Read again here, as the decoded ones make room for each other while the map is drawn
+  Path source;
+  /// A byte for each pixel of an atlas this big, not 0 where there is ground
+  const std::uint8_t* mask = nullptr;
+  int width = 0;
+  int height = 0;
+  /// Where the atlas is written
+  Path path;
+  /// The mask for snow there is, and where the new one goes; both empty for none
+  Path snow_source;
+  Path snow_path;
+  JobMemory* memory = nullptr;
+  /// Set by <code>run</code>, in the job's general arena
+  std::optional<level::SpriteGroundPlan> plan;
+  Status result;
+
+  void run(jobs::Progress& progress);
+};
+
+/**
  * @brief Draws the tiles that squashing layers without changing the map's look needs
  *
  * What is behind the squash dialog's "Preserve the look" (see <code>level::plan_merge</code>). The
@@ -524,6 +554,7 @@ using JobSlot = std::variant<
   jobs::Background<SplitTilesJob>,
   jobs::Background<AccumulationMasksJob>,
   jobs::Background<SpriteMaskJob>,
+  jobs::Background<SplitSpritesJob>,
   jobs::Background<MergeTilesJob>,
   jobs::Background<GitJob>>;
 

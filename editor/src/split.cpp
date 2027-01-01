@@ -25,6 +25,8 @@
  * Where on a tile snow stays is the other thing only an eye can say, and is painted here in the same way
  * (SplitMode::kAccumulation). What is painted there is what takes the snow away: a tile with nothing on it
  * keeps all of it, and one painted all over keeps none. Nothing of the tiles themselves is changed.
+ *
+ * Sprites have ground in them just as tiles do, and the window cuts it out of those too (sprite_split.cpp).
  */
 
 // C++ Standard Library
@@ -115,6 +117,18 @@ void start_mask(App& app)
   }
 }
 
+/// Whether any other tileset or sprite sheet of the project than <code>owner</code> draws from <code>image</code>
+bool is_shared(const project::Project& pr, const Path& image, const void* owner)
+{
+  return std::any_of(
+           pr.tilesets.begin(),
+           pr.tilesets.end(),
+           [&](const TileSet& ts) { return &ts != owner and ts.image == image; }) or
+    std::any_of(pr.sprites.begin(), pr.sprites.end(), [&](const SpriteSheet& s) {
+           return &s != owner and s.atlas == image;
+         });
+}
+
 /// Whether an image path is an atlas that one of the editor's tools wrote, and so may be written over
 bool is_derived_atlas(std::string_view image)
 {
@@ -133,6 +147,28 @@ Path beside_atlas(std::string_view image, std::string_view suffix)
 }
 
 }  // namespace
+
+void derived_atlas(const App& app, const Path& image, std::string_view suffix, bool over, const void* owner, Path& out)
+{
+  const project::Project& pr = *app.project;
+  out = image;
+  if (over and !is_shared(pr, image, owner))
+  {
+    return;
+  }
+  // "tree-split.png" that something else uses too gives "tree-2-split.png", and not a suffix on a suffix
+  Path plain = image;
+  const std::string_view stem = image.view().substr(0, image.view().rfind('.'));
+  if (stem.ends_with(suffix))
+  {
+    plain.assign(format<512>("%.*s.png", static_cast<int>(stem.size() - suffix.size()), stem.data()));
+  }
+  out = beside_atlas(plain.view(), suffix);
+  for (int n = 2; n < 1000 and (is_shared(pr, out, owner) or out == image); ++n)
+  {
+    out = beside_atlas(plain.view(), format<64>("-%d%.*s", n, static_cast<int>(suffix.size()), suffix.data()));
+  }
+}
 
 void set_split_mode(App& app, SplitMode mode)
 {
@@ -158,6 +194,7 @@ ImU32 split_tint(SplitMode mode, std::uint8_t value)
 void open_accumulation_masks(App& app)
 {
   app.split.open = true;
+  app.sprite_split.chosen = false;
   set_split_mode(app, SplitMode::kAccumulation);
   if (selection_size(app) == 0)
   {
@@ -168,7 +205,7 @@ void open_accumulation_masks(App& app)
   {
     report(app, s);
   }
-  ImGui::SetWindowFocus("Split tiles");
+  ImGui::SetWindowFocus("Split ground");
 }
 
 void clear_split(App& app)
@@ -399,21 +436,41 @@ void split_window(App& app)
     return;
   }
   ImGui::SetNextWindowSize(ImVec2{620, 560}, ImGuiCond_FirstUseEver);
-  if (!ImGui::Begin("Split tiles", &app.split.open))
+  if (!ImGui::Begin("Split ground", &app.split.open))
   {
     ImGui::End();
     return;
   }
+  if (skip_while_busy(app))
+  {
+    return;
+  }
+  bool& sprites = app.sprite_split.chosen;
+  if (ImGui::RadioButton("Tiles", !sprites))
+  {
+    sprites = false;
+  }
+  ImGui::SetItemTooltip("Work on tiles taken from the palette.");
+  ImGui::SameLine();
+  if (ImGui::RadioButton("Sprites", sprites))
+  {
+    sprites = true;
+  }
+  ImGui::SetItemTooltip("Work on the animations of a sprite sheet. What is painted on the tiles stays.\n"
+                        "Where snow stays on sprites has a window of its own, View > Sprite snow masks.");
+  ImGui::Separator();
+  if (sprites)
+  {
+    sprite_split_section(app);
+    ImGui::End();
+    return;
+  }
+
   project::Project& pr = *app.project;
   if (pr.tilesets.empty())
   {
     ImGui::TextDisabled("No tilesets.");
     ImGui::End();
-    return;
-  }
-
-  if (skip_while_busy(app))
-  {
     return;
   }
   const bool ground = app.split.mode == SplitMode::kGround;
@@ -672,7 +729,8 @@ void split_tiles(App& app)
   // rather than making "-split-split.png"
   const std::string_view image = ts.image.view();
   const bool ours = image.ends_with("-split.png") or image.ends_with("-masks.png");
-  const Path out = ours ? ts.image : beside_atlas(image, "-split");
+  Path out;
+  derived_atlas(app, ts.image, "-split", ours, &ts, out);
   Path resolved;
   if (const Status s = project::resolve(pr.root.view(), out.view(), resolved); !s.ok)
   {
@@ -708,7 +766,8 @@ void write_accumulation_masks(App& app)
   }
   // The art the project was given is kept, as a split keeps it. In an atlas of the editor's own every tile
   // that is not a mask comes out as it went in, so that is written over
-  const Path out = is_derived_atlas(ts.image.view()) ? ts.image : beside_atlas(ts.image.view(), "-masks");
+  Path out;
+  derived_atlas(app, ts.image, "-masks", is_derived_atlas(ts.image.view()), &ts, out);
   Path resolved;
   if (const Status s = project::resolve(pr.root.view(), out.view(), resolved); !s.ok)
   {

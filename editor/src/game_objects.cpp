@@ -161,19 +161,11 @@ void find_look(App& app, const GameObject& object, ObjectLook& out)
   {
     out.snow = sprite_snow_texture(app, sheet.atlas, sheet.accumulation_mask);
   }
-  const float w = static_cast<float>(out.texture->width);
-  const float h = static_cast<float>(out.texture->height);
-  out.uv0 = ImVec2{static_cast<float>(frame.rect.x) / w, static_cast<float>(frame.rect.y) / h};
-  out.uv1 =
-    ImVec2{static_cast<float>(frame.rect.x + frame.rect.w) / w, static_cast<float>(frame.rect.y + frame.rect.h) / h};
-  if (frame.flip_x)
-  {
-    std::swap(out.uv0.x, out.uv1.x);
-  }
-  if (frame.flip_y)
-  {
-    std::swap(out.uv0.y, out.uv1.y);
-  }
+  const int w = out.texture->width;
+  const int h = out.texture->height;
+  texture_corners(frame.rect, frame.flip_x, frame.flip_y, w, h, out.uv0, out.uv1);
+  out.has_beneath = !frame.beneath.empty();
+  texture_corners(frame.beneath, frame.flip_x, frame.flip_y, w, h, out.beneath0, out.beneath1);
   // gft's tint is 0xRRGGBBAA, and ImGui's has its channels the other way round
   const std::uint32_t t = rest.entry.frame_tint;
   out.tint = IM_COL32((t >> 24) & 0xFFU, (t >> 16) & 0xFFU, (t >> 8) & 0xFFU, t & 0xFFU);
@@ -190,6 +182,41 @@ ImVec2 half_extent(const App& app, const GameObject& object, const ObjectLook& l
   const float shrink = (object.kind == GameObjectKind::kLight) ? 0.35F : 0.5F;
   return ImVec2{static_cast<float>(s.cell_width) * shrink, static_cast<float>(s.cell_height) * shrink};
 }
+
+/// Where on the screen an object's sprite is drawn
+struct SpriteQuad
+{
+  SpriteQuad(const GameObject& object, const ObjectLook& look, ImVec2 half, ImVec2 center, ImVec2 scale)
+  {
+    // Rotated about its middle, as the game does, which is wherever its frame is offset to
+    const ImVec2 middle{center.x + look.offset.x * scale.x, center.y + look.offset.y * scale.y};
+    const ImVec2 reach{half.x * scale.x, half.y * scale.y};
+    const float c = std::cos(object.angle);
+    const float s = std::sin(object.angle);
+    const auto corner = [&](float x, float y) {
+      return ImVec2{middle.x + x * reach.x * c - y * reach.y * s, middle.y + x * reach.x * s + y * reach.y * c};
+    };
+    p = {corner(-1, -1), corner(1, -1), corner(1, 1), corner(-1, 1)};
+  }
+
+  void draw(ImDrawList* to, const Texture& texture, ImVec2 uv0, ImVec2 uv1, ImU32 tint, float alpha) const
+  {
+    const auto a = static_cast<ImU32>(static_cast<float>(tint >> IM_COL32_A_SHIFT) * alpha);
+    to->AddImageQuad(
+      texture_id(texture),
+      p[0],
+      p[1],
+      p[2],
+      p[3],
+      uv0,
+      ImVec2{uv1.x, uv0.y},
+      uv1,
+      ImVec2{uv0.x, uv1.y},
+      (tint & ~IM_COL32_A_MASK) | (a << IM_COL32_A_SHIFT));
+  }
+
+  std::array<ImVec2, 4> p;
+};
 
 /// Stands <code>object</code> in the open level at a point in cells, under a name of its own, and selects it
 std::size_t stand(App& app, GameObject object, float cell_x, float cell_y)
@@ -219,6 +246,22 @@ std::size_t stand(App& app, GameObject object, float cell_x, float cell_y)
 }
 
 }  // namespace
+
+void texture_corners(const PixelRect& rect, bool flip_x, bool flip_y, int width, int height, ImVec2& uv0, ImVec2& uv1)
+{
+  const float w = static_cast<float>(width);
+  const float h = static_cast<float>(height);
+  uv0 = ImVec2{static_cast<float>(rect.x) / w, static_cast<float>(rect.y) / h};
+  uv1 = ImVec2{static_cast<float>(rect.x + rect.w) / w, static_cast<float>(rect.y + rect.h) / h};
+  if (flip_x)
+  {
+    std::swap(uv0.x, uv1.x);
+  }
+  if (flip_y)
+  {
+    std::swap(uv0.y, uv1.y);
+  }
+}
 
 const Texture* sprite_texture(App& app, const Path& atlas) { return cached_texture(app, atlas, Path{}); }
 
@@ -717,6 +760,30 @@ float light_shown(const App& app, const GameObject& object)
   return level::light_flicker(object.light->flicker, ImHashStr(object.name.c_str()), ImGui::GetTime());
 }
 
+void draw_game_object_ground(
+  App& app,
+  const GameObject& object,
+  ImDrawList* draw,
+  ImVec2 center,
+  ImVec2 scale,
+  float alpha)
+{
+  const ObjectLook& look = look_of(app, object);
+  if (
+    !look.has_beneath or look.texture == nullptr or object.kind == GameObjectKind::kLight or
+    app.view.split_parts == SplitParts::kHidden)
+  {
+    return;
+  }
+  const SpriteQuad quad{object, look, half_extent(app, object, look), center, scale};
+  const ImU32 tint = (app.view.split_parts == SplitParts::kColoured) ? kSplitPartTint : look.tint;
+  quad.draw(draw, *look.texture, look.beneath0, look.beneath1, tint, alpha);
+  if (look.snow != nullptr)
+  {
+    quad.draw(draw, *look.snow, look.beneath0, look.beneath1, kFullSnow, alpha);
+  }
+}
+
 void draw_game_object(
   App& app,
   const GameObject& object,
@@ -746,34 +813,14 @@ void draw_game_object(
   }
   else
   {
-    // Rotated about its middle, as the game does, which is wherever its frame is offset to
-    const ImVec2 middle{center.x + look.offset.x * scale.x, center.y + look.offset.y * scale.y};
-    const float c = std::cos(object.angle);
-    const float s = std::sin(object.angle);
-    const auto corner = [&](float x, float y) {
-      return ImVec2{middle.x + x * reach.x * c - y * reach.y * s, middle.y + x * reach.x * s + y * reach.y * c};
-    };
-    const ImVec2 p[4] = {corner(-1, -1), corner(1, -1), corner(1, 1), corner(-1, 1)};
+    const SpriteQuad quad{object, look, half, center, scale};
+    const auto& p = quad.p;
     if (look.texture != nullptr)
     {
-      const auto quad = [&](const Texture& texture, ImU32 tint) {
-        const auto a = static_cast<ImU32>(static_cast<float>(tint >> IM_COL32_A_SHIFT) * alpha);
-        draw->AddImageQuad(
-          texture_id(texture),
-          p[0],
-          p[1],
-          p[2],
-          p[3],
-          look.uv0,
-          ImVec2{look.uv1.x, look.uv0.y},
-          look.uv1,
-          ImVec2{look.uv0.x, look.uv1.y},
-          (tint & ~IM_COL32_A_MASK) | (a << IM_COL32_A_SHIFT));
-      };
-      quad(*look.texture, look.tint);
+      quad.draw(draw, *look.texture, look.uv0, look.uv1, look.tint, alpha);
       if (look.snow != nullptr)
       {
-        quad(*look.snow, kFullSnow);
+        quad.draw(draw, *look.snow, look.uv0, look.uv1, kFullSnow, alpha);
       }
     }
     else
@@ -865,13 +912,14 @@ void game_object_image(App& app, const GameObject& object, float height)
   const ImVec2 p0 = ImGui::GetCursorScreenPos();
   const ImVec2 mid{p0.x + height * 0.5F, p0.y + height * 0.5F};
   ImGui::Dummy(ImVec2{height, height});
-  ImGui::GetWindowDrawList()->AddImage(
-    texture_id(*look.texture),
-    ImVec2{mid.x - half.x * scale, mid.y - half.y * scale},
-    ImVec2{mid.x + half.x * scale, mid.y + half.y * scale},
-    look.uv0,
-    look.uv1,
-    look.tint);
+  const ImVec2 from{mid.x - half.x * scale, mid.y - half.y * scale};
+  const ImVec2 to{mid.x + half.x * scale, mid.y + half.y * scale};
+  ImDrawList* const draw = ImGui::GetWindowDrawList();
+  if (look.has_beneath)
+  {
+    draw->AddImage(texture_id(*look.texture), from, to, look.beneath0, look.beneath1, look.tint);
+  }
+  draw->AddImage(texture_id(*look.texture), from, to, look.uv0, look.uv1, look.tint);
 }
 
 void release_sprite_textures(App& app)

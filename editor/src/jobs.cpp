@@ -550,6 +550,66 @@ void SpriteMaskJob::run(jobs::Progress& progress)
   progress.advance();
 }
 
+void SplitSpritesJob::run(jobs::Progress& progress)
+{
+  progress.reset(3);
+  progress.stage("Planning the split");
+  memory::Arena& arena = memory->general;
+  plan.emplace(arena);
+  image::Image atlas;
+  result = image::load(source.c_str(), arena, atlas);
+  if (result.ok and (atlas.width != width or atlas.height != height))
+  {
+    result = Status::error("'%s' is not the size it was when it was painted on", source.c_str());
+  }
+  if (!result.ok)
+  {
+    return;
+  }
+  result = level::plan_sprite_ground(*sheet, atlas, mask, arena, *plan);
+  if (!result.ok)
+  {
+    return;
+  }
+  if (plan->groups == 0)
+  {
+    result = Status::error("nothing is painted as ground, so there is nothing to split out");
+    return;
+  }
+  progress.advance();
+
+  // Both are drawn before either is written, so that what can go wrong with them changes no file
+  image::Image snow;
+  if (!snow_path.empty())
+  {
+    progress.stage("Moving the snow mask");
+    image::Image was;
+    result = image::load(snow_source.c_str(), arena, was);
+    if (result.ok)
+    {
+      result = level::move_accumulation_mask(*sheet, *plan, atlas, mask, was, arena, snow);
+    }
+    if (!result.ok)
+    {
+      return;
+    }
+  }
+  progress.advance();
+
+  progress.stage("Writing the atlas");
+  image::Image out;
+  result = level::draw_sprite_ground(*sheet, *plan, atlas, mask, arena, out);
+  if (result.ok and !snow_path.empty())
+  {
+    result = image::save_png(snow_path.c_str(), snow, arena);
+  }
+  if (result.ok)
+  {
+    result = image::save_png(path.c_str(), out, arena);
+  }
+  progress.advance();
+}
+
 void MergeTilesJob::run(jobs::Progress& progress)
 {
   progress.reset(3);

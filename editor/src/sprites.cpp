@@ -31,6 +31,7 @@
 // LVL
 #include "internal.hpp"
 #include "lvl/core/logging.hpp"
+#include "lvl/level/sprite_ground.hpp"
 #include "lvl/project/paths.hpp"
 
 namespace lvl::editor
@@ -447,7 +448,7 @@ void sequence_groups(App& app, SpriteSheet& sheet, std::size_t index)
       ImGui::SetNextItemWidth(220.0F);
       if (ImGui::DragInt4("Frame (x, y, w, h)", rect, 1.0F, 0, 1 << 15))
       {
-        group.rect = PixelRect{rect[0], rect[1], rect[2], rect[3]};
+        set_group_rect(group, PixelRect{rect[0], rect[1], rect[2], rect[3]});
         changed = true;
       }
       int aabb[4] = {group.aabb.x, group.aabb.y, group.aabb.w, group.aabb.h};
@@ -459,6 +460,22 @@ void sequence_groups(App& app, SpriteSheet& sheet, std::size_t index)
       }
       ImGui::SetItemTooltip("The collision box, in pixels from the frame's own top-left corner.\n"
                             "gft re-centres it on the frame when it loads.");
+      changed = ImGui::Checkbox("Ground", &group.has_beneath) or changed;
+      ImGui::SetItemTooltip("The ground that was cut out of these frames (View > Split ground), which a game\n"
+                            "draws beneath its characters. It is as big as the frames and laid out as they\n"
+                            "are, so this is where on the atlas the first one's is.");
+      if (group.has_beneath)
+      {
+        ImGui::SameLine();
+        int at[2] = {group.beneath_x, group.beneath_y};
+        ImGui::SetNextItemWidth(140.0F);
+        if (ImGui::DragInt2("x, y##ground", at, 1.0F, 0, 1 << 15))
+        {
+          group.beneath_x = at[0];
+          group.beneath_y = at[1];
+          changed = true;
+        }
+      }
       changed = ImGui::Checkbox("Flip X", &group.flip_x) or changed;
       ImGui::SameLine();
       changed = ImGui::Checkbox("Flip Y", &group.flip_y) or changed;
@@ -574,28 +591,21 @@ void sprite_frame_image(
   ImGui::Dummy(room);
   ImDrawList* const draw = ImGui::GetWindowDrawList();
   checkerboard(draw, p0, ImVec2{p0.x + room.x, p0.y + room.y});
-  const float tw = static_cast<float>(atlas.texture.width);
-  const float th = static_cast<float>(atlas.texture.height);
-  ImVec2 uv0{static_cast<float>(frame.rect.x) / tw, static_cast<float>(frame.rect.y) / th};
-  ImVec2 uv1{
-    static_cast<float>(frame.rect.x + frame.rect.w) / tw, static_cast<float>(frame.rect.y + frame.rect.h) / th};
-  if (frame.flip_x)
-  {
-    std::swap(uv0.x, uv1.x);
-  }
-  if (frame.flip_y)
-  {
-    std::swap(uv0.y, uv1.y);
-  }
   const ImVec2 at{p0.x + (frame.offset.x - low.x) * scale, p0.y + (frame.offset.y - low.y) * scale};
+  const ImVec2 to{at.x + frame_size.x * scale, at.y + frame_size.y * scale};
   // gft's tint is 0xRRGGBBAA, and ImGui's has its channels the other way round
-  draw->AddImage(
-    texture_id(atlas.texture),
-    at,
-    ImVec2{at.x + frame_size.x * scale, at.y + frame_size.y * scale},
-    uv0,
-    uv1,
-    IM_COL32((tint >> 24) & 0xFFU, (tint >> 16) & 0xFFU, (tint >> 8) & 0xFFU, tint & 0xFFU));
+  const ImU32 color = IM_COL32((tint >> 24) & 0xFFU, (tint >> 16) & 0xFFU, (tint >> 8) & 0xFFU, tint & 0xFFU);
+  // Whole, with the ground that was cut out of it under it
+  for (const PixelRect& part : {frame.beneath, frame.rect})
+  {
+    if (!part.empty())
+    {
+      ImVec2 uv0;
+      ImVec2 uv1;
+      texture_corners(part, frame.flip_x, frame.flip_y, atlas.texture.width, atlas.texture.height, uv0, uv1);
+      draw->AddImage(texture_id(atlas.texture), at, to, uv0, uv1, color);
+    }
+  }
 }
 
 void redraw_frame_group(App& app, std::size_t group)
@@ -642,7 +652,7 @@ bool take_drawn_rect(App& app, const PixelRect& area)
   {
     group->aabb = PixelRect{0, 0, frame.w, frame.h};
   }
-  group->rect = frame;
+  set_group_rect(*group, frame);
   w.redrawing.clear();
   app.project_modified = true;
   return true;
@@ -672,6 +682,8 @@ bool cut_sequence(App& app)
     report(app, Status::error("%d x %d frames do not fit on the atlas there", rows, cols));
     return false;
   }
+  // The ground may have been cut out of there already, and then it is these frames' too
+  adopt_ground(*sheet, group);
   const std::size_t added = set_sequence(*sheet, w.new_sequence.view(), &group, 1);
   if (added == kNoSequence)
   {
@@ -737,6 +749,8 @@ bool set_frame_layout(App& app, std::size_t group, FrameLayout layout)
     if (has_first)
     {
       edited.rect = first.rect;
+      edited.beneath_x = first.beneath.x;
+      edited.beneath_y = first.beneath.y;
       edited.start = 0;
       edited.stop = 0;
     }
@@ -1068,6 +1082,12 @@ void sprite_window(App& app)
   }
 
   snow_mask_row(app, sheet);
+  if (ImGui::Button("Split ground..."))
+  {
+    open_sprite_split(app);
+  }
+  ImGui::SetItemTooltip("Cut the flat ground out of these sprites -- the grass a tree stands on, a shadow --\n"
+                        "so a game can draw it under its characters.");
   if (atlas != nullptr and !atlas->mask.ok)
   {
     ImGui::TextColored(kBad, "%s", atlas->mask.message.c_str());
@@ -1155,6 +1175,10 @@ void sprite_window(App& app)
       if (sequence_frame(sheet, sheet.sequences[w.sequence], preview_frame(w, total), frame))
       {
         box(frame.rect, IM_COL32(255, 225, 90, 255), 2.0F);
+        if (!frame.beneath.empty())
+        {
+          box(frame.beneath, kSplitPartTint, 2.0F);
+        }
         if (w.show_aabb)
         {
           if (!frame.aabb.empty())

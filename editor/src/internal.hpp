@@ -502,8 +502,40 @@ inline std::size_t selection_size(const App& app)
 /// Tile grid a tileset's atlas slices into (0 x 0 if it has no image yet)
 level::Extents palette_grid(const App& app, std::size_t tileset);
 
-/// The split tool's window (View > Split tiles) -- see split.cpp
+/// The split tool's window (View > Split ground) -- see split.cpp, and sprite_split.cpp for its sprites
 void split_window(App& app);
+
+/**
+ * @brief Where an atlas made out of <code>image</code> is written: beside it, with <code>suffix</code> before its
+ * extension
+ *
+ * Over <code>image</code> itself if <code>over</code>, for one the editor made in the first place. Never over an image
+ * that another tileset or sprite sheet of the project than <code>owner</code> draws from.
+ */
+void derived_atlas(const App& app, const Path& image, std::string_view suffix, bool over, const void* owner, Path& out);
+
+/**
+ * @name The split tool on sprites -- see sprite_split.cpp
+ * @{
+ */
+/// What the window shows while it is on sprites
+void sprite_split_section(App& app);
+
+/// Opens it on the sheet and the animation chosen in the Sprite sheets window
+void open_sprite_split(App& app);
+
+/// Takes a sheet with no ground painted on it, letting go of what is painted; the first animation if none is named
+void take_sprite_split(App& app, std::string_view sheet, std::string_view sequence);
+
+/// Unpaints the whole of the sheet
+void clear_sprite_split(App& app);
+
+/// Starts the job that writes the atlas with the ground at the bottom of it
+void split_sprites(App& app);
+
+/// Has the sheet use that atlas, and say where the ground in it is
+void finish_sprite_split(App& app, const SplitSpritesJob& job);
+/** @} */
 
 /// Takes the palette selection as the split tool's working set, with nothing painted yet or the masks for snow
 /// that the tiles have, going by the mode
@@ -745,6 +777,30 @@ void draw_game_object(
   float alpha,
   ImU32 outline);
 
+/**
+ * @brief Draws the ground that was cut out of the object's sprite, if any was, as View > Ground parts has it
+ *
+ * Apart from the object, since it goes beneath all that stand there and not only its own.
+ */
+void draw_game_object_ground(
+  App& app,
+  const level::GameObject& object,
+  ImDrawList* draw,
+  ImVec2 center,
+  ImVec2 scale,
+  float alpha);
+
+/// The corners of a part of an atlas <code>width</code> by <code>height</code> as a texture's, the other way round if
+/// flipped
+void texture_corners(
+  const level::PixelRect& rect,
+  bool flip_x,
+  bool flip_y,
+  int width,
+  int height,
+  ImVec2& uv0,
+  ImVec2& uv1);
+
 /// The floating text of game object <code>index</code>, as it is being typed if it is; empty if it can have none
 [[nodiscard]] std::string_view floating_text_of(const App& app, std::size_t index);
 
@@ -764,6 +820,9 @@ const Texture* sprite_snow_texture(App& app, const Path& atlas, const Path& mask
 /// Forgets which atlases the placed objects are drawn from, so that each is read again
 void release_sprite_textures(App& app);
 /** @} */
+
+/// What View > Ground parts paints the ground that was cut out of things: a colour nothing in these tilesets is
+inline constexpr ImU32 kSplitPartTint = IM_COL32(255, 110, 210, 255);
 
 /// What View > Full snow lies over things, on the ground and on what stands there
 inline constexpr ImU32 kFullSnow = IM_COL32(236, 243, 252, 235);
@@ -874,6 +933,10 @@ void set_sprite_snow(App& app, bool lies);
  * <code>add</code> keeps snow off, and otherwise gives it back.
  */
 void paint_sprite_mask(App& app, int x, int y, bool add);
+
+/// Where the mask for the snow on a sheet goes, relative to the project's root: over one that was painted here, or a
+/// file of its own
+Status sprite_snow_file(const App& app, const level::SpriteSheet& sheet, Path& out);
 
 /// Starts the job that writes the mask, or takes it from the sheet where there is no snow left in it
 void write_sprite_mask(App& app);

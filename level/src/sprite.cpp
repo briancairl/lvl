@@ -61,6 +61,40 @@ PixelRect lattice_frame(const PixelRect& area, int rows, int cols, int atlas_wid
   return frame.empty() ? PixelRect{} : frame;
 }
 
+PixelRect frame_lattice(const FrameGroup& group)
+{
+  const std::size_t count = frame_count(group);
+  if (count == 0 or group.rect.empty())
+  {
+    return PixelRect{};
+  }
+  PixelRect out = group.rect;
+  if (group.layout == FrameLayout::kGrid)
+  {
+    const std::size_t cols = std::max<std::size_t>(group.cols, 1);
+    const std::size_t last = group.start + count - 1;
+    out.w *= static_cast<int>((last < cols) ? last + 1 : cols);
+    out.h *= static_cast<int>(last / cols + 1);
+  }
+  return out;
+}
+
+void set_group_rect(FrameGroup& group, const PixelRect& rect)
+{
+  if (group.has_beneath)
+  {
+    const PixelRect was = frame_lattice(group);
+    const PixelRect& first = group.rect;
+    group.beneath_x += rect.x - first.x;
+    group.beneath_y += rect.y - first.y;
+    group.rect = rect;
+    const PixelRect now = frame_lattice(group);
+    group.has_beneath =
+      now.x < was.x + was.w and was.x < now.x + now.w and now.y < was.y + was.h and was.y < now.y + now.h;
+  }
+  group.rect = rect;
+}
+
 std::size_t frame_count(const FrameGroup& group)
 {
   if (group.layout == FrameLayout::kSingle)
@@ -129,6 +163,14 @@ bool sequence_frame(const SpriteSheet& sheet, const SpriteSequence& sequence, st
     else if (group.layout == FrameLayout::kRepeat and group.offsets_first + at < sheet.offsets.size())
     {
       out.offset = sheet.offsets[group.offsets_first + at];
+    }
+    if (group.has_beneath)
+    {
+      out.beneath = PixelRect{
+        group.beneath_x + out.rect.x - group.rect.x,
+        group.beneath_y + out.rect.y - group.rect.y,
+        out.rect.w,
+        out.rect.h};
     }
     return true;
   }

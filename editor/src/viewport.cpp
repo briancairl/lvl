@@ -27,12 +27,6 @@
 namespace lvl::editor
 {
 
-/// What View::split_parts paints the ground halves: a colour nothing in these tilesets is
-namespace
-{
-constexpr ImU32 kSplitPartTint = IM_COL32(255, 110, 210, 255);
-}  // namespace
-
 WeatherSpan weather_span(const float origin, const float size, const float tile, const float offset, const bool tiled)
 {
   if (tiled)
@@ -856,12 +850,22 @@ void draw_placed(App& app, const Canvas& cv)
   const ImVec2 scale = world_scale(app, cv);
   const ImVec2 lo = cv.to_cells(app.view, cv.origin);
   const ImVec2 hi = cv.to_cells(app.view, ImVec2{cv.origin.x + cv.size.x, cv.origin.y + cv.size.y});
+  const auto place = [&](const GameObject& object) {
+    return cv.to_screen(
+      app.view, object.x / static_cast<float>(s.cell_width), object.y / static_cast<float>(s.cell_height));
+  };
   memory::Scope scope{app.memory.frame};
-  for (const std::size_t index : game_object_draw_order(app, app.memory.frame, lo, hi))
+  const memory::Vector<std::size_t> order = game_object_draw_order(app, app.memory.frame, lo, hi);
+  // The ground of all of them first: one standing on another's is not to be drawn under it
+  for (const std::size_t index : order)
   {
     const GameObject& object = app.project->game_objects[index];
-    const ImVec2 p =
-      cv.to_screen(app.view, object.x / static_cast<float>(s.cell_width), object.y / static_cast<float>(s.cell_height));
+    draw_game_object_ground(app, object, cv.draw, place(object), scale, 1.0F);
+  }
+  for (const std::size_t index : order)
+  {
+    const GameObject& object = app.project->game_objects[index];
+    const ImVec2 p = place(object);
     // It is in this level, so for something that carries nothing that leaves its type, its animations and its text
     const bool simple = object.kind != GameObjectKind::kObject and object.equipment_count == 0;
     const bool wrong = simple ? !look_of(app, object).well_formed or
@@ -1479,8 +1483,9 @@ void handle_tools(App& app, const Canvas& cv, bool hovered)
     const float x = snapped(mouse_cells.x);
     const float y = snapped(mouse_cells.y);
     // What a click would put here, as it would look
-    draw_game_object(
-      app, app.game_object.prototype, cv.draw, cv.to_screen(app.view, x, y), world_scale(app, cv), 0.6F, 0);
+    const GameObject& prototype = app.game_object.prototype;
+    draw_game_object_ground(app, prototype, cv.draw, cv.to_screen(app.view, x, y), world_scale(app, cv), 0.6F);
+    draw_game_object(app, prototype, cv.draw, cv.to_screen(app.view, x, y), world_scale(app, cv), 0.6F, 0);
     if (pressed)
     {
       place_game_object(app, x, y);
