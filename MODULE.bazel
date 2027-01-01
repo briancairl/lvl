@@ -31,7 +31,7 @@ bazel_dep(name = "emsdk", version = "6.0.9")
 bazel_dep(name = "lvl_sound", version = "0.1.0")
 git_override(
     module_name = "lvl_sound",
-    commit = "007a532dd5fd5648be02ffc918a6cc6a3ef5fb20",
+    commit = "7a8c0e6b561db5374e3b1a63c321acd917497ff8",
     remote = "https://github.com/briancairl/lvl-sound.git",
 )
 
