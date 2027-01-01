@@ -8286,12 +8286,26 @@ void smoke(App& app)
     break;
   case 240:
   case 241:
+    break;
   case 242:
+    // The clip cut to where its one note ends, with the button for it
+    for (ImGuiWindow* const child : ImGui::GetCurrentContext()->Windows)
+    {
+      if (child->Active and std::strstr(child->Name, "##views_") != nullptr)
+      {
+        const ImGuiID tab = ImHashStr("Notes", 0, child->GetID("##tabs"));
+        ImGui::ActivateItemByID(ImHashStr("Fit to notes", 0, tab));
+      }
+    }
     break;
   case 243:
     if (app.song.song.elements[2].params[sound::speaker::kGain] == 0.0F)
     {
       report(app, Status::error("the speaker is still off after undoing that"));
+    }
+    if (const std::int32_t length = app.song.song.parts[app.song.scene][app.song.notes].clip.length; length != 720)
+    {
+      report(app, Status::error("the clip is %d ticks after fitting it to a note that ends at 720", length));
     }
     smoke_press(ImGuiKey_S, true);
     break;
