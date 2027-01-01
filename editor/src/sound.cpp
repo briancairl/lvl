@@ -10,6 +10,7 @@
 // C++ Standard Library
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <cmath>
 #include <filesystem>
 #include <new>
@@ -67,6 +68,31 @@ void unload_soundfont(App& app)
     sound::unload(s.font);
     s.font_loaded = false;
   }
+}
+
+[[nodiscard]] bool is_soundfont_file(std::string_view path)
+{
+  const auto ends_with = [path](std::string_view ending) {
+    return path.size() > ending.size() and
+      std::ranges::equal(path.substr(path.size() - ending.size()), ending, [](char a, char b) {
+             return std::tolower(static_cast<unsigned char>(a)) == b;
+           });
+  };
+  return ends_with(".sf2") or ends_with(".sf3");
+}
+
+/**
+ * @brief Where the file of a soundfont is, if it is there and in the project's folder for them
+ *
+ * Anything else is not the project's to delete: one linked in place, or one named by way of "..".
+ */
+[[nodiscard]] bool find_own_soundfont(const App& app, std::string_view stored, Path& absolute)
+{
+  const std::string_view root = app.project->root.view();
+  Path own;
+  return !root.empty() and !stored.empty() and
+    project::join(project::folder_path(project::Folder::kSoundfonts), project::file_name(stored), own).ok and
+    own == stored and project::resolve(root, stored, absolute).ok and file::exists(absolute.c_str());
 }
 
 /// What --memory would have to be for one of <code>size</code> bytes, with something to spare for its tables
@@ -257,6 +283,78 @@ void reload_soundfont(App& app)
   unload_soundfont(app);
   app.sound.font_path.clear();
   app.sound.font_problem.clear();
+  app.sound.fonts.stale = true;
+}
+
+std::span<const SoundfontFiles::Entry> soundfont_files(App& app)
+{
+  SoundfontFiles& fonts = app.sound.fonts;
+  if (fonts.stale or fonts.root != app.project->root)
+  {
+    fonts.stale = false;
+    fonts.root = app.project->root;
+    fonts.count = 0;
+    each_file(app, project::Folder::kSoundfonts, [&app, &fonts](const Path& path) {
+      if (!is_soundfont_file(path.view()) or fonts.count == fonts.entries.size())
+      {
+        return;
+      }
+      SoundfontFiles::Entry& entry = fonts.entries[fonts.count++];
+      entry = SoundfontFiles::Entry{.path = path};
+      Path absolute;
+      if (
+        !project::resolve(app.project->root.view(), path.view(), absolute).ok or
+        !file::size(absolute.c_str(), entry.bytes).ok)
+      {
+        entry.bytes = 0;
+      }
+    });
+    std::ranges::sort(
+      std::span{fonts.entries}.first(fonts.count), {}, [](const SoundfontFiles::Entry& e) { return e.path.view(); });
+  }
+  return std::span{fonts.entries}.first(fonts.count);
+}
+
+void request_delete_soundfont(App& app, std::string_view stored)
+{
+  Path absolute;
+  const bool own = find_own_soundfont(app, stored, absolute);
+  const bool used = app.project->soundfont == stored;
+  const std::string_view name = project::file_name(stored);
+  PendingDelete d{.kind = DeleteKind::kSoundfont};
+  d.what.assign(format<128>(
+    "soundfont '%.*s' from the project", static_cast<int>(std::min<std::size_t>(name.size(), 90)), name.data()));
+  d.detail.assign(format<256>(
+    "%s %s",
+    own ? "Its file is deleted from assets/soundfonts." : "Its file, if there is one, is left where it is.",
+    used ? "Soundfont instruments and MIDI files are silent until another is chosen."
+         : "The project does not play with it, but the game may if its own config names it."));
+  d.file.assign(stored);
+  request_delete(app, d);
+}
+
+void remove_soundfont(App& app, std::string_view stored)
+{
+  // A copy, as it may be the project's own that was given
+  const Path removed{stored};
+  const bool used = app.project->soundfont == removed;
+  if (Path absolute; find_own_soundfont(app, removed.view(), absolute))
+  {
+    std::error_code ec;
+    std::filesystem::remove(absolute.c_str(), ec);
+    if (ec)
+    {
+      report(app, Status::error("'%s' could not be deleted: %s", absolute.c_str(), ec.message().c_str()));
+      return;
+    }
+    app.version.stale = true;
+  }
+  app.sound.fonts.stale = true;
+  if (used)
+  {
+    set_soundfont(app, {});
+  }
+  LVL_LOG_INFO() << "Removed soundfont '" << removed << "'";
 }
 
 bool play_file(App& app, std::string_view stored)
@@ -483,9 +581,14 @@ void soundfont_field(App& app)
     reload_soundfont(app);
     static_cast<void>(soundfont(app));
   }
-  if (ImGui::MenuItem("Take it away", nullptr, false, !path.empty()))
+  if (ImGui::MenuItem("Stop using it", nullptr, false, !path.empty()))
   {
     set_soundfont(app, {});
+  }
+  ImGui::SetItemTooltip("Its file stays in the project, and is listed in the Project panel");
+  if (ImGui::MenuItem("Remove it from the project...", nullptr, false, !path.empty()))
+  {
+    request_delete_soundfont(app, path.view());
   }
   ImGui::Separator();
   if (ImGui::MenuItem("Export a small one for the game...", nullptr, false, !path.empty()))
@@ -587,6 +690,7 @@ void export_soundfont(App& app, const char* path)
       trim.missing > 0 ? format<64>(". %zu are not in the soundfont", trim.missing) : ""));
     LVL_LOG_INFO() << app.song.message << " ('" << path << "')";
     app.version.stale = true;
+    app.sound.fonts.stale = true;
   }
 }
 

@@ -2061,6 +2061,12 @@ of its own in memory too, so "Export a small one for the game" writes one with o
 songs, sounds and MIDI files play. A file of those that cannot be read stops it: what it plays would be missing. The
 game plays with the soundfont the project names, unless its own config names another, such as the small one.
 
+**The Project panel lists the soundfonts** in `assets/soundfonts/` (`soundfont_files`, looked at again once
+`SoundfontFiles::stale`), and the one in use wherever it is. Each has a delete button, and "Remove it from the
+project..." in the Songs window is the same for the one in use (`request_delete_soundfont`). **This deletes the file**,
+unlike removing a level or an animation set: it was copied in, is often the biggest file there is, and nothing else of
+the project names it. A file anywhere else is only no longer used (`find_own_soundfont`). "Stop using it" keeps the file.
+
 **A MIDI file can be used as it is, or made into a song** (New > Song from a MIDI file), with a piano roll and a
 soundfont instrument for each track and channel. What a song has no place for (tempo changes, pitch bends, controls) is
 left out, and the window says how much of it there was.
@@ -2563,7 +2569,7 @@ belongs to the project beside the seasons and the catalogs rather than to a leve
 
 Rows of layers, semantic types, materials, seasons, path graphs, portals/markers, regions and their
 ambient tracks, tile groups,
-scatter profiles and their objects, and tile properties start with a delete button (`delete_button`). `request_delete` records a `PendingDelete`, and
+scatter profiles and their objects, soundfonts, and tile properties start with a delete button (`delete_button`). `request_delete` records a `PendingDelete`, and
 `process_deletes` (once per frame, after every panel has drawn and never while a job runs) shows a
 confirmation dialog listing what else changes, then applies it; Shift+click skips the dialog.
 **Deleting a catalog entry retires it; it does not renumber.** Catalog ids are stored in millions of
@@ -3129,6 +3135,8 @@ a layer written to the project's artifacts folder as a PNG; an atlas chosen from
   that write notes of their own drawn with their fields, all of it heard through a vibrato and a pitch modulation, and in the song's file (steps 277-296);
   the tools that suit each layer, locked or not, and none selected, and the menu a right click with Select opens at the
   cursor, from which Paint is chosen with the keyboard (steps 297-306);
+  soundfonts removed with the Project panel's own buttons, each asked about first: one that is not in use without
+  touching the one that is, then that one, while one linked from outside the project keeps its file (steps 307-317);
   then "Save and quit"
   ends the session, writing an edit that only the project held and one that only the song did. It requires no
   errors logged; the final frame and exports are kept as test outputs. The script gives the

@@ -223,6 +223,20 @@ void reload_soundfont(App& app);
 /// Makes a file the project's soundfont, or nothing
 void set_soundfont(App& app, std::string_view stored);
 
+/// The soundfonts in the project's folder for them, by name. It is looked at again once
+/// <code>SoundfontFiles::stale</code>
+std::span<const SoundfontFiles::Entry> soundfont_files(App& app);
+
+/// Asks whether to remove a soundfont, given as the project stores it
+void request_delete_soundfont(App& app, std::string_view stored);
+
+/**
+ * @brief Has the project no longer play with a soundfont, if it did, and deletes its file
+ *
+ * Only a file in the project's own folder for them is deleted. One that is linked in place is somebody else's.
+ */
+void remove_soundfont(App& app, std::string_view stored);
+
 /// Writes the soundfont with only what the project's songs, sounds and MIDI files play
 void export_soundfont(App& app, const char* path);
 
