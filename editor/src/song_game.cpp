@@ -4,7 +4,8 @@
  * @file song_game.cpp
  *
  * What the open song does about the game that it is played in: which of its parameters follow something there, which
- * scene plays when, and sliders that stand in for the game while it is worked on.
+ * scene plays when, and sliders that stand in for the game while it is worked on. The pop-up that says what a parameter
+ * follows is also where it gets a wave or a curve of the song's own.
  */
 
 // C++ Standard Library
@@ -17,6 +18,7 @@
 #include <imgui.h>
 
 // LVL
+#include "lvl/audio/song_edit.hpp"
 #include "songs.hpp"
 
 namespace lvl::editor
@@ -282,6 +284,124 @@ void modulation_list(App& app)
   }
 }
 
+/// What of the game a parameter follows
+void signal_fields(App& app, std::size_t element, std::size_t param)
+{
+  Song& song = app.song.song;
+  const sound::ParamDesc& desc = sound::describe(song.elements[element].type).params[param];
+  const sound::Modulation* const m = sound::find_modulation(song, element, param);
+  for (std::size_t i = 0; i < sound::kGameSignalCount; ++i)
+  {
+    const auto signal = static_cast<GameSignal>(i);
+    const bool follows = m != nullptr and m->signal == signal;
+    if (ImGui::RadioButton(sound::describe(signal).label, follows) and !follows)
+    {
+      follow_signal(app, element, param, signal);
+    }
+    ImGui::SetItemTooltip("%s", signal_help(signal));
+  }
+  // Which there may be only since the line above
+  if (const sound::Modulation* const now = sound::find_modulation(song, element, param); now != nullptr)
+  {
+    sound::Modulation changed = *now;
+    ImGui::SetNextItemWidth(160.0F);
+    bool moved = param_slider("at 0", desc, changed.from);
+    ImGui::SetNextItemWidth(160.0F);
+    moved = param_slider("at 1", desc, changed.to) or moved;
+    if (moved and sound::set_modulation(song, changed).ok())
+    {
+      song_changed(app, "Follow the game");
+    }
+    if (ImGui::Button("Stop following"))
+    {
+      static_cast<void>(sound::remove_modulation(song, element, param));
+      song_changed(app, "Stop following");
+    }
+  }
+}
+
+/// The wave that a parameter goes up and down by
+void wave_fields(App& app, std::size_t element, std::size_t param)
+{
+  Song& song = app.song.song;
+  const sound::ParamWave* const wave = sound::find_wave(song, element, param);
+  bool on = wave != nullptr;
+  if (ImGui::Checkbox("A wave", &on))
+  {
+    if (on)
+    {
+      const sound::Status set = sound::set_wave(song, audio::usual_wave(song, element, param));
+      report(app, audio::to_status(set));
+      if (set.ok())
+      {
+        song_changed(app, "Add wave");
+      }
+    }
+    else
+    {
+      static_cast<void>(sound::remove_wave(song, element, param));
+      song_changed(app, "Remove wave");
+    }
+  }
+  ImGui::SetItemTooltip(
+    "It goes up and down over and over, in time with the beat, around whatever it is otherwise. It does in every "
+    "scene.");
+  if (wave == nullptr or !on)
+  {
+    return;
+  }
+  sound::ParamWave changed = *wave;
+  int shape = static_cast<int>(changed.shape);
+  ImGui::SetNextItemWidth(160.0F);
+  bool moved = ImGui::Combo("shape", &shape, "Sine\0Triangle\0Rise\0Fall\0Square\0Random\0");
+  changed.shape = static_cast<sound::pitch::Shape>(shape);
+  // As far as it can go from one end to the other
+  sound::ParamDesc amount = sound::describe(song.elements[element].type).params[param];
+  amount.max -= amount.min;
+  amount.min = -amount.max;
+  ImGui::SetNextItemWidth(160.0F);
+  moved = param_slider("amount", amount, changed.amount) or moved;
+  ImGui::SetItemTooltip("How far it goes either way. Below 0, it goes down first.");
+  ImGui::SetNextItemWidth(160.0F);
+  moved = ImGui::SliderFloat(
+            "length",
+            &changed.beats,
+            sound::kMinWaveBeats,
+            sound::kMaxWaveBeats,
+            "%.3g beats",
+            ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_Logarithmic) or
+    moved;
+  ImGui::SetItemTooltip("How long it takes to go up and down once. Ctrl+click to type it.");
+  if (moved and sound::set_wave(song, changed).ok())
+  {
+    song_changed(app, "Wave");
+  }
+}
+
+/// The curve that a parameter has in the scene shown, which is drawn in a lane of its own
+void curve_fields(App& app, std::size_t element, std::size_t param)
+{
+  SongWindow& w = app.song;
+  const sound::ParamCurve* const curve = sound::find_curve(w.song, w.scene, element, param);
+  const bool drawn = curve != nullptr;
+  if (ImGui::Button(drawn ? "Show its curve" : "Draw a curve"))
+  {
+    show_curve(app, element, param);
+    ImGui::CloseCurrentPopup();
+  }
+  ImGui::SetItemTooltip(
+    "In a lane under the notes. Each scene has curves of its own: this is for '%s'.", w.song.scenes[w.scene].c_str());
+  if (drawn)
+  {
+    ImGui::SameLine();
+    if (ImGui::Button("Remove it"))
+    {
+      static_cast<void>(sound::remove_curve(w.song, w.scene, element, param));
+      song_changed(app, "Remove curve");
+    }
+  }
+}
+
 }  // namespace
 
 FixedString<32> param_label(sound::ElementType type, std::size_t param)
@@ -340,18 +460,28 @@ void follow_signal(App& app, std::size_t element, std::size_t param, GameSignal 
   }
 }
 
+float param_now(const App& app, std::size_t element, std::size_t param)
+{
+  const Song& song = app.song.song;
+  const sound::Modulation* const m = sound::find_modulation(song, element, param);
+  return (m == nullptr) ? song.elements[element].params[param]
+                        : std::lerp(m->from, m->to, app.song.signals[static_cast<std::size_t>(m->signal)]);
+}
+
 bool follow_button(App& app, std::size_t element, std::size_t param)
 {
-  Song& song = app.song.song;
-  const sound::ParamDesc& desc = sound::describe(song.elements[element].type).params[param];
+  const Song& song = app.song.song;
   const ImVec2 size{ImGui::GetFrameHeight(), ImGui::GetFrameHeight()};
-  if (desc.fixed)
+  if (sound::describe(song.elements[element].type).params[param].fixed)
   {
     ImGui::Dummy(size);
     return false;
   }
   const sound::Modulation* const m = sound::find_modulation(song, element, param);
-  if (m != nullptr)
+  const sound::ParamWave* const wave = sound::find_wave(song, element, param);
+  const sound::ParamCurve* const curve = sound::find_curve(song, app.song.scene, element, param);
+  const bool moves = m != nullptr or wave != nullptr or curve != nullptr;
+  if (moves)
   {
     ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
   }
@@ -359,51 +489,54 @@ bool follow_button(App& app, std::size_t element, std::size_t param)
   {
     ImGui::OpenPopup("##following");
   }
-  if (m != nullptr)
+  if (moves)
   {
     ImGui::PopStyleColor();
-    ImGui::SetItemTooltip(
-      "It follows %s, from %g to %g",
-      sound::describe(m->signal).label,
-      static_cast<double>(m->from),
-      static_cast<double>(m->to));
   }
-  else
+  if (ImGui::BeginItemTooltip())
   {
-    ImGui::SetItemTooltip("Have it follow something in the game");
+    if (m != nullptr)
+    {
+      ImGui::Text(
+        "It follows %s, from %g to %g",
+        sound::describe(m->signal).label,
+        static_cast<double>(m->from),
+        static_cast<double>(m->to));
+    }
+    if (wave != nullptr)
+    {
+      ImGui::Text(
+        "It has a wave: %s, %g either way, every %g beats",
+        sound::pitch::kShapeNames[static_cast<std::size_t>(wave->shape)],
+        static_cast<double>(std::abs(wave->amount)),
+        static_cast<double>(wave->beats));
+    }
+    if (curve != nullptr)
+    {
+      ImGui::TextUnformatted("It has a curve in this scene");
+    }
+    if (!moves)
+    {
+      ImGui::TextUnformatted("Have it follow something in the game, or move by itself");
+    }
+    ImGui::EndTooltip();
   }
   if (ImGui::BeginPopup("##following"))
   {
-    ImGui::TextDisabled("%s follows", param_label(song.elements[element].type, param).c_str());
-    for (std::size_t i = 0; i < sound::kGameSignalCount; ++i)
+    ImGui::TextDisabled("What moves %s", param_label(song.elements[element].type, param).c_str());
+    ImGui::SeparatorText("From the game");
+    signal_fields(app, element, param);
+    ImGui::SeparatorText("In the song");
+    ImGui::PushID("song");
+    wave_fields(app, element, param);
+    curve_fields(app, element, param);
+    ImGui::PopID();
+    // It is put where there is room for it as it opens, and there is more in it once there is something to set
+    const ImGuiViewport& screen = *ImGui::GetMainViewport();
+    const ImVec2 at = ImGui::GetWindowPos();
+    if (const float over = at.y + ImGui::GetWindowHeight() - screen.WorkPos.y - screen.WorkSize.y; over > 0.0F)
     {
-      const auto signal = static_cast<GameSignal>(i);
-      const bool follows = m != nullptr and m->signal == signal;
-      if (ImGui::RadioButton(sound::describe(signal).label, follows) and !follows)
-      {
-        follow_signal(app, element, param, signal);
-      }
-      ImGui::SetItemTooltip("%s", signal_help(signal));
-    }
-    // Which there may be only since the line above
-    if (const sound::Modulation* const now = sound::find_modulation(song, element, param); now != nullptr)
-    {
-      ImGui::Separator();
-      sound::Modulation changed = *now;
-      ImGui::SetNextItemWidth(160.0F);
-      bool moved = param_slider("at 0", desc, changed.from);
-      ImGui::SetNextItemWidth(160.0F);
-      moved = param_slider("at 1", desc, changed.to) or moved;
-      if (moved and sound::set_modulation(song, changed).ok())
-      {
-        song_changed(app, "Follow the game");
-      }
-      if (ImGui::Button("Stop following"))
-      {
-        static_cast<void>(sound::remove_modulation(song, element, param));
-        song_changed(app, "Stop following");
-        ImGui::CloseCurrentPopup();
-      }
+      ImGui::SetWindowPos(ImVec2{at.x, std::max(screen.WorkPos.y, at.y - over)});
     }
     ImGui::EndPopup();
   }

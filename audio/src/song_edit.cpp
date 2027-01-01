@@ -7,6 +7,8 @@
 // C++ Standard Library
 #include <algorithm>
 #include <array>
+#include <cmath>
+#include <span>
 
 // LVL
 #include "lvl/audio/song_edit.hpp"
@@ -199,6 +201,10 @@ Status make_audition(
   // As it is set, and not silent because nothing is happening in the game
   out.modulation_count = 0;
   out.scene_rule_count = 0;
+  // Nor because of where a wave or a curve begins
+  out.wave_count = 0;
+  out.curve_count = 0;
+  out.curve_point_count = 0;
   out.one_shot = true;
   out.variants = 1;
   out.vary_pitch = 0.0F;
@@ -222,6 +228,91 @@ Status make_audition(
     out.elements[element].params[static_cast<std::size_t>(p)] = static_cast<float>(desc.steps);
   }
   return Status::okay();
+}
+
+sound::ParamWave usual_wave(const Song& song, std::size_t element, std::size_t param)
+{
+  const sound::ParamDesc& desc = sound::describe(song.elements[element].type).params[param];
+  const float some = (desc.max - desc.min) * 0.15F;
+  return {
+    .element = static_cast<std::uint8_t>(element),
+    .param = static_cast<std::uint8_t>(param),
+    .amount = (desc.step == 1.0F) ? std::max(1.0F, std::round(some)) : some,
+    .beats = static_cast<float>(std::max(1, song.beats_per_bar))};
+}
+
+Status add_curve_point(Song& song, CurveRef ref, sound::CurvePoint point, std::int32_t length, std::size_t& index)
+{
+  std::array<sound::CurvePoint, sound::kMaxCurvePoints + 1> points;
+  std::size_t count = 0;
+  if (const auto* const curve = sound::find_curve(song, ref.scene, ref.element, ref.param); curve != nullptr)
+  {
+    std::ranges::copy(sound::points_of(song, *curve), points.begin());
+    count = curve->count;
+    length = curve->length;
+  }
+  const auto had = std::span{points}.first(count);
+  const auto at = std::ranges::upper_bound(had, point.tick, {}, &sound::CurvePoint::tick) - had.begin();
+  std::copy_backward(points.begin() + at, points.begin() + std::ssize(had), points.begin() + std::ssize(had) + 1);
+  points[static_cast<std::size_t>(at)] = point;
+  const sound::Status set =
+    sound::set_curve(song, ref.scene, ref.element, ref.param, std::span{points}.first(count + 1), length);
+  if (set.ok())
+  {
+    index = static_cast<std::size_t>(at);
+  }
+  return to_status(set);
+}
+
+void move_curve_point(Song& song, CurveRef ref, std::size_t index, sound::CurvePoint to)
+{
+  const sound::ParamCurve* const curve = sound::find_curve(song, ref.scene, ref.element, ref.param);
+  if (curve == nullptr or index >= curve->count)
+  {
+    return;
+  }
+  const auto points = std::span{song.curve_points}.subspan(curve->first, curve->count);
+  const std::int32_t from = (index > 0) ? points[index - 1].tick : 0;
+  // One that is past the end already may stay there
+  const std::int32_t until =
+    (index + 1 < points.size()) ? points[index + 1].tick : std::max({from, points[index].tick, curve->length});
+  const sound::ParamDesc& desc = sound::describe(song.elements[ref.element].type).params[ref.param];
+  const float most = desc.max - desc.min;
+  points[index] = {std::clamp(to.tick, from, until), std::clamp(to.value, -most, most)};
+}
+
+void remove_curve_point(Song& song, CurveRef ref, std::size_t index)
+{
+  const sound::ParamCurve* const curve = sound::find_curve(song, ref.scene, ref.element, ref.param);
+  if (curve == nullptr or index >= curve->count)
+  {
+    return;
+  }
+  if (curve->count == 1)
+  {
+    static_cast<void>(sound::remove_curve(song, ref.scene, ref.element, ref.param));
+    return;
+  }
+  std::array<sound::CurvePoint, sound::kMaxCurvePoints> points;
+  const auto had = sound::points_of(song, *curve);
+  const auto rest = std::ranges::copy(had.first(index), points.begin()).out;
+  std::ranges::copy(had.subspan(index + 1), rest);
+  // Fewer than there were, so there is room
+  static_cast<void>(
+    sound::set_curve(song, ref.scene, ref.element, ref.param, std::span{points}.first(had.size() - 1), curve->length));
+}
+
+Status set_curve_length(Song& song, CurveRef ref, std::int32_t length)
+{
+  const sound::ParamCurve* const curve = sound::find_curve(song, ref.scene, ref.element, ref.param);
+  if (curve == nullptr)
+  {
+    return Status::okay();
+  }
+  std::array<sound::CurvePoint, sound::kMaxCurvePoints> points;
+  std::ranges::copy(sound::points_of(song, *curve), points.begin());
+  return to_status(
+    sound::set_curve(song, ref.scene, ref.element, ref.param, std::span{points}.first(curve->count), length));
 }
 
 bool same_shape(const Song& a, const Song& b)

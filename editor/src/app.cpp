@@ -2416,6 +2416,30 @@ void smoke_drag_on_roll(App& app, float from_tick, int from_pitch, float to_tick
   ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Left, false);
 }
 
+/// Clicks in the lane with a curve, where a parameter is so far from the least to the most it can be; or drags from
+/// there
+void smoke_drag_on_curve(App& app, ImVec2 from, ImVec2 to, ImGuiMouseButton button)
+{
+  const SongWindow& w = app.song;
+  const auto post = [&w](ImVec2 at) {
+    ImGui::GetIO().AddMousePosEvent(
+      w.curve.origin_x + (at.x - w.roll.left) * w.roll.beat_width / static_cast<float>(sound::kTicksPerBeat),
+      std::lerp(w.curve.bottom, w.curve.top, at.y));
+  };
+  post(from);
+  ImGui::GetIO().AddMouseButtonEvent(button, true);
+  post(to);
+  ImGui::GetIO().AddMouseButtonEvent(button, false);
+}
+
+/// The points of the curve that the speaker's level has in the scene shown
+std::span<const sound::CurvePoint> smoke_level_curve(const App& app)
+{
+  const SongWindow& w = app.song;
+  const sound::ParamCurve* const curve = sound::find_curve(w.song, w.scene, w.curve.element, sound::speaker::kGain);
+  return (curve == nullptr) ? std::span<const sound::CurvePoint>{} : sound::points_of(w.song, *curve);
+}
+
 /// Presses the button of a soundfont's row in the Project panel, as of the next frame
 void smoke_remove_soundfont(const char* stored)
 {
@@ -9108,6 +9132,196 @@ void smoke(App& app)
     app.sprite_split.chosen = false;
     break;
   }
+  case 324: {
+    // The speaker's level, which already goes by the danger there is, gets a wave and a curve of the song's own from
+    // the same button
+    SongWindow& w = app.song;
+    w.open = true;
+    w.show_notes = true;
+    w.scene = 0;
+    const auto elements = w.song.all_elements();
+    const auto find = [&](sound::ElementType type) {
+      return static_cast<std::size_t>(std::ranges::find(elements, type, &sound::Element::type) - elements.begin());
+    };
+    select_element(app, find(sound::ElementType::kPianoRoll));
+    select_element(app, find(sound::ElementType::kSpeaker));
+    ImGui::SetWindowFocus("Songs");
+    break;
+  }
+  case 325:
+  case 326:
+  case 328:
+  case 330:
+  case 331:
+  case 333:
+  case 335:
+  case 336:
+  case 338:
+  case 339:
+  case 340:
+  case 342:
+  case 343:
+  case 345:
+  case 346:
+  case 347:
+    break;
+  case 327:
+    for (ImGuiWindow* const child : ImGui::GetCurrentContext()->Windows)
+    {
+      if (child->Active and std::strstr(child->Name, "##fields_") != nullptr)
+      {
+        const int param = static_cast<int>(sound::speaker::kGain);
+        const ImGuiID row = ImHashData(&param, sizeof(param), child->GetID(static_cast<int>(app.song.element)));
+        ImGui::ActivateItemByID(ImHashStr("~##follow", 0, row));
+      }
+    }
+    break;
+  case 329:
+  case 332: {
+    const auto& popups = ImGui::GetCurrentContext()->OpenPopupStack;
+    if (popups.empty() or popups.back().Window == nullptr)
+    {
+      report(app, Status::error("the button before a parameter did not open its pop-up"));
+      break;
+    }
+    ImGuiWindow* const popup = popups.back().Window;
+    const float bottom = ImGui::GetMainViewport()->WorkPos.y + ImGui::GetMainViewport()->WorkSize.y;
+    if (step == 329)
+    {
+      // As it is when opened from low on the screen: it grows with what there is to set of a wave
+      ImGui::SetWindowPos(popup, ImVec2{popup->Pos.x, bottom - popup->Size.y});
+    }
+    else if (popup->Pos.y + popup->Size.y > bottom + 1.0F)
+    {
+      report(app, Status::error("the pop-up of a parameter goes off the screen with a wave in it"));
+    }
+    const char* const item = (step == 329) ? "A wave" : "Draw a curve";
+    ImGui::ActivateItemByID(ImHashStr(item, 0, popup->GetID("song")));
+    break;
+  }
+  case 334: {
+    SongWindow& w = app.song;
+    const sound::ParamWave* const wave = sound::find_wave(w.song, w.element, sound::speaker::kGain);
+    if (
+      wave == nullptr or wave->amount <= 0.0F or
+      sound::find_modulation(w.song, w.element, sound::speaker::kGain) == nullptr)
+    {
+      report(app, Status::error("the speaker's level has no wave, or has stopped following the danger"));
+    }
+    if (
+      !w.curve.shown or w.curve.element != w.element or w.curve.param != sound::speaker::kGain or
+      w.curve.bottom <= w.curve.top or !ImGui::GetCurrentContext()->OpenPopupStack.empty())
+    {
+      report(app, Status::error("the lane with the curve is not there to draw in"));
+    }
+    // The wave would be heard over the curve
+    static_cast<void>(sound::remove_wave(w.song, w.element, sound::speaker::kGain));
+    song_changed(app, "Remove wave");
+    smoke_drag_on_curve(app, ImVec2{2410.0F, 0.0F}, ImVec2{2410.0F, 0.0F}, ImGuiMouseButton_Left);
+    break;
+  }
+  case 337: {
+    const auto points = smoke_level_curve(app);
+    const float level = param_now(app, app.song.curve.element, sound::speaker::kGain);
+    // It would have been a bar, and is two for the point to be in it
+    if (
+      points.size() != 1 or points[0].tick != 2400 or std::abs(points[0].value + level) > 0.02F * level or
+      curve_length(app) != 8 * sound::kTicksPerBeat)
+    {
+      report(app, Status::error("a click did not put a point there, on the grid and all the way down"));
+    }
+    toggle_song(app);
+    static_cast<void>(smoke_listen(app));
+    if (const float peak = smoke_listen(app); peak > 0.001F)
+    {
+      report(app, Status::error("with a curve that takes its level away, the song is as loud as %.3f", peak));
+    }
+    toggle_song(app);
+    smoke_press(ImGuiKey_Z, true);
+    break;
+  }
+  case 341:
+    if (!smoke_level_curve(app).empty())
+    {
+      report(app, Status::error("Ctrl+Z did not take the point back"));
+    }
+    toggle_song(app);
+    static_cast<void>(smoke_listen(app));
+    if (const float peak = smoke_listen(app); peak < 0.01F)
+    {
+      report(app, Status::error("without the curve, the song is only as loud as %.3f", peak));
+    }
+    toggle_song(app);
+    smoke_drag_on_curve(app, ImVec2{480.0F, 0.2F}, ImVec2{1450.0F, 0.8F}, ImGuiMouseButton_Left);
+    break;
+  case 344: {
+    // Put there and dragged on in one go
+    const auto points = smoke_level_curve(app);
+    const sound::ParamDesc& desc = sound::describe(sound::ElementType::kSpeaker).params[sound::speaker::kGain];
+    const float level = param_now(app, app.song.curve.element, sound::speaker::kGain);
+    const float to = std::lerp(desc.min, desc.max, 0.8F) - level;
+    if (points.size() != 1 or points[0].tick != 1440 or std::abs(points[0].value - to) > 0.03F * (desc.max - desc.min))
+    {
+      report(app, Status::error("the point was not dragged to the third beat's end, and to where the mouse was"));
+    }
+    smoke_drag_on_curve(app, ImVec2{0.0F, 0.1F}, ImVec2{0.0F, 0.1F}, ImGuiMouseButton_Left);
+    break;
+  }
+  case 348: {
+    if (smoke_level_curve(app).size() != 2 or smoke_level_curve(app)[0].tick != 0)
+    {
+      report(app, Status::error("a second point was not put before the first"));
+    }
+    // The first one is taken out again
+    const sound::ParamDesc& desc = sound::describe(sound::ElementType::kSpeaker).params[sound::speaker::kGain];
+    const float level = param_now(app, app.song.curve.element, sound::speaker::kGain);
+    const float at = smoke_level_curve(app).empty()
+      ? 0.0F
+      : (level + smoke_level_curve(app)[0].value - desc.min) / (desc.max - desc.min);
+    smoke_drag_on_curve(app, ImVec2{0.0F, at}, ImVec2{0.0F, at}, ImGuiMouseButton_Right);
+    break;
+  }
+  case 349:
+  case 350:
+    break;
+  case 351: {
+    SongWindow& w = app.song;
+    if (smoke_level_curve(app).size() != 1 or smoke_level_curve(app)[0].tick != 1440)
+    {
+      report(app, Status::error("a right click did not take out the one point that it was on"));
+    }
+    // Seen over what is longer, a curve of something that is not in view, and under the steps of the drums
+    static_cast<void>(sound::set_wave(w.song, audio::usual_wave(w.song, w.curve.element, sound::speaker::kGain)));
+    const audio::CurveRef ref{.scene = w.scene, .element = w.curve.element, .param = sound::speaker::kGain};
+    std::size_t index = 0;
+    report(app, audio::set_curve_length(w.song, ref, 8 * sound::kTicksPerBeat));
+    report(app, audio::add_curve_point(w.song, ref, {.tick = 0, .value = -0.3F}, 1, index));
+    report(app, audio::add_curve_point(w.song, ref, {.tick = 2880, .value = -0.4F}, 1, index));
+    report(app, audio::add_curve_point(w.song, ref, {.tick = 2880, .value = 0.1F}, 1, index));
+    song_changed(app, "Curve");
+    toggle_song(app);
+    if (const float peak = smoke_listen(app); peak < 0.005F)
+    {
+      report(app, Status::error("with a wave and a curve the song is only as loud as %.3f", peak));
+    }
+    toggle_song(app);
+    break;
+  }
+  case 352:
+  case 353:
+    break;
+  case 354:
+    if (const std::size_t drums =
+          audio::add_lane(app.song.song, sound::ElementType::kDrums, sound::ElementType::kOscillator);
+        drums != sound::kNoElement)
+    {
+      song_changed(app, "Add lane");
+      select_element(app, drums);
+    }
+    break;
+  case 355:
+  case 356:
+    break;
   default:
     // Finish through "Save and quit": the editor exits once the save succeeds
     LVL_LOG_INFO() << "Smoke test complete";

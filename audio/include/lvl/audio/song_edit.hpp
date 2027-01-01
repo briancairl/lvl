@@ -3,7 +3,7 @@
  *
  * @file song_edit.hpp
  *
- * What an editor does to a song's elements and wires, beyond the single steps lvl-sound has for it.
+ * What an editor does to a song's elements, wires and curves, beyond the single steps lvl-sound has for it.
  */
 #pragma once
 
@@ -70,6 +70,33 @@ Status make_audition(
   int velocity,
   std::int32_t length,
   sound::Song& out);
+
+/// A parameter in one scene, which may have a curve there
+struct CurveRef
+{
+  std::size_t scene = 0;
+  std::size_t element = 0;
+  std::size_t param = 0;
+
+  friend constexpr bool operator==(const CurveRef&, const CurveRef&) = default;
+};
+
+/// What one more wave is for a parameter: far enough either way to be heard, and as long as a bar
+[[nodiscard]] sound::ParamWave usual_wave(const sound::Song& song, std::size_t element, std::size_t param);
+
+/// Adds a point to a curve, after any others at its tick, and says which of its points that is. Where there is no curve
+/// yet, it is the first of one of so many ticks.
+Status
+add_curve_point(sound::Song& song, CurveRef ref, sound::CurvePoint point, std::int32_t length, std::size_t& index);
+
+/// Moves a point as far as it can go: not past those beside it, nor past the end of the curve
+void move_curve_point(sound::Song& song, CurveRef ref, std::size_t index, sound::CurvePoint to);
+
+/// Takes out a point, and the curve along with its last
+void remove_curve_point(sound::Song& song, CurveRef ref, std::size_t index);
+
+/// Changes how long a curve is, keeping all of its points
+Status set_curve_length(sound::Song& song, CurveRef ref, std::int32_t length);
 
 /// Whether a player of one can go on with the other: see <code>sound::open</code>
 [[nodiscard]] bool same_shape(const sound::Song& a, const sound::Song& b);

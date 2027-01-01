@@ -453,8 +453,16 @@ TEST_F(SongTest, TriesOutANoteWhateverTheSongDoesByItself)
   ASSERT_TRUE(sound::add_scene(song, "B").ok());
   ASSERT_TRUE(sound::add_scene_rule(song, {.signal = sound::GameSignal::kDaylight, .scene = 1}).ok());
 
+  const CurveRef gain{.scene = 0, .element = 1, .param = sound::oscillator::kGain};
+  std::size_t index = 0;
+  ASSERT_TRUE(sound::set_wave(song, usual_wave(song, gain.element, gain.param)).ok());
+  ASSERT_TRUE(add_curve_point(song, gain, {.tick = 0, .value = -1.0F}, 1920, index).ok);
+
   ASSERT_TRUE(make_audition(song, 0, element(), 72, 100, 240, other).ok);
   EXPECT_EQ(other.modulation_count, 0U);
+  EXPECT_EQ(other.wave_count, 0U);
+  EXPECT_EQ(other.curve_count, 0U);
+  EXPECT_EQ(other.curve_point_count, 0U);
   EXPECT_EQ(other.scene_rule_count, 0U);
   for (std::size_t e = 0; e < other.element_count; ++e)
   {
@@ -462,6 +470,107 @@ TEST_F(SongTest, TriesOutANoteWhateverTheSongDoesByItself)
     const bool writes =
       type == ElementType::kRandomWalk or type == ElementType::kEuclidean or type == ElementType::kDrone;
     EXPECT_EQ(other.parts[0][e].muted, writes) << other.elements[e].name.c_str();
+  }
+}
+
+TEST_F(SongTest, EditsACurveAPointAtATime)
+{
+  const CurveRef gain{.scene = 0, .element = 1, .param = sound::oscillator::kGain};
+  const auto points = [&] {
+    std::vector<std::pair<std::int32_t, float>> out;
+    if (const auto* const c = sound::find_curve(song, 0, gain.element, gain.param); c != nullptr)
+    {
+      for (const sound::CurvePoint& p : sound::points_of(song, *c))
+      {
+        out.emplace_back(p.tick, p.value);
+      }
+    }
+    return out;
+  };
+  using Points = std::vector<std::pair<std::int32_t, float>>;
+  std::size_t at = 99;
+  ASSERT_TRUE(add_curve_point(song, gain, {.tick = 960, .value = 0.25F}, 1920, at).ok);
+  EXPECT_EQ(at, 0U);
+  ASSERT_TRUE(add_curve_point(song, gain, {.tick = 0, .value = 0.0F}, 7, at).ok);
+  EXPECT_EQ(at, 0U);
+  // At a tick where there is one, it comes after: a jump
+  ASSERT_TRUE(add_curve_point(song, gain, {.tick = 960, .value = -0.25F}, 7, at).ok);
+  EXPECT_EQ(at, 2U);
+  EXPECT_EQ(points(), (Points{{0, 0.0F}, {960, 0.25F}, {960, -0.25F}}));
+  // It keeps the length that it began with
+  EXPECT_EQ(sound::find_curve(song, 0, gain.element, gain.param)->length, 1920);
+
+  // Not past those beside it, nor the end, nor further than the parameter goes
+  move_curve_point(song, gain, 1, {.tick = 4000, .value = 0.5F});
+  EXPECT_EQ(points()[1], (std::pair{960, 0.5F}));
+  move_curve_point(song, gain, 1, {.tick = -5, .value = 0.5F});
+  EXPECT_EQ(points()[1].first, 0);
+  const sound::ParamDesc& desc = sound::describe(ElementType::kOscillator).params[gain.param];
+  move_curve_point(song, gain, 2, {.tick = 4000, .value = -100.0F});
+  EXPECT_EQ(points()[2], (std::pair{1920, desc.min - desc.max}));
+  move_curve_point(song, gain, 3, {.tick = 0, .value = 0.0F});
+  EXPECT_EQ(points().size(), 3U);
+
+  // One that a shorter length left behind stays where it is, until it is moved back
+  ASSERT_TRUE(set_curve_length(song, gain, 480).ok);
+  EXPECT_EQ(points().back().first, 1920);
+  move_curve_point(song, gain, 2, {.tick = 1920, .value = 0.0F});
+  EXPECT_EQ(points().back(), (std::pair{1920, 0.0F}));
+  move_curve_point(song, gain, 2, {.tick = 300, .value = 0.0F});
+  EXPECT_EQ(points().back().first, 300);
+
+  // Undoing goes for curves as for anything else
+  History h;
+  create(h, memory.arena, std::size_t{1} << 20);
+  const Points before = points();
+  reset(h, song, true);
+  remove_curve_point(song, gain, 1);
+  EXPECT_EQ(points(), (Points{{0, 0.0F}, {300, 0.0F}}));
+  commit(h, song, "Remove curve point");
+  ASSERT_TRUE(undo(h, song));
+  EXPECT_EQ(points(), before);
+  ASSERT_TRUE(redo(h, song));
+  remove_curve_point(song, gain, 7);
+  remove_curve_point(song, gain, 1);
+  remove_curve_point(song, gain, 0);
+  EXPECT_TRUE(points().empty());
+  EXPECT_EQ(song.curve_count, 0U);
+  EXPECT_EQ(song.curve_point_count, 0U);
+  EXPECT_TRUE(set_curve_length(song, gain, 480).ok);
+}
+
+TEST_F(SongTest, HasNoMorePointsThanThereIsRoomFor)
+{
+  const CurveRef gain{.scene = 0, .element = 1, .param = sound::oscillator::kGain};
+  std::size_t at = 0;
+  for (std::size_t i = 0; i < sound::kMaxCurvePoints; ++i)
+  {
+    ASSERT_TRUE(add_curve_point(song, gain, {.tick = static_cast<std::int32_t>(i), .value = 0.0F}, 1920, at).ok) << i;
+    ASSERT_EQ(at, i);
+  }
+  EXPECT_FALSE(add_curve_point(song, gain, {.tick = 5, .value = 0.0F}, 1920, at).ok);
+  EXPECT_EQ(song.curve_point_count, sound::kMaxCurvePoints);
+  EXPECT_EQ(at, sound::kMaxCurvePoints - 1);
+}
+
+TEST_F(SongTest, StartsAWaveThatIsHeardAndAllowed)
+{
+  for (std::size_t t = 0; t < static_cast<std::size_t>(ElementType::_kN); ++t)
+  {
+    const auto type = static_cast<ElementType>(t);
+    create_song(other, memory.arena);
+    const std::size_t e = sound::add_element(other, type);
+    ASSERT_NE(e, sound::kNoElement);
+    for (std::size_t p = 0; p < sound::describe(type).params.size(); ++p)
+    {
+      if (sound::describe(type).params[p].fixed)
+      {
+        continue;
+      }
+      const sound::ParamWave wave = usual_wave(other, e, p);
+      EXPECT_GT(wave.amount, 0.0F) << sound::describe(type).label << " " << p;
+      EXPECT_TRUE(sound::set_wave(other, wave).ok()) << sound::describe(type).label << " " << p;
+    }
   }
 }
 

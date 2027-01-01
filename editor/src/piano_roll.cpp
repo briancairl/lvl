@@ -31,7 +31,6 @@ namespace
 using audio::PickedNote;
 using sound::kTicksPerBeat;
 
-constexpr float kKeysWidth = 46.0F;
 constexpr float kRulerHeight = 20.0F;
 constexpr float kVelocityHeight = 64.0F;
 /// How near the end of a note is to be taken hold of there
@@ -42,13 +41,11 @@ constexpr float kMinRowHeight = 5.0F;
 constexpr float kMaxRowHeight = 32.0F;
 constexpr int kPitches = 128;
 
-constexpr ImU32 kGridBack = IM_COL32(26, 28, 33, 255);
 constexpr ImU32 kGridKey = IM_COL32(45, 50, 62, 255);
 constexpr ImU32 kGridRoot = IM_COL32(56, 68, 96, 255);
 constexpr ImU32 kLineBar = IM_COL32(120, 125, 140, 150);
 constexpr ImU32 kLineBeat = IM_COL32(110, 115, 130, 75);
 constexpr ImU32 kLineStep = IM_COL32(110, 115, 130, 32);
-constexpr ImU32 kPlayhead = IM_COL32(255, 210, 90, 255);
 constexpr ImU32 kCursor = IM_COL32(255, 255, 255, 110);
 constexpr ImU32 kPicked = IM_COL32(255, 214, 102, 255);
 constexpr ImU32 kText = IM_COL32(190, 195, 205, 255);
@@ -88,13 +85,6 @@ struct Roll
 };
 
 [[nodiscard]] int to_pitch(float pitch) { return std::clamp(static_cast<int>(std::floor(pitch)), 0, kPitches - 1); }
-[[nodiscard]] std::int32_t to_tick(float tick)
-{
-  return static_cast<std::int32_t>(std::clamp(tick, 0.0F, static_cast<float>(sound::kMaxTicks / 2)));
-}
-
-/// What notes snap to: nothing while Alt is held
-[[nodiscard]] std::int32_t grid_of(const App& app) { return ImGui::GetIO().KeyAlt ? 1 : app.song.roll.grid; }
 
 /// Keeps the notes as they are, for a drag to be done to
 void remember_notes(App& app)
@@ -196,7 +186,6 @@ void paste(App& app, std::int32_t at, const char* what)
 void draw_grid(const App& app, const Roll& v, ImDrawList& draw, std::int32_t length)
 {
   const sound::Song& song = app.song.song;
-  const PianoRoll& r = app.song.roll;
   draw.AddRectFilled(v.min, v.max, kGridBack);
   for (int p = to_pitch(v.pitch(v.max.y)); p <= to_pitch(v.pitch(v.min.y)); ++p)
   {
@@ -207,26 +196,7 @@ void draw_grid(const App& app, const Roll& v, ImDrawList& draw, std::int32_t len
       draw.AddRectFilled(ImVec2{v.min.x, y}, ImVec2{v.max.x, y + v.row - 1.0F}, root ? kGridRoot : kGridKey);
     }
   }
-  const std::int32_t bar = kTicksPerBeat * std::max(1, song.beats_per_bar);
-  // As fine as can be told apart
-  std::int32_t step = r.grid;
-  while (static_cast<float>(step) * v.beat / static_cast<float>(kTicksPerBeat) < 6.0F and step < bar)
-  {
-    step = (step < kTicksPerBeat) ? kTicksPerBeat : bar;
-  }
-  for (std::int32_t t = audio::snap_down(to_tick(v.left), step); v.x(t) < v.max.x; t += step)
-  {
-    const float x = v.x(t);
-    if (x >= v.min.x)
-    {
-      draw.AddLine(
-        ImVec2{x, v.min.y},
-        ImVec2{x, v.max.y},
-        (t % bar == 0)               ? kLineBar
-          : (t % kTicksPerBeat == 0) ? kLineBeat
-                                     : kLineStep);
-    }
-  }
+  draw_beats(app, draw, v.min, v.max);
   // Nothing after the end of the clip is played
   const auto dim = [&](std::int32_t from) {
     const float x = std::max(v.min.x, v.x(from));
@@ -297,20 +267,8 @@ void draw_keys(const App& app, const Roll& v, ImDrawList& draw, float left, int 
 
 void draw_ruler(const App& app, const Roll& v, ImDrawList& draw, float top)
 {
-  const sound::Song& song = app.song.song;
-  const std::int32_t bar = kTicksPerBeat * std::max(1, song.beats_per_bar);
   draw.AddRectFilled(ImVec2{v.min.x, top}, ImVec2{v.max.x, v.min.y - 1.0F}, IM_COL32(44, 46, 54, 255));
-  // Every so many bars, so that the numbers do not run into each other
-  std::int32_t step = bar;
-  while (static_cast<float>(step) * v.beat / static_cast<float>(kTicksPerBeat) < 34.0F)
-  {
-    step *= 2;
-  }
-  for (std::int32_t t = audio::snap_down(to_tick(v.left), step); v.x(t) < v.max.x; t += step)
-  {
-    draw.AddLine(ImVec2{v.x(t), top}, ImVec2{v.x(t), v.min.y}, kLineBar);
-    draw.AddText(ImVec2{v.x(t) + 3.0F, top + 2.0F}, kText, format<16>("%d", t / bar + 1));
-  }
+  draw_bar_numbers(app, draw, ImVec2{v.min.x, top}, ImVec2{v.max.x, v.min.y});
 }
 
 /// How hard each note is struck, as a stem in the strip under it
@@ -535,6 +493,9 @@ void drag_notes(App& app, const Roll& v)
   case RollDrag::kVelocity:
   case RollDrag::kSeek:
   case RollDrag::kSteps:
+  case RollDrag::kCurve:
+  case RollDrag::kCurveErase:
+  case RollDrag::kCurvePan:
     break;
   }
   if (!ImGui::IsMouseDown(button))
@@ -595,28 +556,20 @@ void wheel(App& app, const Roll& v)
   {
     return;
   }
-  const float ticks = static_cast<float>(kTicksPerBeat) * 60.0F / r.beat_width;
   if (io.KeyCtrl and io.KeyShift)
   {
     const float at = v.pitch(io.MousePos.y);
     r.row_height = std::clamp(r.row_height * std::pow(1.15F, io.MouseWheel), kMinRowHeight, kMaxRowHeight);
     r.top = at + (io.MousePos.y - v.min.y) / r.row_height;
   }
-  else if (io.KeyCtrl)
+  else if (io.KeyCtrl or io.KeyShift or io.MouseWheel == 0.0F)
   {
-    const float at = v.tick(io.MousePos.x);
-    r.beat_width = std::clamp(r.beat_width * std::pow(1.2F, io.MouseWheel), kMinBeatWidth, kMaxBeatWidth);
-    r.left = at - (io.MousePos.x - v.min.x) * static_cast<float>(kTicksPerBeat) / r.beat_width;
-  }
-  else if (io.KeyShift)
-  {
-    r.left -= io.MouseWheel * ticks;
+    wheel_time(r, io.MousePos.x - v.min.x);
   }
   else
   {
     r.top += io.MouseWheel * 3.0F;
   }
-  r.left -= io.MouseWheelH * ticks;
 }
 
 /// Keeps what is seen to where there is something to see
@@ -627,16 +580,41 @@ void clamp_view(PianoRoll& r, float height, std::int32_t length)
   r.left = std::clamp(r.left, 0.0F, static_cast<float>(length));
 }
 
-void piano_roll(App& app)
+/// Whether it is the notes that are being dragged over
+[[nodiscard]] bool over_notes(RollDrag drag)
+{
+  switch (drag)
+  {
+  case RollDrag::kDraw:
+  case RollDrag::kMove:
+  case RollDrag::kResize:
+  case RollDrag::kBox:
+  case RollDrag::kErase:
+  case RollDrag::kPan:
+    return true;
+  case RollDrag::kNone:
+  case RollDrag::kVelocity:
+  case RollDrag::kSeek:
+  case RollDrag::kSteps:
+  case RollDrag::kCurve:
+  case RollDrag::kCurveErase:
+  case RollDrag::kCurvePan:
+    break;
+  }
+  return false;
+}
+
+/// Draws it over what room there is, but for so much at the bottom
+void piano_roll(App& app, float below)
 {
   SongWindow& w = app.song;
   PianoRoll& r = w.roll;
   const std::int32_t length = w.song.parts[w.scene][w.notes].clip.length;
   const ImVec2 at = ImGui::GetCursorScreenPos();
   const ImVec2 room = ImGui::GetContentRegionAvail();
-  const ImVec2 size{std::max(120.0F, room.x), std::max(kRulerHeight + kVelocityHeight + 60.0F, room.y)};
+  const ImVec2 size{std::max(120.0F, room.x), std::max(kRulerHeight + kVelocityHeight + 60.0F, room.y - below)};
   const float height = size.y - kRulerHeight - kVelocityHeight;
-  const float width = size.x - kKeysWidth;
+  const float width = size.x - kGutterWidth;
 
   const float playing = playhead(app, length);
   if (r.follow and playing >= 0.0F and r.drag == RollDrag::kNone)
@@ -648,9 +626,9 @@ void piano_roll(App& app)
       r.left = playing - seen * 0.05F;
     }
   }
-  clamp_view(r, height, length);
+  clamp_view(r, height, std::max(length, curve_length(app)));
   Roll v{
-    .min = ImVec2{at.x + kKeysWidth, at.y + kRulerHeight},
+    .min = ImVec2{at.x + kGutterWidth, at.y + kRulerHeight},
     .max = ImVec2{at.x + size.x, at.y + kRulerHeight + height},
     .left = r.left,
     .top = r.top,
@@ -682,7 +660,7 @@ void piano_roll(App& app)
   // The keyboard, to try a note out
   int hovered = -1;
   ImGui::SetCursorScreenPos(ImVec2{at.x, v.min.y});
-  ImGui::InvisibleButton("##keys", ImVec2{kKeysWidth, height});
+  ImGui::InvisibleButton("##keys", ImVec2{kGutterWidth, height});
   if (ImGui::IsItemHovered())
   {
     ImGui::SetItemKeyOwner(ImGuiKey_MouseWheelY);
@@ -728,9 +706,7 @@ void piano_roll(App& app)
       }
     }
   }
-  if (
-    r.drag != RollDrag::kNone and r.drag != RollDrag::kVelocity and r.drag != RollDrag::kSeek and
-    r.drag != RollDrag::kSteps)
+  if (over_notes(r.drag))
   {
     drag_notes(app, v);
   }
@@ -895,7 +871,7 @@ constexpr std::array<const char*, 4> kDrumNames{"Kick", "Snare", "Hat", "Zap"};
 }
 
 /// What a sequencer or the drums play: a square for each step and row, the first row at the bottom
-void step_grid(App& app)
+void step_grid(App& app, float below)
 {
   SongWindow& w = app.song;
   PianoRoll& r = w.roll;
@@ -908,7 +884,7 @@ void step_grid(App& app)
   const ImVec2 at = ImGui::GetCursorScreenPos();
   const ImVec2 room = ImGui::GetContentRegionAvail();
   const float cell = std::clamp((room.x - label) / static_cast<float>(desc.steps), 12.0F, 34.0F);
-  const float row = std::clamp(room.y / static_cast<float>(desc.rows), 14.0F, 34.0F);
+  const float row = std::clamp((room.y - below) / static_cast<float>(desc.rows), 14.0F, 34.0F);
   ImDrawList& draw = *ImGui::GetWindowDrawList();
 
   const auto row_y = [&](int k) { return at.y + static_cast<float>(desc.rows - 1 - k) * row; };
@@ -1011,6 +987,83 @@ void step_grid(App& app)
 
 audio::ClipRef shown_clip(const App& app) { return {.scene = app.song.scene, .element = app.song.notes}; }
 
+std::int32_t to_tick(float tick)
+{
+  return static_cast<std::int32_t>(std::clamp(tick, 0.0F, static_cast<float>(sound::kMaxTicks / 2)));
+}
+
+std::int32_t grid_of(const App& app) { return ImGui::GetIO().KeyAlt ? 1 : app.song.roll.grid; }
+
+void draw_beats(const App& app, ImDrawList& draw, ImVec2 min, ImVec2 max)
+{
+  const PianoRoll& r = app.song.roll;
+  const float scale = r.beat_width / static_cast<float>(kTicksPerBeat);
+  const std::int32_t bar = kTicksPerBeat * std::max(1, app.song.song.beats_per_bar);
+  // As fine as can be told apart
+  std::int32_t step = r.grid;
+  while (static_cast<float>(step) * scale < 6.0F and step < bar)
+  {
+    step = (step < kTicksPerBeat) ? kTicksPerBeat : bar;
+  }
+  for (std::int32_t t = audio::snap_down(to_tick(r.left), step);; t += step)
+  {
+    const float x = min.x + (static_cast<float>(t) - r.left) * scale;
+    if (x >= max.x)
+    {
+      break;
+    }
+    if (x >= min.x)
+    {
+      draw.AddLine(
+        ImVec2{x, min.y},
+        ImVec2{x, max.y},
+        (t % bar == 0)               ? kLineBar
+          : (t % kTicksPerBeat == 0) ? kLineBeat
+                                     : kLineStep);
+    }
+  }
+}
+
+void draw_bar_numbers(const App& app, ImDrawList& draw, ImVec2 min, ImVec2 max)
+{
+  const PianoRoll& r = app.song.roll;
+  const float scale = r.beat_width / static_cast<float>(kTicksPerBeat);
+  const std::int32_t bar = kTicksPerBeat * std::max(1, app.song.song.beats_per_bar);
+  // Every so many bars, so that the numbers do not run into each other
+  std::int32_t step = bar;
+  while (static_cast<float>(step) * scale < 34.0F)
+  {
+    step *= 2;
+  }
+  for (std::int32_t t = audio::snap_down(to_tick(r.left), step);; t += step)
+  {
+    const float x = min.x + (static_cast<float>(t) - r.left) * scale;
+    if (x >= max.x)
+    {
+      break;
+    }
+    draw.AddLine(ImVec2{x, min.y}, ImVec2{x, max.y}, kLineBar);
+    draw.AddText(ImVec2{x + 3.0F, min.y + 2.0F}, kText, format<16>("%d", t / bar + 1));
+  }
+}
+
+void wheel_time(PianoRoll& r, float mouse)
+{
+  const ImGuiIO& io = ImGui::GetIO();
+  const float ticks = static_cast<float>(kTicksPerBeat) * 60.0F / r.beat_width;
+  if (io.KeyCtrl)
+  {
+    const float at = r.left + mouse * static_cast<float>(kTicksPerBeat) / r.beat_width;
+    r.beat_width = std::clamp(r.beat_width * std::pow(1.2F, io.MouseWheel), kMinBeatWidth, kMaxBeatWidth);
+    r.left = at - mouse * static_cast<float>(kTicksPerBeat) / r.beat_width;
+  }
+  else
+  {
+    r.left -= io.MouseWheel * ticks;
+  }
+  r.left -= io.MouseWheelH * ticks;
+}
+
 float playhead(const App& app, std::int32_t length)
 {
   const audio::SongPosition at = audio::song_position(*app.sound.output);
@@ -1049,6 +1102,7 @@ void notes_view(App& app)
   if (w.notes >= w.song.element_count)
   {
     ImGui::TextDisabled("Nothing here plays notes. Add a lane, or a piano roll, a sequencer or drums.");
+    curve_lane(app, false);
     return;
   }
   const sound::Element& element = w.song.elements[w.notes];
@@ -1059,7 +1113,8 @@ void notes_view(App& app)
   {
     w.notes_shown = true;
     roll_tools(app);
-    piano_roll(app);
+    piano_roll(app, curve_lane_height(app));
+    curve_lane(app, true);
     return;
   }
   sound::Pattern& pattern = w.song.parts[w.scene][w.notes].pattern;
@@ -1077,7 +1132,8 @@ void notes_view(App& app)
     "of a row plays it.\n\n"
     "How many steps there are before it starts over, and how many go into a beat, are \"length\" and \"rate\" on the "
     "left. The rows of a sequencer are steps of the song's key, and it plays one of them at a time.");
-  step_grid(app);
+  step_grid(app, curve_lane_height(app));
+  curve_lane(app, false);
 }
 
 bool notes_shortcuts(App& app)

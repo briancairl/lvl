@@ -15,6 +15,11 @@
 namespace lvl::editor
 {
 
+/// What is left of the notes, and of a curve under them: the keyboard, or what the curve goes between
+inline constexpr float kGutterWidth = 46.0F;
+inline constexpr ImU32 kGridBack = IM_COL32(26, 28, 33, 255);
+inline constexpr ImU32 kPlayhead = IM_COL32(255, 210, 90, 255);
+
 /// The open song was changed: it is heard so at once, and can be undone
 void song_changed(App& app, const char* what);
 
@@ -45,6 +50,33 @@ void notes_view(App& app);
 /// What a key does to the picked notes; true if it did something
 bool notes_shortcuts(App& app);
 
+/// What is drawn on the notes' grid snaps to: nothing while Alt is held
+[[nodiscard]] std::int32_t grid_of(const App& app);
+
+/// A tick that there can be
+[[nodiscard]] std::int32_t to_tick(float tick);
+
+/// A line for each bar and beat, and as many in between as can be told apart
+void draw_beats(const App& app, ImDrawList& draw, ImVec2 min, ImVec2 max);
+
+/// The number of each bar
+void draw_bar_numbers(const App& app, ImDrawList& draw, ImVec2 min, ImVec2 max);
+
+/// Has the wheel move through time, or with Ctrl zoom in on the mouse, which is so far from the left edge
+void wheel_time(PianoRoll& roll, float mouse);
+
+/// The lane with a curve, and the row over it. With nothing over it that has a ruler, it numbers the bars itself.
+void curve_lane(App& app, bool ruled);
+
+/// How much room that takes
+[[nodiscard]] float curve_lane_height(const App& app);
+
+/// How long the curve in it is, or 0 if none is shown
+[[nodiscard]] std::int32_t curve_length(const App& app);
+
+/// Shows the lane, with the curve of this parameter
+void show_curve(App& app, std::size_t element, std::size_t param);
+
 /// Moves the piano roll to where the clip's notes are
 void show_clip(App& app);
 
@@ -60,7 +92,11 @@ void song_game(App& app);
 /// A slider over all that a parameter may be; true if it was moved
 bool param_slider(const char* label, const sound::ParamDesc& param, float& value);
 
-/// The button before a parameter that says what it follows, and its pop-up. True if it follows anything.
+/// What a parameter is before its wave and curve: what it is set to, or what the signal that it follows has it be
+[[nodiscard]] float param_now(const App& app, std::size_t element, std::size_t param);
+
+/// The button before a parameter that says what moves it, and its pop-up: something in the game, or a wave or a curve
+/// of the song's own. True if it follows something in the game.
 bool follow_button(App& app, std::size_t element, std::size_t param);
 
 /// Has a parameter follow a signal, from the value that it has or as far as it followed another
