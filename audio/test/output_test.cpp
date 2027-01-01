@@ -59,7 +59,7 @@ struct OutputTest : ::testing::Test
   {
     font_memory.resize(std::size_t{8} << 20);
     heap = sound::make_heap(font_memory);
-    ASSERT_TRUE(sound::load(font, test::make_font({{0, 0}}), heap).ok());
+    ASSERT_TRUE(sound::load(font, font_file, heap).ok());
   }
 
   test::ArenaFixture memory{std::size_t{48} << 20};
@@ -67,6 +67,7 @@ struct OutputTest : ::testing::Test
   Output* out = nullptr;
   sound::Song song;
   std::size_t roll = 0;
+  const std::vector<std::byte> font_file = test::make_font({{0, 0}});
   std::vector<std::byte> font_memory;
   sound::Heap heap;
   sound::Soundfont font;

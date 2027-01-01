@@ -69,32 +69,44 @@ void unload_soundfont(App& app)
   }
 }
 
+/// What --memory would have to be for one of <code>size</code> bytes, with something to spare for its tables
+[[nodiscard]] std::size_t memory_for_soundfont(const App& app, std::size_t size)
+{
+  const double share = static_cast<double>(app.memory.soundfont.capacity) / static_cast<double>(app.config.total);
+  const double mib = static_cast<double>(size) * 1.1 / share / (1 << 20);
+  return (static_cast<std::size_t>(mib) / 256 + 1) * 256;
+}
+
 Status load_soundfont(App& app, const char* path)
 {
   SoundPlayer& s = app.sound;
-  // Nothing else has it, as no job is running
-  memory::Arena& scratch = app.memory.jobs;
-  memory::Scope scope{scratch};
+  memory::Arena& arena = app.memory.soundfont;
+  memory::clear(arena);
   std::size_t size = 0;
   LVL_RETURN_IF_ERROR(file::size(path, size));
-  if (size + 64 > memory::available(scratch))
+  if (size + 64 > memory::available(arena))
   {
     return Status::error(
-      "'%s' is %zu MiB, which is more than there is memory for; start lvl with more (--memory)", path, size >> 20);
+      "'%s' is %zu MiB, and lvl has %zu MiB for a soundfont; start it with more (--memory=%zu)",
+      path,
+      size >> 20,
+      arena.capacity >> 20,
+      memory_for_soundfont(app, size));
   }
+  // It stays, as its samples are played from there
   char* data = nullptr;
-  LVL_RETURN_IF_ERROR(file::read(path, scratch, data, size));
-  memory::clear(app.memory.soundfont);
-  s.heap = sound::make_heap(audio::rest_of(app.memory.soundfont).block);
+  LVL_RETURN_IF_ERROR(file::read(path, arena, data, size));
+  s.heap = sound::make_heap(audio::rest_of(arena).block);
   const sound::Status loaded = sound::load(s.font, std::as_bytes(std::span{data, size}), s.heap);
   if (!loaded.ok())
   {
     return Status::error(
-      "'%s' would not load: %s. It takes some %zu MiB of the %zu there are for a soundfont (see --memory)",
+      "'%s' would not load: %s. It is %zu MiB, and lvl has %zu MiB for a soundfont (see --memory). A compressed one "
+      "(SF3) takes some ten times its size",
       path,
       loaded.message(),
-      size * 4 >> 20,
-      app.memory.soundfont.capacity >> 20);
+      size >> 20,
+      arena.capacity >> 20);
   }
   s.font_loaded = true;
   LVL_LOG_INFO_FMT("Loaded soundfont '%s': %d instruments", path, sound::preset_count(s.font));
@@ -168,7 +180,7 @@ void create_sound(App& app)
   Memory& m = app.memory;
   const std::size_t total = m.sound.capacity;
   memory::push(m.sound, m.songs, total / 100 * 15, "songs");
-  memory::push(m.sound, m.soundfont, total / 100 * 50, "soundfont");
+  memory::push(m.sound, m.soundfont, total / 100 * 60, "soundfont");
   memory::push(m.sound, m.output, "sound-output");
   app.sound.output =
     audio::create_output(m.output, app.smoke ? audio::OutputMode::kManual : audio::OutputMode::kDevice);
@@ -223,11 +235,6 @@ const sound::Soundfont* soundfont(App& app)
   if (path == s.font_path)
   {
     return s.font_loaded ? &s.font : nullptr;
-  }
-  if (busy(app))
-  {
-    // The memory it is read into is the job's
-    return nullptr;
   }
   unload_soundfont(app);
   s.font_path = path;
@@ -486,7 +493,7 @@ void soundfont_field(App& app)
     open_file_dialog(app, FileAction::kExportSoundfont);
   }
   ImGui::SetItemTooltip("Only the instruments that the project's songs, sounds and MIDI files play.\n"
-                        "The game keeps all of the soundfont it is given in memory, at twice its size.");
+                        "The game keeps all of the soundfont it is given in memory.");
   ImGui::EndPopup();
 }
 

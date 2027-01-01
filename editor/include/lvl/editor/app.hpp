@@ -61,7 +61,7 @@ inline constexpr std::size_t kMaxTiles = 0xFFFF;
 struct MemoryConfig
 {
   /// Total bytes reserved at startup (the editor's one large allocation)
-  std::size_t total = 1280UL << 20;
+  std::size_t total = 2048UL << 20;
 };
 
 struct Memory

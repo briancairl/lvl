@@ -50,17 +50,10 @@ cc_library(
 # What is heard: the song being edited, single notes and sounds, and recorded files
 cc_library(
     name = "output",
-    srcs = [
-        "src/miniaudio.cpp",
-        "src/output.cpp",
-        "src/vorbis_heap.hpp",
-    ],
+    srcs = ["src/output.cpp"],
     hdrs = ["include/lvl/audio/output.hpp"],
     copts = LVL_COPTS,
-    implementation_deps = [
-        "@miniaudio",
-        "@stb//:vorbis",
-    ],
+    implementation_deps = ["@lvl_sound//playback"],
     strip_include_prefix = "include",
     deps = [
         ":song",

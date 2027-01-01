@@ -13,19 +13,16 @@
 #include <new>
 #include <utility>
 
-// miniaudio (its implementation is in miniaudio.cpp)
-#include <miniaudio.h>
-
 // LVL
 #include "lvl/audio/output.hpp"
 #include "lvl/audio/song_edit.hpp"
 #include "lvl/audio/song_io.hpp"
 #include "lvl/core/file.hpp"
-#include "lvl/core/fixed_string.hpp"
 #include "lvl/core/logging.hpp"
+#include "lvl/sound/device.hpp"
 #include "lvl/sound/midi_player.hpp"
 #include "lvl/sound/player.hpp"
-#include "vorbis_heap.hpp"
+#include "lvl/sound/recording.hpp"
 
 namespace lvl::audio
 {
@@ -69,8 +66,7 @@ struct SongPlayer
 /// A recorded file, decoded as it is played out of memory that holds it as it is on disk
 struct RecordingPlayer
 {
-  ma_decoder decoder;
-  bool open = false;
+  sound::Recording* recording = nullptr;
   Fade fade;
 };
 
@@ -103,14 +99,9 @@ struct Output
   memory::Arena file;
   sound::Heap file_heap;
 
-  ma_context context;
-  ma_device device;
-  bool context_open = false;
-  bool device_open = false;
-  bool device_running = false;
-  bool device_failed = false;
+  /// None for kManual
+  sound::Device* device = nullptr;
   std::size_t idle_frames = 0;
-  FixedString<256> problem;
 };
 
 namespace
@@ -172,11 +163,10 @@ void render_locked(Output& o, std::span<float> frames)
     }
     if (o.recording.fade.audible())
     {
-      ma_uint64 read = 0;
-      ma_decoder_read_pcm_frames(&o.recording.decoder, chunk.data(), chunk.size() / 2, &read);
-      std::ranges::fill(chunk.subspan(2 * static_cast<std::size_t>(read)), 0.0F);
+      const std::size_t read = sound::read(*o.recording.recording, chunk, false);
+      std::ranges::fill(chunk.subspan(read), 0.0F);
       mix(o.recording.fade, chunk, out);
-      if (2 * read < chunk.size())
+      if (read < chunk.size())
       {
         o.recording.fade = {};
       }
@@ -191,80 +181,31 @@ void render_locked(Output& o, std::span<float> frames)
   o.peak.store(peak, std::memory_order_relaxed);
 }
 
-/// One of the function pointers a third-party API asks for
-void device_callback(ma_device* device, void* out, [[maybe_unused]] const void* in, ma_uint32 frames)
+/// For the device, on its thread
+void render_for_device(void* user, std::span<float> frames)
 {
-  auto& o = *static_cast<Output*>(device->pUserData);
+  auto& o = *static_cast<Output*>(user);
   const std::lock_guard lock{o.mutex};
-  render_locked(o, {static_cast<float*>(out), 2 * static_cast<std::size_t>(frames)});
-}
-
-// miniaudio's way of taking memory, from the block set aside for files
-
-void* heap_malloc(std::size_t size, void* heap) { return sound::heap_allocate(*static_cast<sound::Heap*>(heap), size); }
-
-void* heap_realloc(void* p, std::size_t size, void* heap)
-{
-  return sound::heap_resize(*static_cast<sound::Heap*>(heap), p, size);
-}
-
-void heap_release(void* p, void* heap)
-{
-  if (p != nullptr)
-  {
-    sound::heap_free(*static_cast<sound::Heap*>(heap), p);
-  }
+  render_locked(o, frames);
 }
 
 /// Opens the device if it has not been, and has it run. Without one everything still plays, to nobody.
 void wake(Output& o)
 {
   o.idle_frames = 0;
-  if (o.mode == OutputMode::kManual or o.device_failed or o.device_running)
+  if (o.device == nullptr or sound::is_running(*o.device) or sound::problem(*o.device)[0] != '\0')
   {
     return;
   }
-  const auto fail = [&o](const char* what, ma_result result) {
-    o.device_failed = true;
-    o.problem.assign(format<256>("%s: %s", what, ma_result_description(result)));
-    LVL_LOG_WARN() << "No sound: " << o.problem;
-  };
-  if (!o.device_open)
+  const bool opening = sound::name(*o.device)[0] == '\0';
+  if (!sound::start(*o.device))
   {
-    constexpr ma_backend kNull = ma_backend_null;
-    const bool silent = o.mode == OutputMode::kSilent;
-    if (const auto r = ma_context_init(silent ? &kNull : nullptr, silent ? 1 : 0, nullptr, &o.context); r != MA_SUCCESS)
-    {
-      fail("the sound system would not open", r);
-      return;
-    }
-    o.context_open = true;
-    // The backend of last resort takes sound and drops it, which is not to be mistaken for a device that is turned down
-    if (!silent and o.context.backend == ma_backend_null)
-    {
-      fail("this machine has no sound system that is running", MA_NO_BACKEND);
-      return;
-    }
-    ma_device_config config = ma_device_config_init(ma_device_type_playback);
-    config.playback.format = ma_format_f32;
-    config.playback.channels = 2;
-    config.sampleRate = static_cast<ma_uint32>(sound::kSampleRate);
-    config.dataCallback = device_callback;
-    config.pUserData = &o;
-    if (const auto r = ma_device_init(&o.context, &config, &o.device); r != MA_SUCCESS)
-    {
-      fail("there is no sound device to play on", r);
-      return;
-    }
-    o.device_open = true;
-    LVL_LOG_INFO_FMT("Playing sound on '%s' (%s)", o.device.playback.name, ma_get_backend_name(o.context.backend));
+    LVL_LOG_WARN() << "No sound: " << sound::problem(*o.device);
   }
-  if (const auto r = ma_device_start(&o.device); r != MA_SUCCESS)
+  else if (opening)
   {
-    fail("the sound device would not start", r);
-    return;
+    LVL_LOG_INFO_FMT("Playing sound on '%s'", sound::name(*o.device));
   }
-  o.device_running = true;
 }
 
 /// Plays <code>song</code> from its start, in place of what <code>p</code> played
@@ -333,12 +274,7 @@ void close_file(Output& o)
     o.midi.fade = {};
   }
   // Not audible, so the device's thread does not look at either again
-  if (std::exchange(o.recording.open, false))
-  {
-    set_vorbis_heap(&o.file_heap);
-    ma_decoder_uninit(&o.recording.decoder);
-    set_vorbis_heap(nullptr);
-  }
+  sound::close(o.recording.recording);
   if (std::exchange(o.midi.open, false))
   {
     sound::close(o.midi.player);
@@ -390,6 +326,17 @@ Output* create_output(memory::Arena& arena, OutputMode mode)
       create_song(song, arena);
     }
   }
+  if (mode != OutputMode::kManual)
+  {
+    sound::Arena block{
+      {static_cast<std::byte*>(memory::allocate_bytes(arena, sound::device_bytes(), 64)), sound::device_bytes()}};
+    o->device = sound::make_device(
+      block,
+      mode == OutputMode::kSilent ? sound::DeviceMode::kSilent : sound::DeviceMode::kSystem,
+      render_for_device,
+      o);
+    LVL_ASSERT_NE(o->device, nullptr) << "its size is what device_bytes says";
+  }
   // A player is mostly the length of its echoes. The rest is for files, which are as long as they are.
   const std::size_t room = memory::available(arena) - 512;
   const std::size_t each = room / 10;
@@ -407,13 +354,9 @@ Output* create_output(memory::Arena& arena, OutputMode mode)
 void destroy_output(Output& o)
 {
   // Whichever thread it has is gone after this
-  if (o.device_open)
+  if (o.device != nullptr)
   {
-    ma_device_uninit(&o.device);
-  }
-  if (o.context_open)
-  {
-    ma_context_uninit(&o.context);
+    sound::close(*o.device);
   }
   close(o, o.song);
   close(o, o.beside);
@@ -421,7 +364,7 @@ void destroy_output(Output& o)
   o.~Output();
 }
 
-const char* device_problem(const Output& o) { return o.problem.c_str(); }
+const char* device_problem(const Output& o) { return o.device == nullptr ? "" : sound::problem(*o.device); }
 
 void update_output(Output& o)
 {
@@ -431,11 +374,10 @@ void update_output(Output& o)
     audible = o.song.fade.audible() or o.beside.fade.audible() or o.recording.fade.audible() or o.midi.fade.audible();
   }
   o.idle_frames = audible ? 0 : o.idle_frames + 1;
-  if (o.device_running and o.idle_frames > kRestAfter)
+  if (o.device != nullptr and o.idle_frames > kRestAfter)
   {
     // Not under the lock, as this waits for the thread that takes it
-    ma_device_stop(&o.device);
-    o.device_running = false;
+    sound::stop(*o.device);
   }
 }
 
@@ -581,19 +523,13 @@ Status play_recording(Output& o, const char* path)
   std::span<const std::byte> bytes;
   LVL_RETURN_IF_ERROR(read_file(o, path, bytes));
   o.file_heap = sound::make_heap(rest_of(o.file).block);
-  ma_decoder_config config = ma_decoder_config_init(ma_format_f32, 2, static_cast<ma_uint32>(sound::kSampleRate));
-  config.allocationCallbacks = {&o.file_heap, heap_malloc, heap_realloc, heap_release};
-  set_vorbis_heap(&o.file_heap);
-  const ma_result r = ma_decoder_init_memory(bytes.data(), bytes.size(), &config, &o.recording.decoder);
-  set_vorbis_heap(nullptr);
-  if (r != MA_SUCCESS)
+  if (const sound::Status opened = sound::open(o.recording.recording, bytes, o.file_heap); !opened.ok())
   {
     memory::clear(o.file);
-    return Status::error("'%s' cannot be played: %s", path, ma_result_description(r));
+    return Status::error("'%s' cannot be played: %s", path, opened.message());
   }
   {
     const std::lock_guard lock{o.mutex};
-    o.recording.open = true;
     o.recording.fade = {.wanted = true, .level = 1.0F};
   }
   wake(o);
