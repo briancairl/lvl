@@ -4170,6 +4170,12 @@ void objects_panel(App& app)
       }
       ImGui::PopID();
       ImGui::PopID();
+      // Where nobody gets to: what it has is never heard or seen, and nothing else would say so
+      const bool off_map = level::is_off_map(lv.settings.extents, reg.get<Position>(e), reg.get<Extent>(e));
+      if (off_map)
+      {
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4{0.95F, 0.45F, 0.40F, 1.0F});
+      }
       if (ImGui::Selectable(
             format<128>(
               "%s (%s, %zu tracks)##region%u",
@@ -4185,6 +4191,13 @@ void objects_panel(App& app)
         {
           app.properties_window = true;
         }
+      }
+      if (off_map)
+      {
+        ImGui::PopStyleColor();
+        ImGui::SetItemTooltip(
+          "It is off the map, so none of its sound is heard and none of its weather falls.\nRight-click it and "
+          "choose to draw its rectangle to put it back.");
       }
       object_context_menu(app, e, "region", label.name.c_str());
     }

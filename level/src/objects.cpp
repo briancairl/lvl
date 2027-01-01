@@ -289,6 +289,13 @@ Entity pick(const Registry& registry, Position p, float radius)
   return best;
 }
 
+bool is_off_map(Extents map, Position position, Extent extent)
+{
+  return !(
+    position.x < static_cast<float>(map.width) and position.y < static_cast<float>(map.height) and
+    position.x + extent.width > 0.0F and position.y + extent.height > 0.0F);
+}
+
 Entity pick_region(const Registry& registry, Position p)
 {
   Entity best = kNullEntity;
