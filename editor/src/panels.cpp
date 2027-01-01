@@ -1791,6 +1791,7 @@ void tilesets_panel(App& app)
   if (ImGui::Button("Split tiles..."))
   {
     app.split.open = true;
+    app.sprite_split.chosen = false;
     set_split_mode(app, SplitMode::kGround);
     if (app.selection.count > 0)
     {
@@ -1799,11 +1800,11 @@ void tilesets_panel(App& app)
         report(app, s);
       }
     }
-    ImGui::SetWindowFocus("Split tiles");
+    ImGui::SetWindowFocus("Split ground");
   }
   if (ImGui::IsItemHovered())
   {
-    ImGui::SetTooltip("Opens the Split tiles window, taking the palette selection: cut the flat\n"
+    ImGui::SetTooltip("Opens the Split ground window, taking the palette selection: cut the flat\n"
                       "ground out of these tiles so a game can draw it under its characters");
   }
   ImGui::SameLine();

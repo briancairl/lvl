@@ -1600,6 +1600,52 @@ TEST_F(LevelIo, ASpriteSheetRoundTripsInGftsOwnShape)
   EXPECT_TRUE(pr_b->sprites[back].accumulation_mask.empty());
 }
 
+TEST_F(LevelIo, TheGroundCutOutOfSpritesRoundTrips)
+{
+  project::reset(*pr_a);
+  const std::size_t sheet = project::add_sprite_sheet(*pr_a, "tree");
+  pr_a->sprites[sheet].atlas = "assets/atlases/tree-split.png";
+  FrameGroup sway{.layout = FrameLayout::kGrid, .rect = {0, 0, 32, 48}, .rows = 1, .cols = 4};
+  sway.beneath_x = 8;
+  sway.beneath_y = 96;
+  sway.has_beneath = true;
+  FrameGroup bob{.layout = FrameLayout::kRepeat, .rect = {32, 0, 32, 48}, .offsets_count = 2};
+  bob.beneath_x = 40;
+  bob.beneath_y = 96;
+  bob.has_beneath = true;
+  const FrameOffset offsets[] = {{0, 0}, {0, -2}};
+  const FrameGroup whole{.rect = {0, 48, 32, 48}};
+  ASSERT_NE(set_sequence(pr_a->sprites[sheet], "sway", &sway, 1), kNoSequence);
+  ASSERT_NE(set_sequence(pr_a->sprites[sheet], "bob", &bob, 1, nullptr, 0, offsets, 2), kNoSequence);
+  ASSERT_NE(set_sequence(pr_a->sprites[sheet], "whole", &whole, 1), kNoSequence);
+  const std::string path = temp("tree.sprite.json");
+  ASSERT_TRUE(save_sprite_sheet(path.c_str(), *pr_a, sheet, ctx).ok);
+  // Said only of those that have some
+  const std::string text = read_text(path);
+  const std::size_t first = text.find("\"beneath\"");
+  ASSERT_NE(first, std::string::npos);
+  const std::size_t second = text.find("\"beneath\"", first + 1);
+  ASSERT_NE(second, std::string::npos);
+  EXPECT_EQ(text.find("\"beneath\"", second + 1), std::string::npos);
+
+  project::reset(*pr_b);
+  std::size_t back = project::kNoSpriteSheet;
+  ASSERT_TRUE(load_sprite_sheet(path.c_str(), *pr_b, ctx, back).ok);
+  const SpriteSheet& in = pr_b->sprites[back];
+  SpriteFrame frame;
+  // Laid out as the frames are
+  ASSERT_TRUE(sequence_frame(in, in.sequences[find_sequence(in, "sway")], 2, frame));
+  EXPECT_EQ(frame.beneath, (PixelRect{72, 96, 32, 48}));
+  ASSERT_TRUE(sequence_frame(in, in.sequences[find_sequence(in, "bob")], 1, frame));
+  EXPECT_EQ(frame.beneath, (PixelRect{40, 96, 32, 48}));
+  EXPECT_EQ(frame.offset, (FrameOffset{0, -2}));
+  ASSERT_TRUE(sequence_frame(in, in.sequences[find_sequence(in, "whole")], 0, frame));
+  EXPECT_TRUE(frame.beneath.empty());
+  const std::string again = temp("tree-again.sprite.json");
+  ASSERT_TRUE(save_sprite_sheet(again.c_str(), *pr_b, back, ctx).ok);
+  EXPECT_EQ(read_text(again), text);
+}
+
 TEST_F(LevelIo, OneOfGftsOwnSpriteSheetsReadsUnchanged)
 {
   // Byte for byte one of gft's assets/sprites files: no "format" or "version" key, a "grid" group

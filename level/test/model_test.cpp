@@ -2076,6 +2076,23 @@ TEST_F(LevelModel, ABoxIsTheSamePlaceOnFramesOfDifferentSizes)
   memory::destroy(scratch);
 }
 
+TEST_F(LevelModel, TheGroundOfAFrameGroupGoesAlongWithItsRect)
+{
+  FrameGroup group{
+    .layout = FrameLayout::kGrid, .rect = {16, 32, 8, 8}, .rows = 2, .cols = 3, .beneath_x = 0, .beneath_y = 64};
+  group.has_beneath = true;
+  EXPECT_EQ(frame_lattice(group), (PixelRect{16, 32, 24, 16}));
+  // Nudged, it is still mostly the same picture
+  set_group_rect(group, PixelRect{17, 30, 8, 8});
+  EXPECT_TRUE(group.has_beneath);
+  EXPECT_EQ(group.beneath_x, 1);
+  EXPECT_EQ(group.beneath_y, 62);
+  // Cut from somewhere else, it is another thing, whose ground that is not
+  set_group_rect(group, PixelRect{200, 200, 8, 8});
+  EXPECT_FALSE(group.has_beneath);
+  EXPECT_EQ(group.rect, (PixelRect{200, 200, 8, 8}));
+}
+
 TEST_F(LevelModel, EditingPartOfAGridMovesNoFrameAndJoinsBackUp)
 {
   memory::Arena scratch;
@@ -2091,7 +2108,10 @@ TEST_F(LevelModel, EditingPartOfAGridMovesNoFrameAndJoinsBackUp)
     .cols = 3,
     .start = 1,
     .speeds_first = 0,
-    .speeds_count = 7};
+    .speeds_count = 7,
+    .beneath_x = 100,
+    .beneath_y = 200,
+    .has_beneath = true};
   const float speeds[] = {1, 2, 3, 4, 5, 6, 7};
   const FrameGroup other{
     .layout = FrameLayout::kGrid, .rect = {0, 99, 8, 8}, .rows = 1, .cols = 2, .speeds_first = 0, .speeds_count = 2};
@@ -2121,6 +2141,8 @@ TEST_F(LevelModel, EditingPartOfAGridMovesNoFrameAndJoinsBackUp)
       EXPECT_EQ(now.frame.rect, was[i].rect) << "mask " << mask << " frame " << i;
       EXPECT_EQ(now.frame.speed, was[i].speed) << "mask " << mask << " frame " << i;
       EXPECT_EQ(now.frame.aabb, was[i].aabb);
+      // The ground that was cut out of a frame is that frame's, whatever grid it ends up in
+      EXPECT_EQ(now.frame.beneath, (PixelRect{was[i].rect.x + 90, was[i].rect.y + 180, 8, 12}));
       EXPECT_EQ(now.baseline, pick.has(i, kFrames) ? 5.0F : 0.0F) << "mask " << mask << " frame " << i;
     }
     EXPECT_EQ(facts(sheet, "before", 1).frame.speed, 60.0F);
@@ -2137,6 +2159,7 @@ TEST_F(LevelModel, EditingPartOfAGridMovesNoFrameAndJoinsBackUp)
     {
       EXPECT_EQ(facts(sheet, "it", i).frame.rect, was[i].rect);
       EXPECT_EQ(facts(sheet, "it", i).frame.speed, was[i].speed);
+      EXPECT_EQ(facts(sheet, "it", i).frame.beneath, was[i].beneath);
     }
     // Packed throughout, which is what a file is held to when it is read back
     ASSERT_EQ(validate_sequences(sheet), 0U) << "mask " << mask;

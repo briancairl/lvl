@@ -84,6 +84,8 @@ struct Memory
   memory::Arena split;
   /// The mask being painted for the sprites of a sheet, which has to survive between frames as well
   memory::Arena sprite_mask;
+  /// The ground being painted on the sprites of a sheet, likewise
+  memory::Arena sprite_split;
   /// Decoded sprite atlases, kept between frames while a sheet is being edited (see SpriteAssets)
   memory::Arena sprites;
   /// The project's version history as last read, kept between frames (see VersionWindow)
@@ -320,7 +322,7 @@ struct View
   float canvas_h = 0.0F;
 };
 
-/// How a mask is painted over some art: what the Split tiles and Sprite snow masks windows have in common
+/// How a mask is painted over some art: what the Split ground and Sprite snow masks windows have in common
 struct MaskBrush
 {
   /// Zoom of what is painted on, in screen pixels per pixel of the art
@@ -402,30 +404,66 @@ struct SplitTiles : MaskBrush
 };
 
 /**
- * @brief The Sprite snow masks window: where on the sprites of a sheet snow stays
+ * @brief What is painted over the sprites of a sheet: a byte for each pixel of its atlas, an animation at a time
  *
- * What is held is the whole of the sheet's mask, a byte for each pixel of its atlas, and an animation at a
- * time is painted on. 0 is no snow and 255 all of it, as in the file, so that a sheet with no mask yet is
- * one with 0 all over: an animation nobody has given any snow is left without.
- *
- * The sheet and the animation are held by name, as everything naming one does.
+ * The sheet and the animation are held by name, as everything naming one does. What the bytes mean goes by
+ * <code>mode</code>, as they do for tiles.
  */
-struct SpriteMask : MaskBrush
+struct SpritePaint : MaskBrush
 {
-  bool open = false;
+  explicit SpritePaint(SplitMode painted) : mode{painted} {}
+
+  const SplitMode mode;
   Name sheet;
   Name sequence;
   /// The project and the atlas it was taken from; it is let go of when they are others
   Path root;
   Path atlas;
-  /// The mask the sheet named when it was taken
-  Path mask;
   int width = 0;
   int height = 0;
-  /// <code>width * height</code> bytes in Memory::sprite_mask, or null while no sheet is held
+  /// <code>width * height</code> bytes in an arena of its own, or null while no sheet is held
   std::uint8_t* amounts = nullptr;
   /// What is painted has not been written
   bool modified = false;
+  /// Goes up with everything that is painted
+  std::uint32_t strokes = 0;
+};
+
+/**
+ * @brief The Sprite snow masks window: where on the sprites of a sheet snow stays
+ *
+ * 0 is no snow and 255 all of it, as in the file, so that a sheet with no mask yet is one with 0 all over: an
+ * animation nobody has given any snow is left without. The bytes are in Memory::sprite_mask.
+ */
+struct SpriteMask : SpritePaint
+{
+  SpriteMask() : SpritePaint{SplitMode::kAccumulation} {}
+
+  bool open = false;
+  /// The mask the sheet named when it was taken
+  Path mask;
+};
+
+/**
+ * @brief The split tool working on the sprites of a sheet rather than on tiles
+ *
+ * 1 is ground, which is cut out of every sequence drawn from that pixel (level/sprite_ground.hpp). The bytes are in
+ * Memory::sprite_split.
+ */
+struct SpriteSplit : SpritePaint
+{
+  SpriteSplit() : SpritePaint{SplitMode::kGround} {}
+
+  /// The Split ground window is on sprites
+  bool chosen = false;
+  /// What a split would come to, and after how many strokes and for how many frame groups it was worked out
+  bool planned = false;
+  std::uint32_t planned_strokes = 0;
+  std::size_t planned_groups = 0;
+  Status status = Status::okay();
+  std::size_t groups = 0;
+  std::size_t sequences = 0;
+  int atlas_height = 0;
 };
 
 /**
@@ -495,6 +533,10 @@ struct ObjectLook
   /// Half its size, in world pixels, and the ground it stands on; meaningful only if <code>sized</code>
   ImVec2 half;
   GroundBox ground;
+  /// The ground that was cut out of it has a picture of its own, and its corners in the texture, flipped alike
+  bool has_beneath = false;
+  ImVec2 beneath0;
+  ImVec2 beneath1;
   /// How far from where it stands it is drawn, in world pixels, which moves nothing else of it
   ImVec2 offset;
   bool sized = false;
@@ -1492,6 +1534,7 @@ struct App
   /// The Sprite sheets window, and the atlases it has decoded
   SpriteWindow sprite;
   SpriteMask sprite_mask;
+  SpriteSplit sprite_split;
   BoxWindow box;
   std::array<SpriteAtlas, kResidentSpriteAtlases> sprite_atlases = {};
   /// The Object animations window
@@ -1699,6 +1742,7 @@ struct App
   /// What the scripted session noted before the split, to check the atlas and the tileset grew
   std::size_t smoke_tiles_before = 0;
   int smoke_atlas_height = 0;
+  Path smoke_sprite_atlas;
   std::size_t smoke_split_opaque = 0;
   /// The tile layer the scripted session made a ground layer from
   std::size_t smoke_ground_source = 0;

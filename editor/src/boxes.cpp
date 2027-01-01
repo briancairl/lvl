@@ -136,19 +136,16 @@ void draw_sprite(App& app, ImDrawList* draw, std::size_t sheet, const SpriteFram
     draw->AddRect(p0, p1, IM_COL32(120, 120, 130, 90));
     return;
   }
-  const float w = static_cast<float>(texture->width);
-  const float h = static_cast<float>(texture->height);
-  ImVec2 uv0{static_cast<float>(frame.rect.x) / w, static_cast<float>(frame.rect.y) / h};
-  ImVec2 uv1{static_cast<float>(frame.rect.x + frame.rect.w) / w, static_cast<float>(frame.rect.y + frame.rect.h) / h};
-  if (frame.flip_x)
+  for (const PixelRect& part : {frame.beneath, frame.rect})
   {
-    std::swap(uv0.x, uv1.x);
+    if (!part.empty())
+    {
+      ImVec2 uv0;
+      ImVec2 uv1;
+      texture_corners(part, frame.flip_x, frame.flip_y, texture->width, texture->height, uv0, uv1);
+      draw->AddImage(texture_id(*texture), p0, p1, uv0, uv1, faded(IM_COL32_WHITE, a));
+    }
   }
-  if (frame.flip_y)
-  {
-    std::swap(uv0.y, uv1.y);
-  }
-  draw->AddImage(texture_id(*texture), p0, p1, uv0, uv1, faded(IM_COL32_WHITE, a));
 }
 
 /// Where a frame's fields are on the screen, given where its centre is and the size of its pixels

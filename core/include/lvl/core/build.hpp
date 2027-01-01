@@ -17,6 +17,11 @@ namespace lvl
  * rather than beside the other objects, because the block is positional and putting them where they
  * belong by kind would move every byte after them -- so a 0.4 file simply has none.
  *
+ * 0.27 lets the ground be cut out of sprites as it is out of tiles: a frame group of a sheet may say where on the
+ * atlas its ground is, in an optional "beneath" key. Sheets are only ever JSON, so no level file and no binary block
+ * changed. The version is what keeps an older editor, which would write a sheet back without that key and so leave
+ * its sprites with no ground, from opening such a project.
+ *
  * 0.26 lets what an animation set plays be something else in one season or another: an optional "seasons" key of
  * the set's own file, left out where none differs. Sets are only ever JSON, so no level file and no binary block
  * changed. The version is what keeps an older editor, which would write a set back without that key, from opening
@@ -144,7 +149,7 @@ namespace lvl
  * happening quietly. Every 0.1 file still loads: it carries them, as they all did.
  */
 inline constexpr int kVersionMajor = 0;
-inline constexpr int kVersionMinor = 26;
+inline constexpr int kVersionMinor = 27;
 inline constexpr int kVersionPatch = 0;
 
 /// Packed version number: <code>major * 10000 + minor * 100 + patch</code>

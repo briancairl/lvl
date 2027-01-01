@@ -147,6 +147,16 @@ struct FrameGroup
   /// One offset per frame, spanning <code>SpriteSheet::offsets</code> (kRepeat only, which has at least one)
   std::uint32_t offsets_first = 0;
   std::uint32_t offsets_count = 0;
+  /**
+   * @brief Where on the atlas the ground that was cut out of these frames is (sprite_ground.hpp)
+   *
+   * The corner of frame 0's, which is as big as the frame; those of the others step from it as the frames do
+   * from <code>rect</code>. A game draws it beneath its objects and the frame among them, so it is to a sprite
+   * what <code>TileInfo::beneath_tile</code> is to a tile. Only if <code>has_beneath</code>.
+   */
+  int beneath_x = 0;
+  int beneath_y = 0;
+  bool has_beneath = false;
 };
 
 /// A named run of frames; its groups are <code>count</code> entries of the sheet's <code>groups</code>
@@ -244,6 +254,18 @@ bool migrate_sprite_sheet(SpriteSheet& sheet);
  */
 [[nodiscard]] PixelRect lattice_frame(const PixelRect& area, int rows, int cols, int atlas_width, int atlas_height);
 
+/// The part of the atlas that <code>group</code> is cut from: from <code>rect</code>'s corner to the furthest edges of
+/// the frames it yields, or empty if it yields none
+[[nodiscard]] PixelRect frame_lattice(const FrameGroup& group);
+
+/**
+ * @brief Cuts the frames of <code>group</code> from <code>rect</code> on instead
+ *
+ * The ground that was cut out of them goes along for as long as they are still cut from some of where they
+ * were, and is let go of once they are not, as it is then the ground of something else.
+ */
+void set_group_rect(FrameGroup& group, const PixelRect& rect);
+
 /// How many frames <code>group</code> yields (gft's getFrameCount)
 [[nodiscard]] std::size_t frame_count(const FrameGroup& group);
 
@@ -257,6 +279,8 @@ struct SpriteFrame
   float speed = 0.0F;
   /// Where it is drawn from where its object stands; zero for all but a repeated frame
   FrameOffset offset;
+  /// Where its ground is, which is drawn beneath everything that stands; empty where none was cut out of it
+  PixelRect beneath;
   /// The group it came from, for the editor's "which group is this frame?"
   std::uint32_t group = 0;
 };

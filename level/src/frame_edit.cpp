@@ -51,6 +51,14 @@ struct Pieces
   memory::Vector<FrameOffset> offsets;
 };
 
+/// Whether the ground cut out of the frames of <code>a</code> and of <code>b</code> is as far from them in both
+bool same_ground(const FrameGroup& a, const FrameGroup& b)
+{
+  return a.has_beneath == b.has_beneath and
+    (!a.has_beneath or
+     (a.beneath_x - a.rect.x == b.beneath_x - b.rect.x and a.beneath_y - a.rect.y == b.beneath_y - b.rect.y));
+}
+
 /// Joins <code>b</code> onto <code>a</code> when the two are one lattice cut in half, or one frame repeated;
 /// <code>b</code>'s speeds and offsets must follow <code>a</code>'s
 bool join(FrameGroup& a, const FrameGroup& b)
@@ -65,7 +73,7 @@ bool join(FrameGroup& a, const FrameGroup& b)
   if (
     a.rect.w != b.rect.w or a.rect.h != b.rect.h or a.aabb != b.aabb or a.flip_x != b.flip_x or a.flip_y != b.flip_y or
     a.has_speed != b.has_speed or a.speed != b.speed or a.has_sorting != b.has_sorting or
-    !same_sorting(effective_sorting(a), effective_sorting(b)))
+    !same_sorting(effective_sorting(a), effective_sorting(b)) or !same_ground(a, b))
   {
     return false;
   }
@@ -144,6 +152,8 @@ void push_run(Pieces& out, const SpriteSheet& sheet, const FrameGroup& grid, std
     piece.stop = 0;
     piece.rect.x += grid.rect.w * static_cast<int>(column);
     piece.rect.y += grid.rect.h * static_cast<int>(flat / cols);
+    piece.beneath_x += piece.rect.x - grid.rect.x;
+    piece.beneath_y += piece.rect.y - grid.rect.y;
     const std::size_t taken = static_cast<std::size_t>(piece.rows) * piece.cols;
     // A list of speeds may be shorter than the frames it is for
     const std::size_t from = std::min<std::size_t>(first, grid.speeds_count);
