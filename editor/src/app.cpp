@@ -8721,14 +8721,45 @@ void smoke(App& app)
   case 293:
     select_element(app, app.song.song.element_count - 1 - 2 * static_cast<std::size_t>(step - 290));
     break;
-  case 294:
+  case 294: {
+    // All that goes to the speaker, through both of the effects on pitch
+    sound::Song& song = app.song.song;
+    const std::size_t vibrato = sound::add_element(song, sound::ElementType::kVibrato);
+    const std::size_t pitch = sound::add_element(song, sound::ElementType::kPitch);
+    constexpr std::size_t kSpeaker = 2;
+    bool wired = pitch != sound::kNoElement and sound::connect(song, vibrato, pitch).ok();
+    for (std::size_t e = 0; e < vibrato and wired; ++e)
+    {
+      wired = !sound::disconnect(song, e, kSpeaker) or sound::connect(song, e, vibrato).ok();
+    }
+    if (!wired or !sound::connect(song, pitch, kSpeaker).ok())
+    {
+      report(app, Status::error("the effects on pitch could not be wired in before the speaker"));
+      break;
+    }
+    song.elements[pitch].params[sound::pitch::kShape] = sound::pitch::kRandom;
+    follow_signal(app, pitch, sound::pitch::kShift, sound::GameSignal::kCold);
+    song_changed(app, "Add effects");
+    select_element(app, vibrato);
     break;
+  }
   case 295:
+    select_element(app, app.song.song.element_count - 1);
+    toggle_song(app);
+    break;
+  case 296:
+    if (const float peak = smoke_listen(app); peak < 0.01F)
+    {
+      report(app, Status::error("through vibrato and pitch modulation the song is only as loud as %.3f", peak));
+    }
+    toggle_song(app);
+    break;
+  case 297:
     // The Songs window would be over the map
     app.song.open = false;
     ImGui::SetWindowFocus("Viewport");
     break;
-  case 296: {
+  case 298: {
     // With the Select tool a right click offers the others: those that suit the selected layer
     level::Level& lv = *app.level;
     app.tool = Tool::kSelect;
@@ -8760,10 +8791,10 @@ void smoke(App& app)
     smoke_right_click_map(app);
     break;
   }
-  case 297:
+  case 299:
     // A frame for the menu to find its size
     break;
-  case 298: {
+  case 300: {
     const ImGuiContext& g = *ImGui::GetCurrentContext();
     const ImGuiWindow* const menu = g.OpenPopupStack.empty() ? nullptr : g.OpenPopupStack.back().Window;
     const ImVec2 at{app.view.canvas_x + app.view.canvas_w * 0.5F, app.view.canvas_y + app.view.canvas_h * 0.5F};
@@ -8785,14 +8816,14 @@ void smoke(App& app)
     ImGui::GetIO().AddKeyEvent(ImGuiKey_Enter, false);
     break;
   }
-  case 299:
-  case 300:
   case 301:
   case 302:
   case 303:
+  case 304:
+  case 305:
     // Each press and release takes a frame
     break;
-  case 304:
+  case 306:
     if (app.tool != Tool::kPaint or ImGui::IsPopupOpen(0U, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel))
     {
       report(app, Status::error("choosing Paint in the menu of tools did not take it up and close the menu"));

@@ -822,6 +822,22 @@ void element_list(App& app)
     constexpr std::array kHelp{"How big the room is", "How much its walls soften", "How much of it is the room"};
     return kHelp[param];
   }
+  case ElementType::kVibrato: {
+    constexpr std::array kHelp{
+      "How many times a second it goes up and down",
+      "Semitones it goes either way",
+      "How much of it is that, and not the sound as it was. Half of each is a chorus."};
+    return kHelp[param];
+  }
+  case ElementType::kPitch: {
+    constexpr std::array kHelp{
+      "Semitones it is higher or lower by, all the time",
+      "Semitones it goes up and down from there. 0 is only the shift.",
+      "Beats it takes to go up and down once, or until the next at random",
+      "The way it goes up and down",
+      "How much of it is that, and not the sound as it was. Half of each is a harmony."};
+    return kHelp[param];
+  }
   case ElementType::kSpeaker: {
     constexpr std::array kHelp{"Left or right", "How loud"};
     return kHelp[param];
@@ -976,6 +992,12 @@ void element_fields(App& app)
       int order = static_cast<int>(value);
       changed = ImGui::Combo(label.c_str(), &order, "Up\0Down\0Up and down\0Random\0");
       value = static_cast<float>(order);
+    }
+    else if (element.type == ElementType::kPitch and i == sound::pitch::kShape)
+    {
+      int shape = static_cast<int>(value);
+      changed = ImGui::Combo(label.c_str(), &shape, "Sine\0Triangle\0Rise\0Fall\0Square\0Random\0");
+      value = static_cast<float>(shape);
     }
     else
     {

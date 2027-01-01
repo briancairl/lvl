@@ -12,7 +12,7 @@ go in the slots that hold recorded audio today, and recorded audio keeps working
 
 | | Has | Lacks |
 |---|---|---|
-| lvl-sound | A graph of elements (sequencer, piano roll, drums, oscillator, soundfont, delay, reverb, speaker), scenes, MIDI, soundfonts, a JSON format | Sound output, signals from the game, anything to edit a song with. |
+| lvl-sound | A graph of elements (sequencer, piano roll, drums, oscillator, soundfont, delay, reverb, vibrato, pitch modulation, speaker), scenes, MIDI, soundfonts, a JSON format | Sound output, signals from the game, anything to edit a song with. |
 | gft | Ambient tracks by region, season and day/night; weather tracks; sounds by material and event; reverb and delay per region | Anything generated. Each track runs its own reverb and delay, at 11 kHz. |
 | lvl | Every slot that names an audio file | Any sound output: it cannot even play the files it assigns. |
 
