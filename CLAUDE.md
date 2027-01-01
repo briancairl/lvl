@@ -2018,7 +2018,8 @@ plays once** (`Song::one_shot`): it has a length and up to eight variants, and i
 - **An undo step is a whole song** (`audio::History`), made once the mouse is let go of (`song_changed` marks it, and
   `songs_window` commits it), so that a drag is one. They are packed into what `songs` has left, and the oldest go.
 - **A drag is done afresh to the notes as they were when it began** (`PianoRoll::before`), so snapping never adds up.
-  Notes past the end of a clip are kept, and not played.
+  Notes past the end of a clip are kept, and not played. "Fit to notes" has it end where the last of all its notes
+  does, at the next line of the grid (`audio::length_of_notes`).
 
 **A song can follow the game**, which tells it seven things in every frame, each from 0 to 1 (`sound::GameSignal`:
 daylight, rain, wind, cold, season, speed and danger). They are lvl-sound's names, and what each is measured from is
@@ -2901,7 +2902,7 @@ one check to mark required:
 - `//audio`: a song saved and read back, by its ending and with every kind of element; a file that is none, or bigger
   than there is room for, refused; a MIDI file made into a song; undo steps, the oldest dropped when there is no more
   room, and "saved" following along through undoing; notes moved, stretched, put on the grid and picked in a box, none
-  leaving the keyboard or the clip; elements laid out, renamed and told to be heard or not; a note tried out with all that the song does by itself left out; a soundfont of plain tones
+  leaving the keyboard or the clip; a clip as long as its notes; elements laid out, renamed and told to be heard or not; a note tried out with all that the song does by itself left out; a soundfont of plain tones
   trimmed to some of its instruments, which sound as they did, and a damaged one refused; and the output: a song heard,
   changed and moved about in while it plays, going by what it is told of a game (told before or
   while it plays, kept when the song is changed, and nothing of it heard beside it), recordings of each format, a MIDI file, variants, and the whole of it with
@@ -3112,7 +3113,7 @@ a layer written to the project's artifacts folder as a PNG; an atlas chosen from
   a right click on the map going back to Select from Paint, deleting a path node and keeping the Node tool where it is
   on one, and changing nothing in the middle of a drag, all by real mouse events (steps 203-212);
   a song written by real mouse and key events (a note drawn, heard, moved, shortened and repeated, undone without the
-  level's undo, played, changed while it plays, and saved into the project), an effect wired in on the canvas, the
+  level's undo, played, changed while it plays, its clip fitted to its note, and saved into the project), an effect wired in on the canvas, the
   unsaved-song prompt answered with Enter and going on to the new sound, that sound given to a material and played from
   there, a song made of a MIDI file, a soundfont that is not there reported, the window drawn under a job, steps of the
   drums dragged over, and a soundfont copied into the project, played, and exported with only what is used (steps

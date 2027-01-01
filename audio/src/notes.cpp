@@ -186,4 +186,15 @@ TickRange range_of_picked(std::span<const PickedNote> notes, std::int32_t step)
   return {snap_down(out.from, step), snap_down(out.to + step - 1, step)};
 }
 
+std::int32_t length_of_notes(std::span<const sound::Note> notes, std::int32_t step)
+{
+  std::int32_t end = 0;
+  for (const sound::Note& n : notes)
+  {
+    end = std::max(end, n.start + n.length);
+  }
+  step = std::max(1, step);
+  return std::min(snap_down(end + step - 1, step), sound::kMaxTicks);
+}
+
 }  // namespace lvl::audio

@@ -344,6 +344,18 @@ TEST_F(SongTest, FindsAndPicksAndTakesOutNotes)
   EXPECT_EQ(range_of_picked(all, 480).to, 960);
 }
 
+TEST_F(SongTest, AClipIsAsLongAsItsNotesInWholeSteps)
+{
+  EXPECT_EQ(length_of_notes({}, 480), 0);
+  // The one that starts last is not the one that ends last
+  const std::array<sound::Note, 3> notes{Note{0, 1000, 60, 100}, Note{240, 480, 64, 100}, Note{960, 10, 62, 100}};
+  EXPECT_EQ(length_of_notes(notes, 480), 1440);
+  EXPECT_EQ(length_of_notes(notes, 120), 1080);
+  EXPECT_EQ(length_of_notes(notes, 1), 1000);
+  // One that ends on the grid gets nothing after it
+  EXPECT_EQ(length_of_notes(std::span{notes}.subspan(1, 1), 240), 720);
+}
+
 TEST_F(SongTest, ChangesNothingWhenThereIsNoRoomForTheNotes)
 {
   set({{0, 480, 60, 100}}, 1);
