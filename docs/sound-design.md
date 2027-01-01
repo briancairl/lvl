@@ -1,8 +1,8 @@
 # Generated sound for gft, composed in lvl
 
-Status, 2026-12-31: phases 1 to 4 are done. The engine is [lvl-sound](https://github.com/briancairl/lvl-sound), gft
-plays what it makes wherever a recording can be named and tells it what is happening there, and lvl has the editor for it. Phase 5 is not
-begun.
+Status, 2027-01-01: all five phases are done. The engine is [lvl-sound](https://github.com/briancairl/lvl-sound), which
+also reads recordings and opens the sound device. gft plays everything there is to hear through one mixer, what is
+composed wherever a recording can be named, and tells songs what is happening there. lvl has the editor for them.
 How the editor's part works is in `CLAUDE.md`, under "Songs and sounds".
 
 **Goal.** One sound engine, used by lvl to compose and by gft to play. Songs, MIDI files and designed sounds
@@ -69,7 +69,7 @@ pinned commit. It knows nothing of ImGui, SFML, levels or the game.
 
 | | Licence | Verdict |
 |---|---|---|
-| TinySoundFont | MIT | One header, replaceable allocator, reads SF2, and SF3 with stb_vorbis (which gft's web build already uses) |
+| TinySoundFont | MIT | One header, replaceable allocator, reads SF2, and SF3 with stb_vorbis |
 | FluidSynth | LGPL-2.1 | Most complete, but has to stay replaceable by the user: awkward for a static or wasm build |
 | FluidLite | LGPL-2.1 reported; GitHub cannot identify it | Same concern |
 | sfizz | BSD-2-Clause | Good, but for SFZ rather than SF2 |
@@ -78,8 +78,9 @@ What to know about it:
 
 - **No modulators, and no reverb or chorus sends.** Some fonts will sound plainer than in FluidSynth. Our own reverb
   covers part of that.
-- **Samples are expanded to 32-bit floats**, twice their size in an SF2. gft's whole arena is 16 MiB, so a full General
-  MIDI bank will not fit. lvl should export a font holding only the instruments that the songs use.
+- **It expands samples to 32-bit floats**, twice their size in an SF2 and four times while loading. Ours is patched to
+  play them from the file, so one takes no more than its own size. That is still much for a game, hence lvl exports a
+  font holding only the instruments that the songs use.
 - It allocates voices and channels on first use. Setting the voice limit and touching all 16 channels at load avoids
   that.
 - The project refuses AI-written contributions, so any fix we make stays a local patch.
@@ -89,8 +90,8 @@ of every sample. FluidR3 is reported as MIT, second-hand. Check either before sh
 
 ### Output
 
-**miniaudio** (public domain or MIT-0) in lvl, which has no sound output now. It covers Linux and the browser. gft
-keeps SFML until the last phase.
+**miniaudio** (public domain or MIT-0), for lvl and gft alike. It covers Linux and the browser, and reads recordings. It
+is in lvl-sound's `//playback`, apart from the engine, which needs none of it.
 
 ## Dynamic music
 
@@ -126,9 +127,10 @@ Each is useful by itself and gets its own pull request.
    a core of an i7-12700K, and 0.7% to 3.1% as WebAssembly. Not yet measured with a real soundfont, which costs more.
 2. **gft slots** (done): `.mid`, songs and sounds in the existing slots, natively and in the browser.
 3. **lvl editor** (done): sound output, play buttons, the Songs window, MIDI import, soundfont trimming. The game
-   names its soundfont in its own `root.json`, so a trimmed one still has to be put there by hand.
+   plays with the project's soundfont, and a trimmed one is used in its place by naming it in the game's own config.
 4. **Dynamics** (done): signals, modulation, scene rules and generators. How hard the game says that it rains, blows or
    is dangerous was chosen by reading its numbers, and is to be tuned by ear once there is a song to do it with. Sounds
    follow nothing, as the game renders them once.
-5. **Unify**: move recorded tracks and sounds onto the same mixer, with one full-rate reverb and delay for the region
-   instead of one per track. Last, because it touches sound that works today, and distance falloff has to match.
+5. **Unify** (done): recorded tracks and sounds go through the same mixer, with one full-rate reverb and delay for where
+   the player is instead of one per track. How loud a sound is from where is OpenAL's own rule, worked out from what was
+   measured of it. The reverb decays as it did, and now has the highs that running at 11 kHz took away.
