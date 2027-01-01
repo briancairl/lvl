@@ -103,6 +103,18 @@ const Texture* cached_texture(App& app, const Path& atlas, const Path& mask)
   return free_slot->failed ? nullptr : &free_slot->texture;
 }
 
+/// What of a frame stands on the ground, from its middle: its collision box, or all of it where that is empty
+GroundBox ground_of(const SpriteFrame& frame)
+{
+  // The box is from the frame's corner in the file and from its middle in the game, which does not scale it
+  const PixelRect& box = frame.aabb.empty() ? frame.rect : frame.aabb;
+  return GroundBox{
+    static_cast<float>((frame.aabb.empty() ? 0 : box.x) - frame.rect.w / 2),
+    static_cast<float>((frame.aabb.empty() ? 0 : box.y) - frame.rect.h / 2),
+    static_cast<float>(box.w),
+    static_cast<float>(box.h)};
+}
+
 /// Works out what <code>look_of</code> keeps
 void find_look(App& app, const GameObject& object, ObjectLook& out)
 {
@@ -110,7 +122,7 @@ void find_look(App& app, const GameObject& object, ObjectLook& out)
   out.well_formed = known_type(object.kind, object.type.view()) and
     (object.animations.empty() or object.animations.view().find('/') != std::string_view::npos or
      project::find_animation_set(pr, object.animations.view()) != project::kNoAnimationSet);
-  const project::RestSprite rest = project::rest_sprite(pr, object);
+  const project::RestSprite rest = project::rest_sprite(pr, object, view_season(app));
   if (!rest.found())
   {
     return;
@@ -126,13 +138,19 @@ void find_look(App& app, const GameObject& object, ObjectLook& out)
     static_cast<float>(frame.rect.w) * 0.5F * rest.entry.frame_scaling,
     static_cast<float>(frame.rect.h) * 0.5F * rest.entry.frame_scaling};
   out.offset = ImVec2{frame.offset.x * rest.entry.frame_scaling, frame.offset.y * rest.entry.frame_scaling};
-  // The box is from the frame's corner in the file and from its middle in the game, which does not scale it
-  const PixelRect& box = frame.aabb.empty() ? frame.rect : frame.aabb;
-  out.ground = GroundBox{
-    static_cast<float>((frame.aabb.empty() ? 0 : box.x) - frame.rect.w / 2),
-    static_cast<float>((frame.aabb.empty() ? 0 : box.y) - frame.rect.h / 2),
-    static_cast<float>(box.w),
-    static_cast<float>(box.h)};
+  // The ground is what it stands on all year: what is scattered around it is there in every season, and is not to
+  // depend on the one being looked at
+  SpriteFrame standing = frame;
+  if (const project::RestSprite all_year = project::rest_sprite(pr, object); all_year.found())
+  {
+    const SpriteSheet& of = pr.sprites[all_year.sequence.sheet];
+    if (SpriteFrame first;
+        sequence_frame(of, of.sequences[all_year.sequence.sequence], 0, first) and !first.rect.empty())
+    {
+      standing = first;
+    }
+  }
+  out.ground = ground_of(standing);
   out.texture = sprite_texture(app, sheet.atlas);
   if (out.texture == nullptr)
   {
@@ -253,10 +271,12 @@ const ObjectLook& look_of(App& app, const GameObject& object)
   // Good for a frame: a sheet or a set edited since shows in the next one
   const int frame = ImGui::GetFrameCount();
   if (
-    entry.frame != frame or entry.kind != object.kind or entry.type != object.type.c_str() or
-    entry.animations != object.animations.c_str() or entry.action != object.action.c_str())
+    entry.frame != frame or entry.season != app.view.season or entry.kind != object.kind or
+    entry.type != object.type.c_str() or entry.animations != object.animations.c_str() or
+    entry.action != object.action.c_str())
   {
     entry.frame = frame;
+    entry.season = app.view.season;
     entry.kind = object.kind;
     entry.type = object.type.c_str();
     entry.animations = object.animations.c_str();

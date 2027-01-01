@@ -1571,6 +1571,26 @@ build has no row for is kept exactly as the file had it and listed under **Other
 rather than dropped. A gft that gains an action still round-trips through an lvl that has not heard
 of it.
 
+**What is played can be something else in one season or another**, as a tile's art can (`AnimationBinding::season`,
+a season's name, empty for all year). It goes for objects, by action and direction, and for statics, by state.
+In the file it is an optional `"seasons"` beside `"animations"`, holding for each season what that holds for all:
+
+```json
+{"preview": "oak", "animations": {"Active": "oak"}, "seasons": {"winter": {"Active": "oak_bare"}}}
+```
+
+- **What a season says nothing of is as it is all year** (`binding_in_season`), so only what differs is said. An
+  entry that names no sequence says nothing. `find_binding` is the exact one, for editing. The `preview` is the
+  same all year, and the key is left out where no season differs.
+- **A season is named**, as a region's weather names it. One the project does not have is kept, and listed under
+  "Other". gft has four seasons and goes by their names in any case, with "autumn" as its fall; it drops others.
+- gft reads the key as of its own change for this. One from before ignores it, and plays what is for all year.
+- **The Season combo** (`animation_season_combo`, `AnimationWindow::season`) says which season is being edited, in
+  the Object animations window and in a static's properties alike. What is dim there is as it is all year, and
+  choosing "(as all year)" goes back to that. The stem fill and "In every state" are for the season chosen.
+- **The map shows the season it is being viewed in** (`look_of`), as it does the tiles. The ground an object stands on
+  is the one it has all year (`ground_of`), so what is scattered does not depend on what was being looked at.
+
 **The manifest names the files**, `"sprites"` and `"animations"`, exactly as it names the tilesets'
 and rule sets' -- so a project is still a folder of files a person can read, per-sheet diffs stay
 small, and `project.json` stays a few kilobytes of names. `Project::sprite_files`/`animation_files`
@@ -1716,7 +1736,8 @@ as a tree does when shaken, and a `Chest` opens a menu to take from and put in, 
 `Inactive`, which is shut (`starting_action`). In any other they stay for good, which the properties say.
 
 **Its picture is the first frame of what it does standing still** (`project::rest_sprite`: gft's Idle
-facing Down for an object, and for a static the state it starts in, Active unless it says), through `level::sequence_frame` like every other
+facing Down for an object, and for a static the state it starts in, Active unless it says, either in the season
+asked for), through `level::sequence_frame` like every other
 consumer of a sheet, and centred on the position as gft draws it. Atlases are decoded as they are
 first drawn (`App::sprite_textures`). One with nothing to show is drawn as a plain marker.
 
@@ -1742,7 +1763,8 @@ In the editor:
   a checkbox for the ones that may be absent, and the **equipment tree**, which for a static is its items.
 
 **A static's animations are edited where it is**: its properties list the five activity states with a
-sequence each, since that is all a static's set says, and "All" plays one in every state, as scenery does.
+sequence each, since that is all a static's set says, and "All" plays one in every state, as scenery does. Each
+season can have its own.
 "New..." gives an object a set of its own, of the kind it plays, and a copy of the one it had shared.
 
 **A static may have floating text** (`GameObject::description`, `"description"` in the file as gft has it): the box
@@ -2670,7 +2692,10 @@ one check to mark required:
   a row), one of gft's own sheets reading unchanged, sequences spanning one packed frame table
   (removed with the table and the speeds compacted, and ones that do not pack it all dropped), an
   animation set round-tripping with a bare-string entry beside a full one and **keeping an action
-  lvl does not know**, a static set told from an object's by its own keys and still written static,
+  lvl does not know**, one round-tripping with what it plays in a season (the season's own beating what is for all
+  year in that season alone, one that names nothing saying nothing, no key where no season differs, a set told to
+  be a static's by its seasons where it has nothing for all year, and a season with no name or no animations
+  refused), a static set told from an object's by its own keys and still written static,
   a file that is neither kind refused, a binding keyed on its action and direction by name, and the
   action vocabulary matching gft's; a sheet carrying the `version` key lvl adds (really present in
   the file it writes), one of gft's own sheets having none and being read as version 0 and stamped
@@ -2774,7 +2799,7 @@ one check to mark required:
   them, and a binary level from before them still reads.
 - `//project:game_objects_test`: names unique among a kind, the equipment tree (no cycles, one carrier
   each, slots ordered and limited by type and bonus), renaming and removing followed through, what
-  `check_game_object` reports (floating text the game has no letters for among it), the resting sprite, gft's own config read and written back with
+  `check_game_object` reports (floating text the game has no letters for among it), the resting sprite (in a season with its own and in one without), gft's own config read and written back with
   nothing lost, a wrong file leaving the project alone, a project with none gaining no file, many removed
   at once with the index still right, statics holding things (four, never a character, copied and removed as
   equipment is, and read and written as `"items"`), a light's flicker written only where there is one, and a forest of
@@ -3037,7 +3062,9 @@ a layer written to the project's artifacts folder as a PNG; an atlas chosen from
   staying open, floating text given to one shown as it is typed, noticed where the game could not draw it and read
   back as written, the static scattered (every copy filed and in the open level, a second run putting the same
   copies in the place of the first, all of them read back from the file as written) and their folder
-  deleted without touching the rest (steps 120-124);
+  deleted without touching the rest, and a static given something else to play in one season, seen on the map in that
+  season alone and standing on the same ground, with both windows drawn for that season and it read back from the
+  set's file (steps 120-125);
   three like animations of different lengths, cut differently and on two sheets,
   ticked by their name, given one box and one baseline by the window's own drags, the last frame of
   each edited alone, frames picked by number, all of it read back from the sheet's file, and the grid

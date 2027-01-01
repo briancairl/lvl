@@ -516,6 +516,7 @@ struct LookCache
     const char* animations = nullptr;
     const char* action = nullptr;
     ObjectLook look;
+    std::size_t season = 0;
     int frame = -1;
     level::GameObjectKind kind = level::GameObjectKind::kObject;
   };
@@ -747,6 +748,8 @@ struct AnimationWindow
   /// Selected cell, as indices into kActionNames/kActivityNames and kDirectionNames
   std::size_t action = 0;
   std::size_t direction = 0;
+  /// The season whose animations are shown and edited, in an object's properties too; empty for all year
+  Name season;
   /// Play the selected cell's sequence rather than showing its first frame
   bool playing = false;
   float fps = 12.0F;

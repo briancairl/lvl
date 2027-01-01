@@ -45,7 +45,7 @@ inline constexpr std::size_t kMaxFrameSpeeds = 4096;
 /// Most offsets one sheet may hold, across all of its repeated frames
 inline constexpr std::size_t kMaxFrameOffsets = 4096;
 /// Most bindings one animation set may hold (120 is the whole action x direction grid)
-inline constexpr std::size_t kMaxAnimationBindings = 256;
+inline constexpr std::size_t kMaxAnimationBindings = 1024;
 
 /// A pixel rectangle of an atlas: a frame's <code>rect</code>, or its <code>aabb</code>
 struct PixelRect
@@ -439,12 +439,16 @@ struct AnimationEntry
  * what makes a file lossless: one naming an action this build of lvl does not know is kept and
  * shown rather than dropped on the next save. An empty <code>direction</code> is an activity
  * binding (a static object's).
+ *
+ * An empty <code>season</code> is what it plays all year, and one naming a season is what it plays
+ * instead during that one. Seasons are matched by name, as a tile's variants are.
  */
 struct AnimationBinding
 {
   Name action;
   Name direction;
   AnimationEntry entry;
+  Name season = {};
 };
 
 /// Which vocabulary an animation set's bindings are keyed on
@@ -478,19 +482,49 @@ using AnimationSets = memory::Vector<AnimationSet>;
 
 inline constexpr std::size_t kNoBinding = static_cast<std::size_t>(-1);
 
-/// Index of the binding for <code>action</code> facing <code>direction</code>, or <code>kNoBinding</code>
-[[nodiscard]] std::size_t find_binding(const AnimationSet& set, std::string_view action, std::string_view direction);
+/**
+ * @brief Index of the binding for <code>action</code> facing <code>direction</code>, or <code>kNoBinding</code>
+ *
+ * The one of exactly <code>season</code>, which is the one for all year when that is empty. What is
+ * played during a season is <code>binding_in_season</code>.
+ */
+[[nodiscard]] std::size_t find_binding(
+  const AnimationSet& set,
+  std::string_view action,
+  std::string_view direction,
+  std::string_view season = {});
 
 /**
- * @brief Binds <code>entry</code> to <code>action</code> facing <code>direction</code>
+ * @brief Index of the binding played during <code>season</code>, or <code>kNoBinding</code>
+ *
+ * The season's own where it has one that names a sequence, and otherwise the one for all year: a
+ * season only has to say what is different about it.
+ */
+[[nodiscard]] std::size_t binding_in_season(
+  const AnimationSet& set,
+  std::string_view action,
+  std::string_view direction,
+  std::string_view season);
+
+/**
+ * @brief Binds <code>entry</code> to <code>action</code> facing <code>direction</code>, during <code>season</code>
  *
  * Replaces the binding of that cell, or adds one. False when the action is unnamed or the set is
  * full.
  */
-bool set_binding(AnimationSet& set, std::string_view action, std::string_view direction, const AnimationEntry& entry);
+bool set_binding(
+  AnimationSet& set,
+  std::string_view action,
+  std::string_view direction,
+  const AnimationEntry& entry,
+  std::string_view season = {});
 
 /// Removes the binding of that cell, if there is one
-void clear_binding(AnimationSet& set, std::string_view action, std::string_view direction);
+void clear_binding(
+  AnimationSet& set,
+  std::string_view action,
+  std::string_view direction,
+  std::string_view season = {});
 
 /// True when the binding's action (and direction) are ones this build of lvl knows
 [[nodiscard]] bool known_binding(const AnimationSet& set, const AnimationBinding& binding);

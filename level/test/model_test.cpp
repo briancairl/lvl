@@ -2453,6 +2453,33 @@ TEST_F(LevelModel, ABindingIsKeyedOnItsActionAndDirectionByName)
   EXPECT_NE(find_binding(set, "Move", "Up"), kNoBinding);
 }
 
+TEST_F(LevelModel, ASeasonPlaysItsOwnAnimationsAndTheRestAsAllYear)
+{
+  AnimationSet set{arena};
+  set.kind = AnimationKind::kStatic;
+  const auto played = [&set](std::string_view state, std::string_view season) {
+    const std::size_t at = binding_in_season(set, state, "", season);
+    return (at == kNoBinding) ? Name{} : set.bindings[at].entry.frames;
+  };
+  ASSERT_TRUE(set_binding(set, "Active", "", {.frames = "oak"}));
+  ASSERT_TRUE(set_binding(set, "Inactive", "", {.frames = "oak_still"}));
+  ASSERT_TRUE(set_binding(set, "Active", "", {.frames = "oak_bare"}, "winter"));
+  EXPECT_EQ(set.bindings.size(), 3U);
+  EXPECT_EQ(played("Active", ""), std::string_view{"oak"});
+  EXPECT_EQ(played("Active", "summer"), std::string_view{"oak"});
+  EXPECT_EQ(played("Active", "winter"), std::string_view{"oak_bare"});
+  EXPECT_EQ(played("Inactive", "winter"), std::string_view{"oak_still"});
+  EXPECT_EQ(played("Disabled", "winter"), std::string_view{});
+
+  // One that names nothing says nothing
+  ASSERT_TRUE(set_binding(set, "Inactive", "", {}, "winter"));
+  EXPECT_EQ(played("Inactive", "winter"), std::string_view{"oak_still"});
+
+  clear_binding(set, "Active", "", "winter");
+  EXPECT_EQ(played("Active", "winter"), std::string_view{"oak"});
+  EXPECT_NE(find_binding(set, "Active", ""), kNoBinding);
+}
+
 TEST_F(LevelModel, TheActionVocabularyMatchesGfts)
 {
   // These are the keys of a gft animation file, so they are gft's names verbatim; a build of lvl

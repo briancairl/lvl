@@ -6,6 +6,7 @@
 
 // C++ Standard Library
 #include <algorithm>
+#include <array>
 #include <cstdint>
 
 // LVL
@@ -645,7 +646,7 @@ void clear_equipment_slot(Project& project, std::size_t carrier, std::size_t slo
   }
 }
 
-RestSprite rest_sprite(const Project& project, const GameObject& object)
+RestSprite rest_sprite(const Project& project, const GameObject& object, std::string_view season)
 {
   RestSprite out;
   const std::size_t index = find_animation_set(project, object.animations.view());
@@ -657,28 +658,28 @@ RestSprite rest_sprite(const Project& project, const GameObject& object)
   const bool is_static = object.kind == GameObjectKind::kStatic;
   const std::string_view rest =
     is_static ? (object.action.empty() ? std::string_view{"Active"} : object.action.view()) : std::string_view{"Idle"};
-  if (const std::size_t at = level::find_binding(set, rest, is_static ? std::string_view{} : std::string_view{"Down"});
-      at != level::kNoBinding and resolve_entry(project, set.bindings[at].entry, out))
+  const std::string_view facing = is_static ? std::string_view{} : std::string_view{"Down"};
+  const std::array<std::string_view, 2> seasons = {season, std::string_view{}};
+  const auto exact = [&](std::string_view of) {
+    const std::size_t at = level::find_binding(set, rest, facing, of);
+    return at != level::kNoBinding and resolve_entry(project, set.bindings[at].entry, out);
+  };
+  const auto first = [&](std::string_view of, bool at_rest) {
+    return std::any_of(set.bindings.begin(), set.bindings.end(), [&](const level::AnimationBinding& binding) {
+      return binding.season == of and (!at_rest or binding.action == rest) and
+        resolve_entry(project, binding.entry, out);
+    });
+  };
+  if (
+    std::any_of(seasons.begin(), seasons.end(), exact) or
+    std::any_of(seasons.begin(), seasons.end(), [&](std::string_view of) { return first(of, true); }) or
+    (set.has_preview and resolve_entry(project, set.preview, out)) or
+    std::any_of(seasons.begin(), seasons.end(), [&](std::string_view of) { return first(of, false); }) or
+    std::any_of(set.bindings.begin(), set.bindings.end(), [&](const level::AnimationBinding& binding) {
+      return resolve_entry(project, binding.entry, out);
+    }))
   {
     return out;
-  }
-  for (const level::AnimationBinding& binding : set.bindings)
-  {
-    if (binding.action == rest and resolve_entry(project, binding.entry, out))
-    {
-      return out;
-    }
-  }
-  if (set.has_preview and resolve_entry(project, set.preview, out))
-  {
-    return out;
-  }
-  for (const level::AnimationBinding& binding : set.bindings)
-  {
-    if (resolve_entry(project, binding.entry, out))
-    {
-      return out;
-    }
   }
   return RestSprite{};
 }

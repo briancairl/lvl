@@ -306,32 +306,40 @@ void static_animations(App& app, std::size_t index)
   {
     return;
   }
+  animation_season_combo(app);
+  const std::string_view season = app.animation.season.view();
   const std::string_view starts =
     pr.game_objects[index].action.empty() ? std::string_view{"Active"} : pr.game_objects[index].action.view();
   for (const std::string_view state : kActivityNames)
   {
     ImGui::PushID(state.data());
-    const std::size_t binding = find_binding(set, state, {});
-    AnimationEntry entry = (binding == kNoBinding) ? AnimationEntry{} : set.bindings[binding].entry;
-    if (sequence_combo(app, state.data(), entry.frames))
+    // Drawn from the season's own alone, so that one with nothing of its own says so
+    const std::size_t binding = find_binding(set, state, {}, season);
+    const std::size_t all_year = find_binding(set, state, {});
+    AnimationEntry entry = (binding != kNoBinding) ? set.bindings[binding].entry
+      : (all_year != kNoBinding)                   ? set.bindings[all_year].entry
+                                                   : AnimationEntry{};
+    Name frames = (binding == kNoBinding) ? Name{} : entry.frames;
+    if (sequence_combo(app, state.data(), frames, season.empty() ? "(none)" : "(as all year)"))
     {
-      if (entry.frames.empty())
+      entry.frames = frames;
+      if (frames.empty())
       {
-        clear_binding(set, state, {});
+        clear_binding(set, state, {}, season);
       }
       else
       {
-        set_binding(set, state, {}, entry);
+        set_binding(set, state, {}, entry, season);
       }
       app.project_modified = true;
     }
     if (state == starts)
     {
       ImGui::SameLine();
-      ImGui::BeginDisabled(entry.frames.empty());
+      ImGui::BeginDisabled(frames.empty());
       if (ImGui::SmallButton("All"))
       {
-        fill_static_animations(app, set, entry.frames);
+        fill_static_animations(app, set, frames, season);
       }
       ImGui::EndDisabled();
       ImGui::SetItemTooltip("Shows this one in every state: scenery that never changes");

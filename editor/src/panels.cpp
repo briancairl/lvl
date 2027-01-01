@@ -2680,7 +2680,7 @@ void catalogs_panel(App& app)
             .kind = DeleteKind::kSeason,
             .index = i,
             .what = format<128>("season '%s'", s.name.c_str()),
-            .detail = "Tile variants for it stay in their tilesets (seasons are matched by name)."});
+            .detail = "Tile variants and object animations for it stay where they are (seasons are matched by name)."});
       }
       ImGui::EndDisabled();
       if (ImGui::TreeNode("season", "%s (%u days)", s.name.c_str(), s.duration_days))
@@ -2726,7 +2726,9 @@ void catalogs_panel(App& app)
     ImGui::TextDisabled("Year: %u days", year);
     ImGui::SameLine();
     info_button(
-      "seasons", "The project cycles through its seasons in order; tilesets switch to seasonal variants by name.");
+      "seasons",
+      "The project cycles through its seasons in order; tilesets switch to seasonal variants by name, and what "
+      "stands in the levels to the animations it has for that season (Object animations).");
     if (ImGui::SmallButton("Add season") and pr.seasons.size() < 255)
     {
       project::add_season(pr, format<64>("season_%zu", pr.seasons.size() + 1));
