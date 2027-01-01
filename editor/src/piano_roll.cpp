@@ -829,6 +829,22 @@ void roll_tools(App& app)
   }
   ImGui::SetItemTooltip("The clip starts over after this long. Notes past it are kept, but not played.");
   ImGui::SameLine();
+  ImGui::BeginDisabled(clip.count == 0);
+  if (ImGui::Button("Fit to notes"))
+  {
+    const std::int32_t length = audio::length_of_notes(sound::notes_of(w.song, w.scene, w.notes), r.grid);
+    if (length != clip.length)
+    {
+      clip.length = length;
+      w.cursor = std::min(w.cursor, clip.length - 1);
+      song_changed(app, "Fit length to notes");
+    }
+  }
+  ImGui::EndDisabled();
+  ImGui::SetItemTooltip(
+    "Make the clip as long as its notes: to the end of the last one, or the next line of the grid after it. Notes "
+    "that were past the end are played again.");
+  ImGui::SameLine();
   ImGui::BeginDisabled(w.pick.none());
   if (ImGui::Button("Quantize"))
   {

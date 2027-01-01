@@ -97,4 +97,8 @@ struct TickRange
 };
 [[nodiscard]] TickRange range_of_picked(std::span<const PickedNote> notes, std::int32_t step);
 
+/// How long a clip has to be for all of these to be played to their ends, in whole steps of <code>step</code>; 0 if
+/// there are none
+[[nodiscard]] std::int32_t length_of_notes(std::span<const sound::Note> notes, std::int32_t step);
+
 }  // namespace lvl::audio
