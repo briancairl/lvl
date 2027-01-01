@@ -12,6 +12,7 @@
 // C++ Standard Library
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 // Dear ImGui
 #include <imgui.h>
@@ -892,6 +893,37 @@ void draw_placed(App& app, const Canvas& cv)
   }
 }
 
+/// From the selected object to where it starts on the path it goes along, which is the nearest node
+void draw_way_to_path(const App& app, const Canvas& cv)
+{
+  const std::size_t selected = selected_game_object(app);
+  if (selected == kNoGameObject)
+  {
+    return;
+  }
+  const GameObject& object = app.project->game_objects[selected];
+  const GraphId graph = path_of(app, object, open_level_name(app));
+  const Settings& s = app.level->settings;
+  const Position at{object.x / static_cast<float>(s.cell_width), object.y / static_cast<float>(s.cell_height)};
+  const Position* nearest = nullptr;
+  float best = std::numeric_limits<float>::max();
+  for (auto [e, pos, node] : app.level->registry.view<Position, PathNode>().each())
+  {
+    const float d2 = (pos.x - at.x) * (pos.x - at.x) + (pos.y - at.y) * (pos.y - at.y);
+    if (node.graph == graph and d2 < best)
+    {
+      best = d2;
+      nearest = &pos;
+    }
+  }
+  if (nearest != nullptr)
+  {
+    const ImVec2 p = cv.to_screen(app.view, nearest->x, nearest->y);
+    cv.draw->AddLine(cv.to_screen(app.view, at.x, at.y), p, IM_COL32(255, 200, 90, 255), 1.0F);
+    cv.draw->AddCircle(p, 12.0F, IM_COL32(255, 200, 90, 255), 0, 2.0F);
+  }
+}
+
 void draw_objects(App& app, const Canvas& cv)
 {
   const Level& lv = *app.level;
@@ -959,6 +991,13 @@ void draw_objects(App& app, const Canvas& cv)
     {
       cv.draw->AddCircle(p, node_radius + 6.0F, IM_COL32(255, 255, 255, 160), 0, 1.0F);
     }
+    if (node.wait > 0.0F)
+    {
+      cv.draw->AddText(
+        ImVec2{p.x + node_radius + 3.0F, p.y - ImGui::GetTextLineHeight() * 0.5F},
+        IM_COL32(255, 255, 255, 220),
+        format<32>("%.3g s", static_cast<double>(node.wait)));
+    }
   }
   // Regions first, so the portals and markers standing inside one draw over it. They overlap on
   // purpose, so each is an outline and a wash rather than a fill that would hide the others.
@@ -981,6 +1020,7 @@ void draw_objects(App& app, const Canvas& cv)
     }
   }
   draw_placed(app, cv);
+  draw_way_to_path(app, cv);
   for (auto [e, pos, ext, label, portal] : reg.view<Position, Extent, Label, Portal>().each())
   {
     const ImVec2 p0 = cv.to_screen(v, pos.x, pos.y);

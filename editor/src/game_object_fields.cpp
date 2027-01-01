@@ -106,6 +106,66 @@ bool level_combo(App& app, const char* label, Name& level)
   return changed;
 }
 
+/// The path graph a character goes along, out of those of the level it is in, and whether it goes on doing so
+bool path_fields(App& app, GameObject& object)
+{
+  const Name here = open_level_name(app);
+  const bool walks = can_walk(object.kind, object.type.view());
+  const bool wrong = !object.path.empty() and (!walks or !path_problem(app, object, here).empty());
+  bool changed = false;
+  if (wrong)
+  {
+    ImGui::PushStyleColor(ImGuiCol_Text, kBad);
+  }
+  const bool open = ImGui::BeginCombo("Path", object.path.empty() ? "(none)" : object.path.c_str());
+  if (wrong)
+  {
+    ImGui::PopStyleColor();
+  }
+  if (open)
+  {
+    if (ImGui::Selectable("(none)", object.path.empty()))
+    {
+      object.path.clear();
+      changed = true;
+    }
+    if (object.level != here)
+    {
+      ImGui::TextDisabled("Open level '%s' to choose one of its paths", object.level.c_str());
+    }
+    else if (walks)
+    {
+      for (const PathGraph& graph : app.level->graphs)
+      {
+        ImGui::PushID(&graph);
+        if (!graph.name.empty() and ImGui::Selectable(graph.name.c_str(), object.path == graph.name.view()))
+        {
+          object.path = project::intern_text(*app.project, graph.name.view());
+          changed = true;
+        }
+        ImGui::PopID();
+      }
+      if (app.level->graphs.empty())
+      {
+        ImGui::TextDisabled("This level has none: draw one with the Node (N) and Edge (K) tools");
+      }
+    }
+    ImGui::EndCombo();
+  }
+  else
+  {
+    ImGui::SetItemTooltip("The path graph it goes along when it has nothing else to do, from the nearest node on. It\n"
+                          "waits at each node for as long as that says. A graph can be gone along by many.");
+  }
+  if (!object.path.empty())
+  {
+    changed |= ImGui::Checkbox("Repeat", &object.path_repeat);
+    ImGui::SetItemTooltip("Around and around a loop, and back and forth along a line, unless it has one-way edges:\n"
+                          "there it stops at the end. Without this it goes along it once.");
+  }
+  return changed;
+}
+
 bool drag_count(const char* label, std::uint32_t& value, float speed = 1.0F)
 {
   return ImGui::DragScalar(label, ImGuiDataType_U32, &value, speed);
@@ -627,6 +687,10 @@ void game_object_fields(App& app, std::size_t index)
       text_field(app, "Spawn at", index, &GameObject::spawn, kMaxObjectWord);
       ImGui::SetItemTooltip("The name or type of a marker to start at instead of the position above.\n"
                             "Empty starts it where it is placed.");
+    }
+    if (carrier == kNoGameObject and (can_walk(object.kind, object.type.view()) or !object.path.empty()))
+    {
+      changed |= path_fields(app, object);
     }
     equipment_section(app, index);
     // Handing things about, or renaming, may have moved the list this one is in

@@ -4025,6 +4025,7 @@ void object_properties_window(App& app)
       {
         ImGui::Text("Graph: %s", node->graph < lv.graphs.size() ? lv.graphs[node->graph].name.c_str() : "?");
         changed |= ImGui::DragFloat("Wait (s)", &node->wait, 0.1F, 0.0F, 3600.0F);
+        ImGui::SetItemTooltip("How long whoever comes to this node stands there before going on");
         if (ImGui::SmallButton("Route from here"))
         {
           app.route_from = e;
@@ -4164,7 +4165,10 @@ void objects_panel(App& app)
             .kind = DeleteKind::kGraph,
             .index = g,
             .what = format<128>("path graph '%s'", graph.name.c_str()),
-            .detail = format<256>("Its %zu nodes and their edges are deleted too.", nodes)});
+            .detail = format<256>(
+              "Its %zu nodes and their edges are deleted too, and the %zu objects that go along it no longer will.",
+              nodes,
+              project::count_on_path(*app.project, open_level_name(app).view(), graph.name.view()))});
       }
       ImGui::Checkbox("##vis", &graph.visible);
       ImGui::SameLine();
@@ -4181,7 +4185,20 @@ void objects_panel(App& app)
     if (app.graph < lv.graphs.size())
     {
       PathGraph& graph = lv.graphs[app.graph];
+      const Name name_was = graph.name;
       changed |= input_text("Graph name", graph.name);
+      if (ImGui::IsItemActivated())
+      {
+        app.game_object.graph_was = name_was;
+      }
+      // Once it is typed, or whatever goes along another would be taken for this one's on the way
+      if (
+        ImGui::IsItemDeactivatedAfterEdit() and
+        project::rename_object_path(
+          *app.project, open_level_name(app).view(), app.game_object.graph_was.view(), graph.name.view()) > 0)
+      {
+        app.project_modified = true;
+      }
       changed |= enum_combo("Kind", graph.kind);
       if (ImGui::SmallButton("Delete graph"))
       {

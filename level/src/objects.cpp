@@ -397,4 +397,59 @@ void shortest_path(const Registry& registry, Entity from, Entity to, memory::Vec
   std::reverse(out.begin(), out.end());
 }
 
+PathShape path_shape(const Registry& registry, GraphId graph)
+{
+  PathShape shape;
+  const auto edges = registry.view<PathEdge>();
+  // An end of it if there is one, or else any node will do: a loop has none
+  Entity start = kNullEntity;
+  bool from_end = false;
+  for (auto [e, node] : registry.view<PathNode>().each())
+  {
+    if (node.graph != graph)
+    {
+      continue;
+    }
+    std::size_t touching = 0;
+    for (auto [edge_e, edge] : edges.each())
+    {
+      touching += (edge.from != edge.to and (edge.from == e or edge.to == e)) ? 1 : 0;
+    }
+    ++shape.nodes;
+    shape.forks = shape.forks or touching > 2;
+    if (start == kNullEntity or (touching < 2 and !from_end))
+    {
+      start = e;
+      from_end = touching < 2;
+    }
+  }
+  if (shape.nodes == 0 or shape.forks)
+  {
+    return shape;
+  }
+  // With no more than two edges to a node there is one way to go, which is the edge it did not come by
+  std::size_t walked = 1;
+  Entity at = start;
+  Entity came_by = kNullEntity;
+  for (bool more = true; more;)
+  {
+    more = false;
+    for (auto [edge_e, edge] : edges.each())
+    {
+      if (edge_e == came_by or edge.from == edge.to or (edge.from != at and edge.to != at))
+      {
+        continue;
+      }
+      at = (edge.from == at) ? edge.to : edge.from;
+      came_by = edge_e;
+      shape.closed = at == start;
+      more = !shape.closed;
+      walked += more ? 1 : 0;
+      break;
+    }
+  }
+  shape.in_pieces = walked < shape.nodes;
+  return shape;
+}
+
 }  // namespace lvl::level

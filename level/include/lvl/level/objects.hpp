@@ -241,7 +241,7 @@ using GraphId = std::uint16_t;
 struct PathNode
 {
   GraphId graph = 0;
-  /// Waiting time at this node, in seconds (patrol routes)
+  /// How long whoever comes to this node stands there before going on, in seconds
   float wait = 0.0F;
 };
 
@@ -366,6 +366,21 @@ bool is_off_map(Extents map, Position position, Extent extent);
  * Writes the node sequence into <code>out</code> (empty if unreachable). Used to preview routes.
  */
 void shortest_path(const Registry& registry, Entity from, Entity to, memory::Vector<Entity>& out);
+
+/// What a path graph is like to go along from one end to the other
+struct PathShape
+{
+  std::size_t nodes = 0;
+  /// Its ends meet
+  bool closed = false;
+  /// There is a node with more than one way on, so some of it is never come to
+  bool forks = false;
+  /// It is in several pieces, and only one is ever gone along
+  bool in_pieces = false;
+};
+
+/// The shape of path graph <code>graph</code>, whichever way its edges go
+[[nodiscard]] PathShape path_shape(const Registry& registry, GraphId graph);
 
 }  // namespace lvl::level
 

@@ -6509,6 +6509,29 @@ void smoke(App& app)
     {
       report(app, Status::error("renaming a carried object did not carry its carrier's slot along"));
     }
+    // It goes along a path of the level, which its name is followed to and which is to be one line or loop
+    const Name here = open_level_name(app);
+    pr.game_objects[walker].path = "smoke_patrol";
+    if (game_object_problem(app, walker).empty() or path_of(app, pr.game_objects[walker], here) != kNoGraph)
+    {
+      report(app, Status::error("an object that goes along a path that is not there says nothing of it"));
+    }
+    level::Registry& reg = app.level->registry;
+    const level::GraphId patrol = level::add_graph(*app.level, "smoke_patrol", level::GraphKind::kPatrol);
+    const level::Entity corner = level::create_path_node(reg, patrol, {3.0F, 5.0F});
+    const level::Entity post = level::create_path_node(reg, patrol, {7.0F, 5.0F});
+    level::create_path_edge(reg, corner, post);
+    reg.get<level::PathNode>(post).wait = 1.5F;
+    if (!game_object_problem(app, walker).empty() or path_of(app, pr.game_objects[walker], here) != patrol)
+    {
+      report(app, Status::error("an object does not go along the path that it names"));
+    }
+    const level::Entity loose = level::create_path_node(reg, patrol, {9.0F, 5.0F});
+    if (game_object_problem(app, walker).empty())
+    {
+      report(app, Status::error("nothing is said of a path in pieces"));
+    }
+    level::destroy_path_node(reg, loose);
     // There is one selection: an entity picked since takes it, and the window follows
     select_game_object(app, walker);
     app.game_object.all_levels = true;

@@ -381,7 +381,47 @@ FixedString<192> game_object_problem(const App& app, std::size_t index)
 
 FixedString<192> game_object_problem(const App& app, std::size_t index, const Name& here)
 {
-  return project::check_game_object(*app.project, index, here.view());
+  const FixedString<192> problem = project::check_game_object(*app.project, index, here.view());
+  return problem.empty() ? path_problem(app, app.project->game_objects[index], here) : problem;
+}
+
+GraphId path_of(const App& app, const GameObject& object, const Name& here)
+{
+  const auto& graphs = app.level->graphs;
+  if (object.path.empty() or object.level != here)
+  {
+    return kNoGraph;
+  }
+  const auto graph =
+    std::find_if(graphs.begin(), graphs.end(), [&](const level::PathGraph& g) { return object.path == g.name.view(); });
+  return (graph == graphs.end()) ? kNoGraph : static_cast<GraphId>(graph - graphs.begin());
+}
+
+FixedString<192> path_problem(const App& app, const GameObject& object, const Name& here)
+{
+  FixedString<192> out;
+  // Those of another level are not in memory to look at
+  if (object.path.empty() or object.level != here)
+  {
+    return out;
+  }
+  const GraphId graph = path_of(app, object, here);
+  if (graph == kNoGraph)
+  {
+    out.assign(format<192>("This level has no path graph named '%s' for it to go along.", object.path.c_str()));
+  }
+  else if (const level::PathShape shape = level::path_shape(app.level->registry, graph); shape.nodes == 0)
+  {
+    out.assign(format<192>("Its path '%s' has no nodes.", object.path.c_str()));
+  }
+  else if (shape.forks or shape.in_pieces)
+  {
+    out.assign(format<192>(
+      "Its path '%s' %s, so some of it is never come to. It should be one line or one loop.",
+      object.path.c_str(),
+      shape.forks ? "forks" : "is in several pieces"));
+  }
+  return out;
 }
 
 void center_view_on_object(App& app, std::size_t index)

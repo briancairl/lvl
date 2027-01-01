@@ -532,6 +532,33 @@ std::size_t rename_object_level(Project& project, std::string_view from, std::st
   return moved;
 }
 
+std::size_t rename_object_path(Project& project, std::string_view level, std::string_view from, std::string_view to)
+{
+  if (from.empty() or to.empty() or count_on_path(project, level, from) == 0)
+  {
+    return 0;
+  }
+  const Text renamed = intern_text(project, to);
+  std::size_t count = 0;
+  for (GameObject& object : project.game_objects)
+  {
+    if (object.level == level and object.path == from)
+    {
+      object.path = renamed;
+      ++count;
+    }
+  }
+  return count;
+}
+
+std::size_t count_on_path(const Project& project, std::string_view level, std::string_view path)
+{
+  return static_cast<std::size_t>(
+    std::count_if(project.game_objects.begin(), project.game_objects.end(), [&](const GameObject& object) {
+      return !object.path.empty() and object.level == level and object.path == path;
+    }));
+}
+
 std::size_t carrier_of(const Project& project, std::size_t index)
 {
   if (index >= project.game_objects.size() or project.game_objects[index].kind != GameObjectKind::kObject)
@@ -738,6 +765,11 @@ FixedString<192> check_game_object(const Project& project, std::size_t index, st
   if (const unsigned carriers = project.game_object_index.carriers[index]; carriers > 1)
   {
     out.assign(format<192>("%u things have it, and only one can.", carriers));
+    return out;
+  }
+  if (!object.path.empty() and !level::can_walk(object.kind, object.type.view()))
+  {
+    out.assign(format<192>("It is to go along path '%s', and only a character can.", object.path.c_str()));
     return out;
   }
   for (std::size_t i = 0; i < object.equipment_count; ++i)
