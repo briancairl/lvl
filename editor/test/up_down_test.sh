@@ -69,6 +69,7 @@ grep -q '"labelled on the way out"' smoke_project/objects/objects.json ||
 # And one song, changed just before: it has a file of its own
 grep -q '"bpm": 87' smoke_project/songs/new-song.song.json || fail "quitting through Save left the song's changes behind"
 grep -q '"signal":"danger"' smoke_project/songs/new-song.song.json || fail "the song's file does not say what it follows"
+grep -q '"type": *"vibrato"' smoke_project/songs/new-song.song.json || fail "the song's file has no vibrato in it"
 # A member level is saved in project scope, so its file carries none of the shared sections
 if grep -q '^  "tilesets"' smoke_project/levels/demo.json; then
   fail "a member level was saved standalone, not in project scope"

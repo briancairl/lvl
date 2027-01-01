@@ -36,9 +36,9 @@ portal and a spawn marker, the tileset palette and tile metadata with seasonal v
 - **Sounds**: what each material sounds like to run into, stop on, walk over and run over, what a door made of it
   sounds like, and what a weapon sounds like used on it; and what each weather effect sounds like while it falls.
 - **Songs and sounds**: write music and sound effects in the editor (View > Songs), for the game to synthesize as it
-  runs. A piano roll, step sequencers and drums play oscillators or the instruments of a soundfont, through delay and
-  reverb, wired together on a canvas; scenes hold other notes for the same instruments. A song can be started from a
-  MIDI file. It can **follow the game**: rain, daylight, danger and the like may drive any of its parameters or choose
+  runs. A piano roll, step sequencers and drums play oscillators or the instruments of a soundfont, through delay,
+  reverb, vibrato and pitch modulation, wired together on a canvas; scenes hold other notes for the same instruments.
+  A song can be started from a MIDI file. It can **follow the game**: rain, daylight, danger and the like may drive any of its parameters or choose
   its scene, some of its elements write notes of their own, and sliders stand in for the game while you work on it.
   They go wherever a recording can, and each of those places has a play button.
 - **Tile metadata**: semantic type, material, collision quadrants and flags, free-form properties.

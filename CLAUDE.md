@@ -2003,9 +2003,10 @@ heard here is what it plays, and the format of a song is lvl-sound's to change. 
 `docs/sound-design.md`. **No songs, sounds, instruments or soundfonts are shipped**: the tests have plain tones.
 
 **A song is elements wired together** (`sound::Song`): some give notes (a piano roll, a sequencer), some turn those into
-sound (an oscillator, a soundfont instrument) or make it by themselves (drums), some change it (delay, reverb), and a
-speaker is where it is heard. Its **scenes** are other notes and mutes for the same elements. **A sound is a song that
-plays once** (`Song::one_shot`): it has a length and up to eight variants, and is edited in the same window.
+sound (an oscillator, a soundfont instrument) or make it by themselves (drums), some change it (delay, reverb,
+vibrato, pitch modulation), and a speaker is where it is heard. Its **scenes** are other notes and mutes for the same
+elements. **A sound is a song that plays once** (`Song::one_shot`): it has a length and up to eight variants, and is
+edited in the same window.
 
 - **They are files, and not in the manifest**: `songs/*.song.json` and `sounds/*.sound.json`, always JSON. What plays
   one names its path, as it would a recording, and the game goes by the ending (`audio::sound_kind`), so
@@ -2020,6 +2021,11 @@ plays once** (`Song::one_shot`): it has a length and up to eight variants, and i
 - **A drag is done afresh to the notes as they were when it began** (`PianoRoll::before`), so snapping never adds up.
   Notes past the end of a clip are kept, and not played. "Fit to notes" has it end where the last of all its notes
   does, at the next line of the grid (`audio::length_of_notes`).
+
+**Vibrato and pitch modulation change the sound and not the notes**, so they go after an instrument, drums or a whole
+mix. Vibrato is quick and goes by the second. Pitch modulation shifts by up to two octaves, and goes up and down from
+there by the beat, in one of six shapes; its shift can follow the game. A song with either is of version 3, which a game
+with an older lvl-sound refuses to read, so the game's has to be as new as the editor's.
 
 **A song can follow the game**, which tells it seven things in every frame, each from 0 to 1 (`sound::GameSignal`:
 daylight, rain, wind, cold, season, speed and danger). They are lvl-sound's names, and what each is measured from is
@@ -3120,9 +3126,9 @@ a layer written to the project's artifacts folder as a PNG; an atlas chosen from
   213-276; `up_down_test.sh` makes the soundfont with `//audio:make_font`, and without it that part is skipped);
   a scene added by its button, a rule by its own that has it play while there is danger, and a speaker that fades out
   with it, both heard as the danger is turned up and the scene going back once the rules are not gone by, the elements
-  that write notes of their own drawn with their fields, and all of it in the song's file (steps 277-294);
+  that write notes of their own drawn with their fields, all of it heard through a vibrato and a pitch modulation, and in the song's file (steps 277-296);
   the tools that suit each layer, locked or not, and none selected, and the menu a right click with Select opens at the
-  cursor, from which Paint is chosen with the keyboard (steps 295-304);
+  cursor, from which Paint is chosen with the keyboard (steps 297-306);
   then "Save and quit"
   ends the session, writing an edit that only the project held and one that only the song did. It requires no
   errors logged; the final frame and exports are kept as test outputs. The script gives the
