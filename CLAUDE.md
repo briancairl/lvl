@@ -1431,6 +1431,11 @@ A region's tracks name files in **`assets/audio`** (`project::Folder::kAudio`), 
 goes through the same `request_import` / `plan_copy` / `apply_copy` path an atlas does, so a project
 stays movable as one folder.
 
+**A region that is off the map is red** in the list (`level::is_off_map`), since its sound plays at no volume and
+nothing else says so; the game logs it. That is where one went that was held as the mouse left the window, which ImGui
+has at -FLT_MAX. `platform::begin_frame` therefore keeps the mouse where it was last seen for as long as a button is
+held, and for the frame it is let go in, which goes for every drag there is.
+
 **`lvl::procgen::Region` is a different thing** -- the rectangle a generator works over -- and the
 two only meet in a file that imports both namespaces, where the procgen one is qualified.
 
@@ -3099,8 +3104,8 @@ a layer written to the project's artifacts folder as a PNG; an atlas chosen from
   a sequence cut by dragging over the atlas in the Sprite sheets window and typing its name, its frame group then
   drawn somewhere else, and a click taking a drawn rectangle away, all of it by real mouse and key events (steps
   164-178; `smoke_drag_on_atlas` has the whole drag in ImGui's queue at once, ahead of the real cursor);
-  the point a portal is come out of at put in front of it and dragged on the map by real mouse events, leaving the
-  portal as it was, and its door told from one that is not there, renamed with the portal following, and deleted
+  the point a portal is come out of at put in front of it and dragged on the map by real mouse events, let go of with
+  the mouse outside the window, leaving the portal as it was, and its door told from one that is not there, renamed with the portal following, and deleted
   (steps 179-184);
   the atlas scrolled across to a selected frame that was out of view and left alone once scrolled away from, and the
   palette scrolled to a tile taken from the map (steps 185-202);

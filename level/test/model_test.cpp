@@ -1282,6 +1282,13 @@ TEST_F(LevelModel, RegionsAreNotPickedWithTheObjectsStandingInThem)
   EXPECT_EQ(pick_region(level.registry, Position{5.5F, 5.5F}), temple);
   EXPECT_EQ(pick_region(level.registry, Position{20.0F, 20.0F}), outer);
   EXPECT_EQ(pick_region(level.registry, Position{40.0F, 40.0F}), kNullEntity);
+
+  // One that is partly on the map is one that can be gone to
+  EXPECT_FALSE(is_off_map({8, 4}, {0, 0}, {8, 4}));
+  EXPECT_FALSE(is_off_map({8, 4}, {-3, 3.5F}, {4, 4}));
+  EXPECT_TRUE(is_off_map({8, 4}, {8, 0}, {4, 4}));
+  EXPECT_TRUE(is_off_map({8, 4}, {2, -4}, {4, 4}));
+  EXPECT_TRUE(is_off_map({8, 4}, {-5.1e36F, -5.1e36F}, {72, 56}));
 }
 
 TEST_F(LevelModel, DestroyingARegionTakesItsTracks)

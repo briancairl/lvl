@@ -357,6 +357,9 @@ Entity pick(const Registry& registry, Position p, float radius);
  */
 Entity pick_region(const Registry& registry, Position p);
 
+/// Whether nothing of an area is on the map, and so nobody ever gets to it
+bool is_off_map(Extents map, Position position, Extent extent);
+
 /**
  * @brief Shortest path between two nodes of one graph (Dijkstra over edge length * cost)
  *
