@@ -1544,6 +1544,7 @@ TEST(Sprites, RenamingASequenceTakesEverythingPlayingItAlong)
   ASSERT_NE(
     level::set_binding(p.animations[set], "Move", "Up", level::AnimationEntry{.frames = "red_walk_up"}),
     level::kNoBinding);
+  ASSERT_TRUE(level::set_binding(p.animations[set], "Move", "Up", {.frames = "red_walk_down"}, "winter"));
   p.animations[set].has_preview = true;
   p.animations[set].preview.frames = "red_walk_down";
   const std::size_t rain = project::add_weather_effect(p, "rain");
@@ -1554,8 +1555,8 @@ TEST(Sprites, RenamingASequenceTakesEverythingPlayingItAlong)
   ASSERT_TRUE(project::rename_sequence(p, red, 0, "red_stride_down", &rebound).ok);
   EXPECT_EQ(p.sprites[red].sequences[0].name, std::string_view{"red_stride_down"});
   EXPECT_FALSE(project::find_sequence(p, "red_walk_down").found());
-  // Two bindings, the preview and the weather effect
-  EXPECT_EQ(rebound, 4U);
+  // Two bindings, one more that is for a season, the preview and the weather effect
+  EXPECT_EQ(rebound, 5U);
   const level::AnimationSet& a = p.animations[set];
   EXPECT_EQ(a.bindings[level::find_binding(a, "Move", "Down")].entry.frames, std::string_view{"red_stride_down"});
   EXPECT_EQ(a.bindings[level::find_binding(a, "Idle", "Down")].entry.frames, std::string_view{"red_stride_down"});

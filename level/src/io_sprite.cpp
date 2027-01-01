@@ -34,9 +34,13 @@
  * @code
  * {
  *   "preview": "red_idle_down",
- *   "animations": {"Move": {"Down": "red_walk_down", "Up": {"frames": "red_walk_up", "reversed": true}}}
+ *   "animations": {"Move": {"Down": "red_walk_down", "Up": {"frames": "red_walk_up", "reversed": true}}},
+ *   "seasons": {"winter": {"Move": {"Down": "red_trudge_down"}}}
  * }
  * @endcode
+ *
+ * "seasons" is what is played instead during each one, in the shape "animations" is, and is only there when
+ * some season has something of its own.
  */
 
 // C++ Standard Library
@@ -451,6 +455,83 @@ bool is_static_file(const Json& animations)
   return false;
 }
 
+/// Whether a set is a static object's, by the first of what it plays that says: all year, and then by season
+bool is_static_file(const Json& animations, const Json* seasons)
+{
+  if (!animations.empty() or seasons == nullptr)
+  {
+    return is_static_file(animations);
+  }
+  const auto says =
+    std::find_if(seasons->begin(), seasons->end(), [](const Json& own) { return own.is_object() and !own.empty(); });
+  return says != seasons->end() and is_static_file(*says);
+}
+
+/// The bindings of <code>set</code> for one season, or for all year, in the shape gft has them in
+Json save_bindings(const AnimationSet& set, const Name& season)
+{
+  Json animations = Json::object();
+  for (const AnimationBinding& binding : set.bindings)
+  {
+    if (binding.season != season)
+    {
+      continue;
+    }
+    const JsonString action{binding.action.view()};
+    if (set.kind == AnimationKind::kStatic)
+    {
+      save_entry(animations[action], binding.entry);
+      continue;
+    }
+    // One object per action, however many directions it binds -- including an action lvl does not
+    // know, which is kept as the file had it
+    if (animations.find(action) == animations.end())
+    {
+      animations[action] = Json::object();
+    }
+    save_entry(animations[action][JsonString{binding.direction.view()}], binding.entry);
+  }
+  return animations;
+}
+
+void load_bindings(json::Reader& r, const Json& animations, AnimationSet& set, std::string_view season)
+{
+  const auto bind = [&](std::string_view action, std::string_view direction, const Json& value) {
+    AnimationEntry entry;
+    if (
+      load_entry(r, value, entry, direction.empty() ? action : direction) and
+      !set_binding(set, action, direction, entry, season))
+    {
+      r.fail("the set holds more than %zu bindings, or one with no action", kMaxAnimationBindings);
+    }
+  };
+  for (auto itr = animations.begin(); itr != animations.end() and r.ok(); ++itr)
+  {
+    const std::string_view action{itr.key()};
+    const Json& value = itr.value();
+    if (value.is_null())
+    {
+      continue;
+    }
+    if (set.kind == AnimationKind::kStatic)
+    {
+      bind(action, {}, value);
+      continue;
+    }
+    if (!r.object(value, action))
+    {
+      return;
+    }
+    for (auto dir = value.begin(); dir != value.end() and r.ok(); ++dir)
+    {
+      if (!dir.value().is_null())
+      {
+        bind(action, std::string_view{dir.key()}, dir.value());
+      }
+    }
+  }
+}
+
 /**
  * @brief The part's name: its file name with every extension taken off
  *
@@ -620,29 +701,20 @@ Status save_animation_set_json(const char* path, const project::Project& project
     {
       save_entry(j["preview"], set.preview);
     }
-    Json animations = Json::object();
-    if (set.kind == AnimationKind::kStatic)
+    j["animations"] = save_bindings(set, Name{});
+    for (const AnimationBinding& binding : set.bindings)
     {
-      for (const AnimationBinding& binding : set.bindings)
+      if (binding.season.empty())
       {
-        save_entry(animations[JsonString{binding.action.view()}], binding.entry);
+        continue;
+      }
+      // Written with the first binding of each season, all of its others with it
+      Json& seasons = j["seasons"];
+      if (const JsonString season{binding.season.view()}; seasons.find(season) == seasons.end())
+      {
+        seasons[season] = save_bindings(set, binding.season);
       }
     }
-    else
-    {
-      // One object per action, however many directions it binds -- including an action lvl does not
-      // know, which is kept as the file had it
-      for (const AnimationBinding& binding : set.bindings)
-      {
-        const JsonString action{binding.action.view()};
-        if (animations.find(action) == animations.end())
-        {
-          animations[action] = Json::object();
-        }
-        save_entry(animations[action][JsonString{binding.direction.view()}], binding.entry);
-      }
-    }
-    j["animations"] = std::move(animations);
   });
 }
 
@@ -665,6 +737,11 @@ Status load_animation_set_json(const char* path, project::Project& project, IoCo
       }
       return;
     }
+    const auto seasons = j.find("seasons");
+    if (seasons != j.end() and !r.object(*seasons, "seasons"))
+    {
+      return;
+    }
     at = project::intern_animation_set(project, name.view());
     if (at == project::kNoAnimationSet)
     {
@@ -672,49 +749,27 @@ Status load_animation_set_json(const char* path, project::Project& project, IoCo
       return;
     }
     AnimationSet& set = project.animations[at];
-    set.kind = is_static_file(*animations) ? AnimationKind::kStatic : AnimationKind::kObject;
+    set.kind = is_static_file(*animations, seasons == j.end() ? nullptr : &*seasons) ? AnimationKind::kStatic
+                                                                                     : AnimationKind::kObject;
     if (const auto preview = j.find("preview"); preview != j.end())
     {
       set.has_preview = load_entry(r, *preview, set.preview, "preview");
     }
-    for (auto itr = animations->begin(); itr != animations->end() and r.ok(); ++itr)
+    load_bindings(r, *animations, set, {});
+    if (seasons == j.end())
     {
-      const std::string_view action{itr.key()};
-      const Json& value = itr.value();
-      if (value.is_null())
+      return;
+    }
+    for (auto itr = seasons->begin(); itr != seasons->end() and r.ok(); ++itr)
+    {
+      const std::string_view season{itr.key()};
+      if (season.empty() or season.size() > Name::capacity())
       {
-        continue;
+        r.fail("'seasons' has one whose name is empty or too long");
       }
-      if (set.kind == AnimationKind::kStatic)
+      else if (r.object(itr.value(), season))
       {
-        AnimationEntry entry;
-        if (!load_entry(r, value, entry, action))
-        {
-          return;
-        }
-        set_binding(set, action, {}, entry);
-        continue;
-      }
-      if (!r.object(value, action))
-      {
-        return;
-      }
-      for (auto dir = value.begin(); dir != value.end() and r.ok(); ++dir)
-      {
-        if (dir.value().is_null())
-        {
-          continue;
-        }
-        AnimationEntry entry;
-        if (!load_entry(r, dir.value(), entry, dir.key()))
-        {
-          return;
-        }
-        if (!set_binding(set, action, std::string_view{dir.key()}, entry))
-        {
-          r.fail("'%s' holds more than %zu bindings", path, kMaxAnimationBindings);
-          return;
-        }
+        load_bindings(r, itr.value(), set, season);
       }
     }
   });

@@ -6820,14 +6820,80 @@ void smoke(App& app)
       report(app, Status::error("a static's floating text did not read back as it was written"));
     }
     app.game_object.open = false;
-    app.properties_window = false;
-    app.animation.open = false;
+    // One season of its own, by the command its properties have: drawn in that season and in no other, on the
+    // ground that it stands on all year
+    const std::size_t set = (clone == level::kNoGameObject)
+      ? project::kNoAnimationSet
+      : project::find_animation_set(pr, pr.game_objects[clone].animations.view());
+    if (set == project::kNoAnimationSet or pr.seasons.size() < 2)
+    {
+      report(app, Status::error("no static, or no second season, to give seasonal animations"));
+      break;
+    }
+    const project::RestSprite all_year = project::rest_sprite(pr, pr.game_objects[clone]);
+    const Name snowy = "smoke_snowy";
+    const level::FrameGroup drift{.rect = {16, 16, 16, 16}};
+    if (
+      !all_year.found() or
+      level::set_sequence(pr.sprites[all_year.sequence.sheet], snowy.view(), &drift, 1) == level::kNoSequence)
+    {
+      report(app, Status::error("no sprite for a static to have in one season"));
+      break;
+    }
+    const std::size_t viewed = app.view.season;
+    app.view.season = 0;
+    const ObjectLook before = look_of(app, pr.game_objects[clone]);
+    app.project_modified = false;
+    fill_static_animations(app, pr.animations[set], snowy, pr.seasons[1].name.view());
+    const ObjectLook same = look_of(app, pr.game_objects[clone]);
+    app.view.season = 1;
+    const ObjectLook seasonal = look_of(app, pr.game_objects[clone]);
+    app.view.season = viewed;
+    const auto drawn_alike = [](const ObjectLook& a, const ObjectLook& b) {
+      return a.texture == b.texture and a.uv0.x == b.uv0.x and a.uv0.y == b.uv0.y and a.uv1.x == b.uv1.x and
+        a.uv1.y == b.uv1.y;
+    };
+    if (!app.project_modified or !drawn_alike(before, same) or drawn_alike(before, seasonal))
+    {
+      report(app, Status::error("a static's animations for one season are not what the map shows in that one alone"));
+    }
+    if (before.ground.width != seasonal.ground.width or before.ground.top != seasonal.ground.top)
+    {
+      report(app, Status::error("the ground a static stands on changed with the season being looked at"));
+    }
+    // Both windows that edit them are drawn with the season chosen
+    select_game_object(app, clone);
+    app.properties_window = true;
+    app.animation.season = pr.seasons[1].name;
+    edit_animation_set(app, set);
     file_action(app, FileAction::kSaveProjectAs, app.project_path.c_str());
     break;
   }
   case 125: {
     // One box and one baseline over animations of three lengths, cut three ways, on two sheets
     project::Project& pr = *app.project;
+    {
+      const ImGuiWindow* const animations = ImGui::FindWindowByName("Object animations");
+      if (animations == nullptr or !animations->Active)
+      {
+        report(app, Status::error("the Object animations window is not on screen"));
+      }
+      const Name name = pr.animations[app.animation.set].name;
+      const std::size_t bound = pr.animations[app.animation.set].bindings.size();
+      file_action(
+        app, FileAction::kLoadAnimation, format<256>("smoke_project/animation/%s.animation.json", name.c_str()));
+      const std::size_t back = project::find_animation_set(pr, name.view());
+      if (
+        bound != 2 * level::kActivityNames.size() or back == project::kNoAnimationSet or
+        pr.animations[back].bindings.size() != bound or
+        level::find_binding(pr.animations[back], "Active", {}, pr.seasons[1].name.view()) == level::kNoBinding)
+      {
+        report(app, Status::error("a season's animations did not read back as they were written"));
+      }
+      app.animation.season.clear();
+      app.animation.open = false;
+      app.properties_window = false;
+    }
     const project::SequenceRef up = project::find_sequence(pr, "smoke_stride_up");
     const std::size_t sheet = project::add_sprite_sheet(pr, "smoke_boxes");
     if (!up.found() or sheet == project::kNoSpriteSheet)

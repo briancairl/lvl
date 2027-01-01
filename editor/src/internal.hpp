@@ -677,8 +677,11 @@ std::size_t give_animation_set(App& app, std::size_t index, std::size_t copied);
 /// Opens the Object animations window on a set
 void edit_animation_set(App& app, std::size_t set);
 
-/// Has every state of a static's animation set show one sequence
-void fill_static_animations(App& app, level::AnimationSet& set, const Name& sequence);
+/// Has every state of a static's animation set show one sequence, during one season or all year
+void fill_static_animations(App& app, level::AnimationSet& set, const Name& sequence, std::string_view season = {});
+
+/// The combo of which season's animations are edited (AnimationWindow::season), with all year first
+void animation_season_combo(App& app);
 
 /// Adds object <code>index</code> to the chosen scatter profile, making one if there is none, and shows it
 bool scatter_game_object(App& app, std::size_t index);
@@ -802,8 +805,8 @@ struct WeatherSpan
  */
 WeatherSpan weather_span(float origin, float size, float tile, float offset, bool tiled);
 
-/// The combo over every sequence the project's sheets define, plus "(none)" and whatever is named
-bool sequence_combo(App& app, const char* label, Name& frames);
+/// The combo over every sequence the project's sheets define, plus <code>none</code> and whatever is named
+bool sequence_combo(App& app, const char* label, Name& frames, const char* none = "(none)");
 
 /**
  * @brief Renames sequence <code>sequence</code> of the open sheet, and every binding naming it
@@ -820,7 +823,7 @@ bool rename_sequence(App& app, std::size_t sequence, std::string_view name);
  * stem answers a whole row -- which is what makes a grid of 120 cells bearable to author. Only
  * where the sequence really exists: a stem that names nothing for a direction leaves that cell as
  * it was and is counted in <code>fill_missing</code>, rather than filling the grid with names that
- * resolve to nothing.
+ * resolve to nothing. It is the row of the season being edited (<code>App::animation.season</code>).
  */
 void fill_animation_row(App& app, level::AnimationSet& set, std::size_t row, bool whole_grid);
 
