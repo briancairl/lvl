@@ -2855,6 +2855,86 @@ void catalogs_panel(App& app)
 // Project: its member levels, tilesets and rule sets
 // -------------------------------------------------------------------------------------------------
 
+namespace
+{
+
+/// A row of the Project panel for a soundfont. <code>bytes</code> is 0 for one that is not in the project's folder.
+void soundfont_row(App& app, const Path& path, std::size_t bytes)
+{
+  const project::Project& pr = *app.project;
+  const bool used = pr.soundfont == path;
+  ImGui::PushID(path.c_str());
+  if (delete_button("Remove from the project"))
+  {
+    request_delete_soundfont(app, path.view());
+  }
+  const std::string_view name = project::file_name(path.view());
+  ImGui::Text("%.*s%s", static_cast<int>(name.size()), name.data(), used ? " (in use)" : "");
+  ImGui::SetItemTooltip("%s", path.c_str());
+  ImGui::SameLine();
+  if (Path absolute; bytes > 0)
+  {
+    ImGui::TextDisabled("%.1f MiB", static_cast<double>(bytes) / (1 << 20));
+  }
+  else if (!project::resolve(pr.root.view(), path.view(), absolute).ok or !file::exists(absolute.c_str()))
+  {
+    ImGui::TextColored(ImVec4{0.95F, 0.45F, 0.40F, 1.0F}, "file not found");
+  }
+  else if (!app.project_path.empty() and project::points_outside(pr.root.view(), path.view()))
+  {
+    ImGui::TextColored(ImVec4{0.95F, 0.80F, 0.40F, 1.0F}, "outside the project");
+    ImGui::SameLine();
+    if (ImGui::SmallButton("Copy in"))
+    {
+      copy_asset_into_project(app, FileAction::kSoundfont, path.view());
+    }
+  }
+  else
+  {
+    ImGui::TextDisabled("%s", path.c_str());
+  }
+  ImGui::PopID();
+}
+
+/// Every soundfont the project has, of which it plays with one
+void soundfont_list(App& app)
+{
+  info_header(
+    "Soundfonts",
+    "What the project's songs and MIDI files are played with. It plays with one at a time, which is chosen here or "
+    "in the Songs window. The others in its folder are only kept there, such as a small one exported for the game.\n\n"
+    "Removing one deletes its file, if that is in the project's assets/soundfonts folder. One that is elsewhere is no "
+    "longer used, and its file is left alone.");
+  if (ImGui::IsWindowAppearing())
+  {
+    app.sound.fonts.stale = true;
+  }
+  ImGui::PushID("soundfonts");
+  // A copy, as choosing or removing one changes it
+  const Path used = app.project->soundfont;
+  const std::span<const SoundfontFiles::Entry> files = soundfont_files(app);
+  for (const SoundfontFiles::Entry& entry : files)
+  {
+    soundfont_row(app, entry.path, entry.bytes);
+  }
+  const bool listed = std::ranges::find(files, used, &SoundfontFiles::Entry::path) != files.end();
+  if (!used.empty() and !listed)
+  {
+    soundfont_row(app, used, 0);
+  }
+  if (used.empty() and files.empty())
+  {
+    ImGui::TextDisabled("None; soundfont instruments and MIDI files are silent without one");
+  }
+  if (ImGui::SmallButton("Choose a soundfont..."))
+  {
+    open_file_dialog(app, FileAction::kSoundfont);
+  }
+  ImGui::PopID();
+}
+
+}  // namespace
+
 void project_panel(App& app)
 {
   if (!ImGui::Begin("Project", &app.panels.project))
@@ -2955,6 +3035,7 @@ void project_panel(App& app)
   ImGui::SameLine();
   if (ImGui::SmallButton("Rescan"))
   {
+    app.sound.fonts.stale = true;
     // What the index says is only as fresh as the last save this editor did
     if (auto* job = prepare_job<RescanProjectJob>(app); job != nullptr)
     {
@@ -3068,6 +3149,8 @@ void project_panel(App& app)
       copy_asset_into_project(app, FileAction::kSeedImage, app.generators.seed_image.view());
     }
   }
+
+  soundfont_list(app);
 
   ImGui::SeparatorText("Rule sets");
   for (std::size_t i = 0; i < pr.rules.size(); ++i)

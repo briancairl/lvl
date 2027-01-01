@@ -1017,6 +1017,8 @@ enum class DeleteKind : std::uint8_t
   kGameObject,
   /// Everything filed in a folder of game objects of kind <code>index</code>
   kGameObjectGroup,
+  /// A soundfont (<code>file</code>), and its file if that is the project's own
+  kSoundfont,
 };
 
 /// A delete waiting for confirmation (or, when confirmed, for the end of the frame)
@@ -1033,6 +1035,8 @@ struct PendingDelete
   /// The folder kGameObjectGroup empties, and whether in every level rather than the open one
   Text group;
   bool every_level = false;
+  /// The soundfont, as the project stores it
+  Path file;
   bool confirmed = false;
 };
 
@@ -1385,6 +1389,23 @@ struct SongFiles
   bool stale = true;
 };
 
+/// The soundfonts that the project's folder for them has, whether or not it plays with them
+struct SoundfontFiles
+{
+  struct Entry
+  {
+    /// Relative to the project
+    Path path;
+    std::size_t bytes = 0;
+  };
+  static constexpr std::size_t kCapacity = 32;
+  std::array<Entry, kCapacity> entries;
+  std::size_t count = 0;
+  /// The project they are of
+  Path root;
+  bool stale = true;
+};
+
 /// What is heard, and what it is played with
 struct SoundPlayer
 {
@@ -1407,6 +1428,7 @@ struct SoundPlayer
   /// The one that is loaded, or that would not
   Path font_path;
   FixedString<256> font_problem;
+  SoundfontFiles fonts;
   SongFiles files;
 };
 

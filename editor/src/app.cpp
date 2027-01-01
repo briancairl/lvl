@@ -2413,6 +2413,15 @@ void smoke_drag_on_roll(App& app, float from_tick, int from_pitch, float to_tick
   ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Left, false);
 }
 
+/// Presses the button of a soundfont's row in the Project panel, as of the next frame
+void smoke_remove_soundfont(const char* stored)
+{
+  if (ImGuiWindow* const win = ImGui::FindWindowByName("Project"); win != nullptr)
+  {
+    ImGui::ActivateItemByID(ImHashStr("x##delete", 0, ImHashStr(stored, 0, win->GetID("soundfonts"))));
+  }
+}
+
 void smoke_press(ImGuiKey key, bool ctrl)
 {
   ImGuiIO& io = ImGui::GetIO();
@@ -8845,6 +8854,74 @@ void smoke(App& app)
     app.tool = Tool::kSelect;
     app.view.objects = true;
     app.song.open = true;
+    // The Project panel lists the soundfonts there are, each with a button to remove it
+    app.panels.project = true;
+    ImGui::SetWindowFocus("Project");
+    break;
+  case 307:
+  case 308:
+    break;
+  case 309:
+    if (file::exists("smoke_font.sf2"))
+    {
+      if (soundfont_files(app).size() != 2)
+      {
+        report(app, Status::error("the project has %zu soundfonts listed, not 2", soundfont_files(app).size()));
+      }
+      // One linked in place is not the project's to delete
+      const Path used = app.project->soundfont;
+      std::error_code ec;
+      const Path outside{std::filesystem::absolute("smoke_font.sf2", ec).string()};
+      set_soundfont(app, outside.view());
+      remove_soundfont(app, outside.view());
+      if (!app.project->soundfont.empty() or !file::exists("smoke_font.sf2"))
+      {
+        report(app, Status::error("removing a soundfont from outside the project did not just let go of it"));
+      }
+      set_soundfont(app, used.view());
+      smoke_remove_soundfont("assets/soundfonts/smoke_font.sf2");
+    }
+    break;
+  case 310:
+  case 312:
+  case 314:
+  case 316:
+    // A frame for the button or the key to be taken
+    break;
+  case 311:
+  case 315:
+    if (file::exists("smoke_font.sf2"))
+    {
+      if (!ImGui::IsPopupOpen("Delete?") or app.pending_delete.kind != DeleteKind::kSoundfont)
+      {
+        report(app, Status::error("the button to remove a soundfont did not ask about it"));
+      }
+      smoke_press(ImGuiKey_Enter, false);
+    }
+    break;
+  case 313:
+    if (file::exists("smoke_font.sf2"))
+    {
+      // The one that is not in use goes, and the other is still played with
+      if (
+        file::exists("smoke_project/assets/soundfonts/smoke_font.sf2") or soundfont_files(app).size() != 1 or
+        app.project->soundfont != std::string_view{"assets/soundfonts/small.sf2"} or soundfont(app) == nullptr)
+      {
+        report(app, Status::error("removing a soundfont that is not in use did not remove just that"));
+      }
+      app.project_modified = false;
+      smoke_remove_soundfont("assets/soundfonts/small.sf2");
+    }
+    break;
+  case 317:
+    if (
+      file::exists("smoke_font.sf2") and
+      (file::exists("smoke_project/assets/soundfonts/small.sf2") or !soundfont_files(app).empty() or
+       !app.project->soundfont.empty() or soundfont(app) != nullptr or !app.sound.font_problem.empty() or
+       !app.project_modified))
+    {
+      report(app, Status::error("removing the soundfont in use did not leave the project without one"));
+    }
     break;
   default:
     // Finish through "Save and quit": the editor exits once the save succeeds

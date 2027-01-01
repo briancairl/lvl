@@ -292,6 +292,10 @@ void apply(App& app, const PendingDelete& d)
     remove_game_objects(app, doomed);
     break;
   }
+  case DeleteKind::kSoundfont:
+    // No part of the level, nor of the project unless it plays with it
+    remove_soundfont(app, d.file.view());
+    return;
   case DeleteKind::kProperty:
     if (d.owner >= pr.tilesets.size() or d.index >= pr.tilesets[d.owner].properties.size())
     {
