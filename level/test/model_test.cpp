@@ -1249,6 +1249,50 @@ TEST_F(LevelModel, PortalsAndPathGraphs)
   EXPECT_TRUE(level.registry.view<PathEdge>().empty());
 }
 
+TEST_F(LevelModel, APathIsALineOrALoopOrHasPartsNobodyComesTo)
+{
+  Level level{arena};
+  create_default(level, Settings{.extents = {32, 32}});
+  Registry& reg = level.registry;
+  const GraphId other = add_graph(level, "other", GraphKind::kRoad);
+  create_path_edge(reg, create_path_node(reg, other, {1, 1}), create_path_node(reg, other, {2, 1}));
+  const GraphId id = add_graph(level, "guards", GraphKind::kPatrol);
+  EXPECT_EQ(path_shape(reg, id).nodes, 0UL);
+
+  const Entity a = create_path_node(reg, id, {0, 0});
+  PathShape shape = path_shape(reg, id);
+  EXPECT_EQ(shape.nodes, 1UL);
+  EXPECT_FALSE(shape.closed or shape.forks or shape.in_pieces) << "a post to stand at";
+
+  const Entity b = create_path_node(reg, id, {10, 0});
+  const Entity c = create_path_node(reg, id, {10, 10});
+  create_path_edge(reg, b, a, 1.0F, false);
+  EXPECT_TRUE(path_shape(reg, id).in_pieces);
+  create_path_edge(reg, b, c);
+  shape = path_shape(reg, id);
+  EXPECT_EQ(shape.nodes, 3UL);
+  EXPECT_FALSE(shape.closed or shape.forks or shape.in_pieces) << "a line, whichever way its edges were drawn";
+
+  const Entity closing = create_path_edge(reg, c, a);
+  shape = path_shape(reg, id);
+  EXPECT_TRUE(shape.closed);
+  EXPECT_FALSE(shape.forks or shape.in_pieces);
+  const Entity d = create_path_node(reg, id, {0, 20});
+  EXPECT_TRUE(path_shape(reg, id).in_pieces) << "a loop, and a node that is not on it";
+  create_path_edge(reg, b, d);
+  EXPECT_TRUE(path_shape(reg, id).forks);
+
+  // Away with that, and there are two ways between two nodes, which is a loop as well
+  destroy_path_node(reg, d);
+  reg.destroy(closing);
+  destroy_path_node(reg, c);
+  create_path_edge(reg, a, b, 1.0F, false);
+  shape = path_shape(reg, id);
+  EXPECT_EQ(shape.nodes, 2UL);
+  EXPECT_TRUE(shape.closed);
+  EXPECT_FALSE(shape.forks or shape.in_pieces);
+}
+
 TEST_F(LevelModel, APortalIsComeOutOfInItsMiddleOrSoFarOffIt)
 {
   Portal portal{.exit = Direction::kSouth};

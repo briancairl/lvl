@@ -597,6 +597,8 @@ struct GameObjectWindow
   std::size_t rows = 0;
   /// The open level's name before it was edited, for the objects in it to follow
   Name level_was;
+  /// And a path graph's, for those that go along it
+  Name graph_was;
   /// The tool as of the last frame: choosing the Object tool opens the window
   Tool last_tool = Tool::kPaint;
 };

@@ -161,7 +161,7 @@ struct StatusData
 /**
  * @brief One object, static or light
  *
- * Which fields mean anything follows from the kind; gft reads <code>equipment</code>, the
+ * Which fields mean anything follows from the kind; gft reads <code>equipment</code>, <code>path</code>, the
  * <code>health</code>..<code>light</code> blocks and <code>velocity</code> on an object, <code>action</code>,
  * <code>description</code> and <code>status_applied</code> on a static, and nothing but the light on a light.
  * What a static holds is in <code>equipment</code> too, and is "items" in the file as gft has it.
@@ -193,6 +193,10 @@ struct GameObject
   Text material;
   /// A marker name or type it is moved to when the game starts, in place of its own position
   Text spawn;
+  /// A character's: the path graph of its level that it goes along, by name; empty for none
+  Text path;
+  /// Whether it goes on doing so: around a loop, or back and forth along a line, rather than once
+  bool path_repeat = true;
   /// A static's floating text, shown above it while the player is near; empty for none
   Text description;
   /// A static's starting activity, one of <code>kActivityNames</code>; empty for gft's own default
@@ -238,6 +242,9 @@ using GameObjects = memory::Vector<GameObject>;
 
 /// True when <code>type</code> is one gft knows for that kind (a light has none, and needs none)
 [[nodiscard]] bool known_type(GameObjectKind kind, std::string_view type);
+
+/// True for the types of object that walk, which are what can be given a path to go along
+[[nodiscard]] bool can_walk(GameObjectKind kind, std::string_view type);
 
 /// An object of <code>kind</code> with the fields a new one starts with: its first type, and a light if it is one
 ///

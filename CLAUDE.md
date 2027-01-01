@@ -1775,6 +1775,19 @@ sequence each, since that is all a static's set says, and "All" plays one in eve
 season can have its own.
 "New..." gives an object a set of its own, of the kind it plays, and a copy of the one it had shared.
 
+**A character may go along a path** (`GameObject::path`, and `path_repeat`; `"path": {"name": ..., "repeat": ...}` in the
+file): a path graph of the level it is in, by name, which gft has it walk from the nearest node on whenever it has
+nothing else to do. Any kind of graph will do, any number of objects may share one, and the player can have one too
+(`can_walk`). It stands at each node for as long as the node's `wait` says, which the map shows beside it. In the
+properties it is "Path" and "Repeat": around a loop, back and forth along a line, or once.
+
+- **It should be one line or one loop.** The game goes along each edge once, so where a graph forks or is in pieces there
+  are nodes nobody comes to. `level::path_shape` tells, and the object is red and says so (`path_problem`), as it does
+  where the graph is not there or has no nodes. Only the open level's graphs can be looked at.
+- **Renaming a graph has the objects of its level follow** once it is typed (`project::rename_object_path`), and
+  deleting one says how many go along it. They then name what is not there, as with anything else that is deleted.
+- The map draws a line from the selected object to the node that it starts at.
+
 **A static may have floating text** (`GameObject::description`, `"description"` in the file as gft has it): the box
 that floats above it while the player is beside it and facing it, and that they scroll a line at a time. The text is all
 there is to configure, and only statics have any. In the properties it is "Floating text".
@@ -2859,7 +2872,8 @@ one check to mark required:
   nothing lost, a wrong file leaving the project alone, a project with none gaining no file, many removed
   at once with the index still right, statics holding things (four, never a character, copied and removed as
   equipment is, and read and written as `"items"`), a light's flicker written only where there is one, and a forest of
-  thousands written, read back and looked up.
+  thousands written, read back and looked up. And paths: read, written only where there is one, and followed when
+  renamed in their own level alone.
 - `//project`: a material's sounds surviving the manifest, one that says only its file getting the defaults for its
   event, and events, volumes and pitches the game could not play refused; the sector size and each level's index surviving the manifest, and neither key written
   for a project not using them; weather effects and patterns added and found by name (a second of one name refused),

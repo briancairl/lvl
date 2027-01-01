@@ -35,6 +35,11 @@ Text starting_action(GameObjectKind kind, std::string_view type)
   return (kind == GameObjectKind::kStatic and type == "Chest") ? Text{"Inactive"} : Text{};
 }
 
+bool can_walk(GameObjectKind kind, std::string_view type)
+{
+  return kind == GameObjectKind::kObject and (type == "Player" or type == "NonPlayer");
+}
+
 bool known_type(GameObjectKind kind, std::string_view type)
 {
   switch (kind)

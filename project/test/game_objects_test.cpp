@@ -488,6 +488,49 @@ TEST(GameObjects, ALightSaysHowMuchItFlickersOnlyWhenItDoes)
   EXPECT_FLOAT_EQ(q.game_objects[find(q, "lamp")].light->flicker, 0.75F);
 }
 
+TEST(GameObjects, CharactersGoAlongThePathsOfTheirLevel)
+{
+  const std::string root = temp_dir("lvl-game-objects-path");
+  const std::string manifest = root + "/project.json";
+  const std::string file = root + "/objects/objects.json";
+  Fixture f;
+  project::Project p{f.project_arena};
+  project::create_default(p, "world", root);
+  project::add_level(p, "a", "levels/a.json");
+  project::add_level(p, "b", "levels/b.json");
+  const std::size_t guard = add(p, GameObjectKind::kObject, "guard", "NonPlayer");
+  const std::size_t player = add(p, GameObjectKind::kObject, "player", "Player");
+  const std::size_t elsewhere = add(p, GameObjectKind::kObject, "elsewhere", "NonPlayer", "b");
+  ASSERT_TRUE(project::save_project(manifest.c_str(), p, f.ctx).ok);
+  EXPECT_EQ(read_text(file).find("\"path\""), std::string::npos) << "one that goes along none is written as it was";
+
+  for (const std::size_t index : {guard, player, elsewhere})
+  {
+    p.game_objects[index].path = "rounds";
+    EXPECT_TRUE(project::check_game_object(p, index).empty()) << project::check_game_object(p, index);
+  }
+  p.game_objects[player].path_repeat = false;
+  // Renamed in one level, it is another level's that keeps the name
+  EXPECT_EQ(project::count_on_path(p, "a", "rounds"), 2U);
+  EXPECT_EQ(project::rename_object_path(p, "a", "rounds", "night rounds"), 2U);
+  EXPECT_EQ(project::rename_object_path(p, "a", "night rounds", ""), 0U) << "a name being cleared takes nothing along";
+  EXPECT_EQ(p.game_objects[guard].path.view(), "night rounds");
+  EXPECT_EQ(p.game_objects[elsewhere].path.view(), "rounds");
+
+  ASSERT_TRUE(project::save_project(manifest.c_str(), p, f.ctx).ok);
+  Fixture g;
+  project::Project q{g.project_arena};
+  ASSERT_TRUE(project::load_project(manifest.c_str(), q, g.ctx).ok);
+  const level::GameObject& guard_read = q.game_objects[find(q, "guard")];
+  EXPECT_EQ(guard_read.path.view(), "night rounds");
+  EXPECT_TRUE(guard_read.path_repeat);
+  EXPECT_TRUE(guard_read.extra.empty()) << "a key lvl reads is not kept as one it does not";
+  EXPECT_FALSE(q.game_objects[find(q, "player")].path_repeat);
+
+  p.game_objects[guard].type = "Item";
+  EXPECT_NE(project::check_game_object(p, guard).view().find("night rounds"), std::string_view::npos);
+}
+
 TEST(GameObjects, AFileThatIsWrongLeavesTheProjectAlone)
 {
   const std::string root = temp_dir("lvl-game-objects-bad");

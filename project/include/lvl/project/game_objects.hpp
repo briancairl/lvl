@@ -106,6 +106,13 @@ Status rename_game_object(Project& project, std::size_t index, std::string_view 
 /// Reassigns every game object of level <code>from</code> to level <code>to</code>; returns how many
 std::size_t rename_object_level(Project& project, std::string_view from, std::string_view to);
 
+/// Has every game object of level <code>level</code> that goes along path <code>from</code> go along <code>to</code>;
+/// returns how many
+std::size_t rename_object_path(Project& project, std::string_view level, std::string_view from, std::string_view to);
+
+/// How many game objects of level <code>level</code> go along its path <code>path</code>
+[[nodiscard]] std::size_t count_on_path(const Project& project, std::string_view level, std::string_view path);
+
 /// The object or static that has game object <code>index</code>, or <code>level::kNoGameObject</code>
 [[nodiscard]] std::size_t carrier_of(const Project& project, std::size_t index);
 

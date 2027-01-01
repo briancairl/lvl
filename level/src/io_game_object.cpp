@@ -53,8 +53,11 @@ namespace
 /// The section of the file each kind is in, by kind
 constexpr std::array<std::string_view, 3> kSections = {"objects", "statics", "light_emitters"};
 
+/// As many as the kind with the most of them has; the others' lists end in empty ones
+constexpr std::size_t kMostKeys = 17;
+
 /// The keys lvl reads for each kind; anything else is kept as it was (GameObject::extra)
-constexpr std::array<std::string_view, 16> kObjectKeys = {
+constexpr std::array<std::string_view, kMostKeys> kObjectKeys = {
   "type",
   "world",
   "animations",
@@ -70,8 +73,9 @@ constexpr std::array<std::string_view, 16> kObjectKeys = {
   "light_emitter",
   "speed_profile",
   "equipment",
+  "path",
   "group"};
-constexpr std::array<std::string_view, 16> kStaticKeys = {
+constexpr std::array<std::string_view, kMostKeys> kStaticKeys = {
   "type",
   "world",
   "animations",
@@ -83,15 +87,11 @@ constexpr std::array<std::string_view, 16> kStaticKeys = {
   "description",
   "status_applied",
   "items",
-  "group",
-  "",
-  "",
-  "",
-  ""};
-constexpr std::array<std::string_view, 16> kLightKeys =
-  {"world", "position", "radius", "intensity", "flicker", "group", "", "", "", "", "", "", "", "", "", ""};
+  "group"};
+constexpr std::array<std::string_view, kMostKeys> kLightKeys =
+  {"world", "position", "radius", "intensity", "flicker", "group"};
 
-const std::array<std::string_view, 16>& keys_of(GameObjectKind kind)
+const std::array<std::string_view, kMostKeys>& keys_of(GameObjectKind kind)
 {
   switch (kind)
   {
@@ -299,6 +299,10 @@ void load_object_blocks(json::Reader& r, const Json& j, project::Project& projec
     r.get_optional(b, "slow_speed", v.slow_speed);
     r.get_optional(b, "move_speed", v.move_speed);
     r.get_optional(b, "fast_speed", v.fast_speed);
+  });
+  with_block(r, j, "path", [&](const Json& b) {
+    get_text(r, b, "name", Name::kMaxLength, project, out.path);
+    r.get_optional(b, "repeat", out.path_repeat);
   });
   load_carried(r, j, "equipment", project, out);
 }
@@ -693,6 +697,13 @@ void save_object_blocks(Json& j, const GameObject& object)
     json::write(b, "move_speed", object.speed->move_speed);
     json::write(b, "fast_speed", object.speed->fast_speed);
     j["speed_profile"] = std::move(b);
+  }
+  if (!object.path.empty())
+  {
+    Json b = Json::object();
+    save_text(b, "name", object.path);
+    json::write(b, "repeat", object.path_repeat);
+    j["path"] = std::move(b);
   }
   save_carried(j, "equipment", object);
 }

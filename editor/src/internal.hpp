@@ -8,6 +8,7 @@
 #pragma once
 
 // C++ Standard Library
+#include <limits>
 #include <string_view>
 #include <utility>
 
@@ -661,6 +662,18 @@ void select_game_object(App& app, std::size_t index);
 [[nodiscard]] FixedString<192> game_object_problem(const App& app, std::size_t index);
 /// The same with <code>open_level_name</code> already looked up, for whoever asks about many
 [[nodiscard]] FixedString<192> game_object_problem(const App& app, std::size_t index, const Name& here);
+
+/// No path graph
+inline constexpr level::GraphId kNoGraph = std::numeric_limits<level::GraphId>::max();
+
+/// The path graph <code>object</code> goes along, or <code>kNoGraph</code>; also if it is not in <code>here</code>, the
+/// open level
+[[nodiscard]] level::GraphId path_of(const App& app, const level::GameObject& object, const Name& here);
+
+/// What is wrong with the path <code>object</code> goes along, or an empty string
+///
+/// The game goes along one from end to end, so one that is no single line or loop has parts nobody gets to.
+[[nodiscard]] FixedString<192> path_problem(const App& app, const level::GameObject& object, const Name& here);
 
 /// "RangedWeapon1" as "ranged_weapon1": what an object of a type is called until it is given a name
 [[nodiscard]] Name object_type_name(std::string_view type);
