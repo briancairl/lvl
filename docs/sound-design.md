@@ -12,7 +12,7 @@ go in the slots that hold recorded audio today, and recorded audio keeps working
 
 | | Has | Lacks |
 |---|---|---|
-| lvl-sound | A graph of elements (sequencer, piano roll, drums, oscillator, soundfont, delay, reverb, vibrato, pitch modulation, speaker), scenes, MIDI, soundfonts, a JSON format | Sound output, signals from the game, anything to edit a song with. |
+| lvl-sound | A graph of elements (sequencer, piano roll, drums, oscillator, soundfont, delay, reverb, vibrato, pitch modulation, speaker), scenes, waves and curves for their parameters, MIDI, soundfonts, a JSON format | Sound output, signals from the game, anything to edit a song with. |
 | gft | Ambient tracks by region, season and day/night; weather tracks; sounds by material and event; reverb and delay per region | Anything generated. Each track runs its own reverb and delay, at 11 kHz. |
 | lvl | Every slot that names an audio file | Any sound output: it cannot even play the files it assigns. |
 
@@ -104,6 +104,10 @@ A song can use them in three ways, all authored in lvl:
 - **Generators**: elements that write notes instead of holding them: a random walk in key, an arpeggiator, a Euclidean
   rhythm, a drone. They are seeded, so the same seed gives the same music.
 
+Parameters also move without the game: a **wave** goes up and down by the beat, and a **curve** is drawn for a scene.
+Both are part of the song and add to what the parameter is otherwise, which is what it is set to or what a signal has it
+be. So a song's own movement and what the game does to it can go together.
+
 gft's rule against AI-generated assets holds. The engine is code, but songs, sounds and rules are yours to write, and I
 will only add plain test tones for the tests.
 
@@ -112,7 +116,7 @@ will only add plain test tones for the tests.
 Songs and sounds turned out to be the same thing but for whether they end, so one window has both.
 
 - **Song window**: transport, lanes, scenes, and a piano roll with draw, move, resize, velocity, box select, snap,
-  scale highlighting and a playhead. Drawn with ImGui.
+  scale highlighting and a playhead. Under it, a lane for the curve of any one parameter. Drawn with ImGui.
 - **Instrument graph**: the elements and wires of a lane, on a canvas in the same window.
 - **Sounds**: design a one-shot, hear it, set its variants.
 - **Play buttons** on every existing audio slot, recorded files included.
@@ -130,7 +134,7 @@ Each is useful by itself and gets its own pull request.
    plays with the project's soundfont, and a trimmed one is used in its place by naming it in the game's own config.
 4. **Dynamics** (done): signals, modulation, scene rules and generators. How hard the game says that it rains, blows or
    is dangerous was chosen by reading its numbers, and is to be tuned by ear once there is a song to do it with. Sounds
-   follow nothing, as the game renders them once.
+   follow nothing, as the game renders them once. They can have waves and curves.
 5. **Unify** (done): recorded tracks and sounds go through the same mixer, with one full-rate reverb and delay for where
    the player is instead of one per track. How loud a sound is from where is OpenAL's own rule, worked out from what was
    measured of it. The reverb decays as it did, and now has the highs that running at 11 kHz took away.

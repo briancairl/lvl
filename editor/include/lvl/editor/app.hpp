@@ -1286,6 +1286,10 @@ enum class RollDrag : std::uint8_t
   kSeek,
   /// Turning the steps of a pattern on or off
   kSteps,
+  /// Moving a point of a curve, taking them out, or moving what is seen, in the lane under the notes
+  kCurve,
+  kCurveErase,
+  kCurvePan,
   /// Moving what is seen, not the notes
   kPan,
 };
@@ -1334,6 +1338,21 @@ struct PianoRoll
   /// The size of a step's square, when it was those that were drawn
   float step_width = 0.0F;
   float step_height = 0.0F;
+};
+
+/// The lane under the notes, with the curve of one parameter. It is as far along and as wide as the notes are.
+struct CurveLane
+{
+  bool shown = false;
+  /// Which parameter of which element
+  std::size_t element = sound::kNoElement;
+  std::size_t param = 0;
+  /// The point that is being moved
+  std::size_t grabbed = 0;
+  /// Where it was when it was last drawn, on the screen: where the parameter is at the most it can be, and the least
+  float origin_x = 0.0F;
+  float top = 0.0F;
+  float bottom = 0.0F;
 };
 
 /// The instrument graph's canvas
@@ -1396,6 +1415,7 @@ struct SongWindow
   std::size_t notes = 0;
   audio::NotePick pick;
   PianoRoll roll;
+  CurveLane curve;
   SongGraph graph;
   /// A tick to start playing from
   std::int32_t cursor = 0;

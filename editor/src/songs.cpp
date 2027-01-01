@@ -69,6 +69,7 @@ void begin_song(App& app, std::string_view path, bool saved)
   w.changed = false;
   w.scene = 0;
   w.element = 0;
+  w.curve.element = kNoElement;
   w.notes = kNoElement;
   w.pick.reset();
   w.cursor = 0;
@@ -972,7 +973,7 @@ void element_fields(App& app)
     {
       // What it comes to as things are, which is not for its slider to say
       const sound::Modulation& m = *sound::find_modulation(song, w.element, i);
-      float now = std::lerp(m.from, m.to, w.signals[static_cast<std::size_t>(m.signal)]);
+      float now = param_now(app, w.element, i);
       ImGui::BeginDisabled();
       param_slider(label.c_str(), param, now);
       ImGui::EndDisabled();
@@ -1079,8 +1080,13 @@ void delete_element(App& app, std::size_t element)
     w.notes = kNoElement;
     w.pick.reset();
   }
+  if (w.curve.element == element)
+  {
+    w.curve.element = kNoElement;
+  }
   after(w.element);
   after(w.notes);
+  after(w.curve.element);
   w.graph.wiring = w.graph.moving = kNoElement;
   check_selection(app);
   song_changed(app, "Delete element");
