@@ -40,6 +40,7 @@ constexpr std::array<std::string_view, kFolderCount> kFolderPaths = {
   "assets/soundfonts",
   "songs",
   "sounds",
+  "dialogues",
   "artifacts",
   "sectors"};
 
@@ -59,6 +60,7 @@ constexpr std::array<std::string_view, kFolderCount> kFolderLabels = {
   "Soundfonts",
   "Songs",
   "Sounds",
+  "Dialogues",
   "Artifacts",
   "Sectors"};
 

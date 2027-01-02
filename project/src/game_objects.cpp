@@ -503,6 +503,19 @@ Status rename_game_object(Project& project, std::size_t index, std::string_view 
           object.equipment[i] = intern_text(project, name);
         }
       }
+      if (object.dialogues.view().find(old.view()) == std::string_view::npos)
+      {
+        continue;
+      }
+      level::DialogueList list = level::read_dialogues(object.dialogues.view());
+      for (std::size_t i = 0; i < list.count; ++i)
+      {
+        if (list.entries[i].with == old)
+        {
+          list.entries[i].with.assign(name);
+        }
+      }
+      object.dialogues = intern_text(project, level::pack_dialogues(list).view());
     }
   }
   project.game_objects[index].name.assign(name);
@@ -771,6 +784,50 @@ FixedString<192> check_game_object(const Project& project, std::size_t index, st
   {
     out.assign(format<192>("It is to go along path '%s', and only a character can.", object.path.c_str()));
     return out;
+  }
+  if (!object.dialogues.empty())
+  {
+    if (!level::can_talk(object.kind, object.type.view()))
+    {
+      out.assign("It has a dialogue, and only a character can.");
+      return out;
+    }
+    const level::DialogueList list = level::read_dialogues(object.dialogues.view());
+    // One that is with a player by name is the same as one with whoever plays, and the game refuses to start on two
+    const auto with_player = [&project](const level::DialogueList::Entry& entry) {
+      const std::size_t with = find_game_object(project, GameObjectKind::kObject, entry.with.view());
+      return entry.with.empty() or (with != kNoGameObject and project.game_objects[with].type == "Player");
+    };
+    for (std::size_t i = 0; i < list.count; ++i)
+    {
+      const level::DialogueList::Entry& entry = list.entries[i];
+      if (entry.file.empty())
+      {
+        out.assign("One of its dialogues has no file.");
+        return out;
+      }
+      const std::size_t with = find_game_object(project, GameObjectKind::kObject, entry.with.view());
+      if (
+        !entry.with.empty() and
+        (with == kNoGameObject or with == index or
+         !level::can_talk(GameObjectKind::kObject, project.game_objects[with].type.view())))
+      {
+        out.assign(format<192>("It has a dialogue with '%s', which is nobody it can talk to.", entry.with.c_str()));
+        return out;
+      }
+      for (std::size_t other = 0; other < i; ++other)
+      {
+        if (
+          list.entries[other].with == entry.with or
+          ((entry.with.empty() or list.entries[other].with.empty()) and with_player(entry) and
+           with_player(list.entries[other])))
+        {
+          out.assign(format<192>(
+            "It has two dialogues with %s, and can have one.", with_player(entry) ? "the player" : entry.with.c_str()));
+          return out;
+        }
+      }
+    }
   }
   for (std::size_t i = 0; i < object.equipment_count; ++i)
   {

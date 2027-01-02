@@ -290,6 +290,46 @@ void reread_song(App& app);
 /// What the keys do while the Songs window has the focus; true if they are not to do anything else
 bool song_shortcuts(App& app);
 
+// Dialogues (dialogues.cpp)
+
+/// Takes the memory for them, once
+void create_dialogues(App& app);
+
+/// The Dialogues window, if it is open
+void dialogues_window(App& app);
+
+/// Whether the open dialogue has changes that its file does not
+[[nodiscard]] bool dialogue_modified(const App& app);
+
+/// Opens a dialogue, asking first about what is unsaved of the one that is open. <code>path</code> is not relative to
+/// the project.
+void request_dialogue(App& app, std::string_view path);
+
+/// Asks that, once a frame
+void dialogue_prompt(App& app);
+
+/// Makes a new one in the project, and gives its path relative to that. Fails if there is one of that name.
+Status make_dialogue(App& app, std::string_view name, Path& relative);
+
+/// Saves the open one, if there is one; false if that failed
+bool save_dialogue(App& app);
+
+/// Reads the open one again, as its file has been replaced, or closes it if that has gone
+void reread_dialogue(App& app);
+
+/// What the keys do while the Dialogues window has the focus; true if they are not to do anything else
+bool dialogue_shortcuts(App& app);
+
+/// The dialogues there are, relative to the project, looked at again if that may have changed
+/// (<code>DialogueFiles::stale</code>)
+[[nodiscard]] std::span<const Path> dialogue_files(App& app);
+
+/// What a character has to say, and to whom; true if that was changed
+bool object_dialogues(App& app, std::size_t index);
+
+/// Whether the open song or the open dialogue has changes: what is saved by itself, whatever level is open
+[[nodiscard]] inline bool documents_modified(const App& app) { return song_modified(app) or dialogue_modified(app); }
+
 /// The sounds of one material of the project, as the catalogs panel shows them; true if one was changed
 bool material_sounds(App& app, level::MaterialId id);
 

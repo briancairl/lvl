@@ -54,7 +54,7 @@ namespace
 constexpr std::array<std::string_view, 3> kSections = {"objects", "statics", "light_emitters"};
 
 /// As many as the kind with the most of them has; the others' lists end in empty ones
-constexpr std::size_t kMostKeys = 17;
+constexpr std::size_t kMostKeys = 18;
 
 /// The keys lvl reads for each kind; anything else is kept as it was (GameObject::extra)
 constexpr std::array<std::string_view, kMostKeys> kObjectKeys = {
@@ -74,6 +74,7 @@ constexpr std::array<std::string_view, kMostKeys> kObjectKeys = {
   "speed_profile",
   "equipment",
   "path",
+  "dialogue",
   "group"};
 constexpr std::array<std::string_view, kMostKeys> kStaticKeys = {
   "type",
@@ -257,6 +258,46 @@ void load_carried(json::Reader& r, const Json& j, const char* key, project::Proj
   }
 }
 
+/// One dialogue, which is with whoever the player plays, or one by the name of each that it is with
+void load_dialogues(json::Reader& r, const Json& j, project::Project& project, GameObject& out)
+{
+  const auto itr = j.find("dialogue");
+  if (!r.ok() or itr == j.end() or itr->is_null())
+  {
+    return;
+  }
+  DialogueList list;
+  const auto add = [&](std::string_view with, const Json& file) {
+    // What they are put together with cannot be part of a name
+    if (!file.is_string() or with.find_first_of("\t\n") != std::string_view::npos)
+    {
+      return r.fail("'dialogue' is a file, or a file by the name of each it is with");
+    }
+    if (list.count == kMaxObjectDialogues)
+    {
+      return r.fail("more than %zu in 'dialogue'", kMaxObjectDialogues);
+    }
+    DialogueList::Entry& entry = list.entries[list.count++];
+    return (entry.with.assign(with) and entry.file.assign(std::string_view{file.get_ref<const JsonString&>()})) or
+      r.fail("'dialogue' has a name or a path that is too long");
+  };
+  if (itr->is_object())
+  {
+    for (auto each = itr->begin(); each != itr->end(); ++each)
+    {
+      if (!add(std::string_view{each.key()}, each.value()))
+      {
+        return;
+      }
+    }
+  }
+  else if (!add({}, *itr))
+  {
+    return;
+  }
+  keep_text(r, project, pack_dialogues(list).view(), out.dialogues);
+}
+
 void load_object_blocks(json::Reader& r, const Json& j, project::Project& project, GameObject& out)
 {
   with_block(r, j, "velocity", [&](const Json& b) {
@@ -304,6 +345,7 @@ void load_object_blocks(json::Reader& r, const Json& j, project::Project& projec
     get_text(r, b, "name", Name::kMaxLength, project, out.path);
     r.get_optional(b, "repeat", out.path_repeat);
   });
+  load_dialogues(r, j, project, out);
   load_carried(r, j, "equipment", project, out);
 }
 
@@ -704,6 +746,22 @@ void save_object_blocks(Json& j, const GameObject& object)
     save_text(b, "name", object.path);
     json::write(b, "repeat", object.path_repeat);
     j["path"] = std::move(b);
+  }
+  if (const DialogueList list = read_dialogues(object.dialogues.view()); list.count > 0)
+  {
+    if (list.count == 1 and list.entries[0].with.empty())
+    {
+      json::write(j, "dialogue", list.entries[0].file);
+    }
+    else
+    {
+      Json b = Json::object();
+      for (const DialogueList::Entry& entry : list)
+      {
+        json::write(b, entry.with.view(), entry.file);
+      }
+      j["dialogue"] = std::move(b);
+    }
   }
   save_carried(j, "equipment", object);
 }

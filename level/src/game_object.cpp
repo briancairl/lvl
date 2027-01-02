@@ -40,6 +40,44 @@ bool can_walk(GameObjectKind kind, std::string_view type)
   return kind == GameObjectKind::kObject and (type == "Player" or type == "NonPlayer");
 }
 
+bool can_talk(GameObjectKind kind, std::string_view type) { return can_walk(kind, type); }
+
+DialogueList read_dialogues(std::string_view packed)
+{
+  DialogueList list;
+  while (!packed.empty() and list.count < kMaxObjectDialogues)
+  {
+    const std::size_t end = std::min(packed.find('\n'), packed.size());
+    const std::string_view line = packed.substr(0, end);
+    const std::size_t split = line.find('\t');
+    LVL_ASSERT_LT(split, line.size()) << "this was not put together by pack_dialogues";
+    DialogueList::Entry& entry = list.entries[list.count++];
+    entry.with.assign(line.substr(0, split));
+    entry.file.assign(line.substr(split + 1));
+    packed.remove_prefix(std::min(end + 1, packed.size()));
+  }
+  return list;
+}
+
+PackedDialogues pack_dialogues(const DialogueList& list)
+{
+  PackedDialogues out;
+  std::size_t at = 0;
+  const auto put = [&](std::string_view text) {
+    std::copy(text.begin(), text.end(), out.data + at);
+    at += text.size();
+  };
+  for (const DialogueList::Entry& entry : list)
+  {
+    put(entry.with.view());
+    put("\t");
+    // A file yet to be chosen is a tab and nothing after it, which is read back as it is
+    put(entry.file.view());
+    put("\n");
+  }
+  return out;
+}
+
 bool known_type(GameObjectKind kind, std::string_view type)
 {
   switch (kind)

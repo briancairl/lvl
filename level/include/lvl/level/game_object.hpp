@@ -63,6 +63,9 @@ inline constexpr std::size_t kMaxObjectAnimations = 511;
 inline constexpr std::size_t kMaxObjectDescription = 1023;
 /** @} */
 
+/// Most others that one character may have a dialogue with
+inline constexpr std::size_t kMaxObjectDialogues = 8;
+
 /// Which of gft's three tables a game object belongs to
 enum class GameObjectKind : std::uint8_t
 {
@@ -175,6 +178,8 @@ struct GameObject
   /// What everything addresses it by; unique among its kind
   Name name;
   GameObjectKind kind = GameObjectKind::kObject;
+  /// Whether it goes on going along <code>path</code>: around a loop, or back and forth along a line, rather than once
+  bool path_repeat = true;
   /// One of <code>kObjectTypeNames</code> or <code>kStaticTypeNames</code>, or whatever the file said
   Text type;
   /// The folder the editor lists it in, empty for none; written to the file, and nothing to the game
@@ -195,8 +200,8 @@ struct GameObject
   Text spawn;
   /// A character's: the path graph of its level that it goes along, by name; empty for none
   Text path;
-  /// Whether it goes on doing so: around a loop, or back and forth along a line, rather than once
-  bool path_repeat = true;
+  /// A character's: what it has to say, and to whom (see <code>read_dialogues</code>); empty for nothing
+  Text dialogues;
   /// A static's floating text, shown above it while the player is near; empty for none
   Text description;
   /// A static's starting activity, one of <code>kActivityNames</code>; empty for gft's own default
@@ -245,6 +250,37 @@ using GameObjects = memory::Vector<GameObject>;
 
 /// True for the types of object that walk, which are what can be given a path to go along
 [[nodiscard]] bool can_walk(GameObjectKind kind, std::string_view type);
+
+/// True for the types of object that can be talked to
+[[nodiscard]] bool can_talk(GameObjectKind kind, std::string_view type);
+
+/**
+ * @brief The dialogues that a character has, each with somebody
+ *
+ * Most objects have none and the rest nearly always one, so an object holds them as one shared text,
+ * <code>GameObject::dialogues</code>, which is taken apart into this and put together again.
+ */
+struct DialogueList
+{
+  struct Entry
+  {
+    /// The object it is with, by name; empty for whoever the player plays
+    Name with;
+    /// The file, relative to the project
+    Path file;
+  };
+  std::array<Entry, kMaxObjectDialogues> entries = {};
+  std::size_t count = 0;
+
+  [[nodiscard]] auto begin() const { return entries.begin(); }
+  [[nodiscard]] auto end() const { return entries.begin() + static_cast<std::ptrdiff_t>(count); }
+};
+
+/// Room for all that a list may have in it
+using PackedDialogues = FixedString<kMaxObjectDialogues * (64 + 512) + 1>;
+
+[[nodiscard]] DialogueList read_dialogues(std::string_view packed);
+[[nodiscard]] PackedDialogues pack_dialogues(const DialogueList& list);
 
 /// An object of <code>kind</code> with the fields a new one starts with: its first type, and a light if it is one
 ///

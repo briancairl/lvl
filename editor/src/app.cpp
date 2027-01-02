@@ -19,6 +19,7 @@
 #include <imgui_internal.h>
 
 // LVL
+#include "dialogues.hpp"
 #include "internal.hpp"
 #include "lvl/audio/song_edit.hpp"
 #include "lvl/audio/song_io.hpp"
@@ -74,6 +75,8 @@ void reserve_memory(App& app)
   memory::push(m.root, m.sprites, total / 100 * 5, "sprites");
   // The version history the Version control window shows: names and short lines of text
   memory::push(m.root, m.vcs, total / 1000 * 4, "vcs");
+  // A dialogue and another beside it take most of this where there is little memory, and the rest is undoing
+  memory::push(m.root, m.dialogue, total / 100 * 1, "dialogue");
   memory::push(m.root, m.jobs, "jobs");
   LVL_LOG_INFO() << "Reserved " << memory::Bytes{app.config.total} << " for the editor";
 }
@@ -118,8 +121,9 @@ void apply_atlases(App& app, AtlasImages& atlases, std::size_t index)
 
 void update_title(App& app)
 {
-  // The project, the level and the open song are saved separately, so the star means "one of them has changes"
-  const bool dirty = app.modified or app.project_modified or song_modified(app);
+  // The project, the level, the open song and the open dialogue are saved separately, so the star means "one of them
+  // has changes"
+  const bool dirty = app.modified or app.project_modified or documents_modified(app);
   if (app.project_path.empty())
   {
     set_title(format<600>("lvl - %s%s", app.path.empty() ? "untitled" : app.path.c_str(), dirty ? " *" : ""));
@@ -857,6 +861,7 @@ void finish_job(App& app)
     app.reopen_level = app.level->settings.name;
     const Path manifest = app.project_path;
     reread_song(app);
+    reread_dialogue(app);
     reload_soundfont(app);
     file_action(app, FileAction::kOpenProject, manifest.c_str());
   }
@@ -1035,6 +1040,11 @@ void exit_prompt(App& app)
   {
     ImGui::Text(
       "The %s '%s' has unsaved changes.", app.song.song.one_shot ? "sound" : "song", app.song.song.name.c_str());
+  }
+  if (!switching and dialogue_modified(app))
+  {
+    const std::string_view file = project::file_name(app.dialogue.path.view());
+    ImGui::Text("The dialogue '%.*s' has unsaved changes.", static_cast<int>(file.size()), file.data());
   }
   ImGui::TextUnformatted(
     !switching             ? "Save them before quitting?"
@@ -1463,6 +1473,10 @@ void save(App& app)
   {
     static_cast<void>(save_song(app));
   }
+  if (dialogue_modified(app))
+  {
+    static_cast<void>(save_dialogue(app));
+  }
   // The manifest first, and synchronously: a member level is written in project scope, so its file
   // means nothing without the manifest that holds the catalogs, tilesets and rules its cells name.
   // Writing the manifest before the level job starts also keeps the two out of each other's way.
@@ -1491,7 +1505,7 @@ void shortcuts(App& app)
     return;
   }
   // The Songs window has notes to delete and a song to undo, which are not to be the level's
-  if (song_shortcuts(app))
+  if (song_shortcuts(app) or dialogue_shortcuts(app))
   {
     return;
   }
@@ -2223,6 +2237,8 @@ void main_menu(App& app)
       ImGui::SetItemTooltip("The characters, items, trees, doors and lights placed in this project's levels");
       ImGui::MenuItem("Songs", nullptr, &app.song.open);
       ImGui::SetItemTooltip("Music and sounds, made here and played by the game");
+      ImGui::MenuItem("Dialogues", nullptr, &app.dialogue.open);
+      ImGui::SetItemTooltip("What characters say to each other, and what that depends on");
       ImGui::MenuItem("Weather", nullptr, &app.weather.open);
       ImGui::SetItemTooltip("The full-screen effects this project draws, and the patterns a region follows");
       if constexpr (vcs_ui)
@@ -2537,6 +2553,16 @@ void smoke_right_click_map(const App& app)
   ImGui::GetIO().AddMousePosEvent(v.canvas_x + v.canvas_w * 0.5F, v.canvas_y + v.canvas_h * 0.5F);
   ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Right, true);
   ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Right, false);
+}
+
+/// Drags over the canvas of the open dialogue, from the one place on the screen to the other, or clicks where they are
+/// the same
+void smoke_drag_on_dialogue(ImVec2 from, ImVec2 to, ImGuiMouseButton button)
+{
+  ImGui::GetIO().AddMousePosEvent(from.x, from.y);
+  ImGui::GetIO().AddMouseButtonEvent(button, true);
+  ImGui::GetIO().AddMousePosEvent(to.x, to.y);
+  ImGui::GetIO().AddMouseButtonEvent(button, false);
 }
 
 /// One scripted action per idle frame (see App::smoke); closes the editor when done
@@ -9356,6 +9382,164 @@ void smoke(App& app)
   case 355:
   case 356:
     break;
+  case 357: {
+    // A character with something to say, made as their fields do it
+    project::Project& pr = *app.project;
+    level::GameObject keeper = level::make_game_object(level::GameObjectKind::kObject, "NonPlayer");
+    keeper.name = "smoke_keeper";
+    const std::size_t index = project::add_game_object(pr, keeper);
+    level::DialogueList list{.count = 1};
+    report(app, make_dialogue(app, "smoke-talk", list.entries[0].file));
+    pr.game_objects[index].dialogues = project::intern_text(pr, level::pack_dialogues(list).view());
+    app.project_modified = true;
+    Path absolute;
+    report(app, project::resolve(pr.root.view(), list.entries[0].file.view(), absolute));
+    request_dialogue(app, absolute.view());
+    if (Path again; make_dialogue(app, "smoke-talk", again).ok)
+    {
+      report(app, Status::error("a second dialogue was made over one of the same name"));
+    }
+    break;
+  }
+  case 358:
+  case 359:
+    break;
+  case 360: {
+    if (!app.dialogue.loaded or app.dialogue.dialogue.node_count != 2 or dialogue_files(app).size() != 1)
+    {
+      report(app, Status::error("the new dialogue is not open, or not among the project's"));
+      break;
+    }
+    // A wire let go of over nothing asks for the step that it is to lead to
+    const ImVec2 port = dialogue_port(app, app.dialogue.dialogue.start, 0);
+    smoke_drag_on_dialogue(port, ImVec2{port.x + 80.0F, port.y + 180.0F}, ImGuiMouseButton_Left);
+    break;
+  }
+  case 361:
+  case 362:
+  case 363:
+  case 364:
+    break;
+  case 365:
+    if (!ImGui::IsPopupOpen(0U, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel))
+    {
+      report(app, Status::error("letting go of a wire over nothing did not ask for a step"));
+      break;
+    }
+    // The second of them is a choice
+    smoke_press(ImGuiKey_DownArrow, false);
+    smoke_press(ImGuiKey_Enter, false);
+    break;
+  case 366:
+  case 367:
+  case 368:
+  case 369:
+  case 370:
+  case 371:
+    break;
+  case 372: {
+    const dialogue::Dialogue& d = app.dialogue.dialogue;
+    if (d.node_count != 3 or d.nodes[2].type != dialogue::NodeType::kChoose or d.nodes[d.start].next.node() != 2)
+    {
+      report(app, Status::error("the step that was asked for is not there, or not where the wire leads"));
+      break;
+    }
+    const ImVec2 from = dialogue_port(app, app.dialogue.dialogue.start, 0);
+    const ImVec2 to = dialogue_entry(app, 2);
+    const ImVec2 middle{(from.x + to.x) * 0.5F, (from.y + to.y) * 0.5F};
+    smoke_drag_on_dialogue(middle, middle, ImGuiMouseButton_Right);
+    break;
+  }
+  case 373:
+  case 374:
+  case 375:
+    break;
+  case 376:
+    if (app.dialogue.dialogue.nodes[app.dialogue.dialogue.start].next.node() != dialogue::kNone)
+    {
+      report(app, Status::error("a right click on a wire did not take it away"));
+    }
+    smoke_press(ImGuiKey_Z, true);
+    break;
+  case 377:
+  case 378:
+  case 379:
+  case 380:
+    break;
+  case 381: {
+    if (
+      app.dialogue.dialogue.node_count != 3 or
+      app.dialogue.dialogue.nodes[app.dialogue.dialogue.start].next.node() != 2)
+    {
+      report(app, Status::error("undo did not bring the wire back, and nothing else"));
+      break;
+    }
+    const ImVec2 title = dialogue_entry(app, 2);
+    smoke_drag_on_dialogue(
+      ImVec2{title.x + 60.0F, title.y}, ImVec2{title.x + 100.0F, title.y + 30.0F}, ImGuiMouseButton_Left);
+    app.smoke_check.dialogue_x = app.dialogue.dialogue.nodes[2].x;
+    break;
+  }
+  case 382:
+  case 383:
+  case 384:
+  case 385:
+    break;
+  case 386: {
+    DialogueWindow& w = app.dialogue;
+    dialogue::Dialogue& d = w.dialogue;
+    if (d.nodes[2].x != app.smoke_check.dialogue_x + 40.0F or w.node != 2)
+    {
+      report(app, Status::error("dragging a step did not take it along and select it"));
+    }
+    // One of each kind, for all of the fields and boxes to be drawn
+    d.nodes[d.start].text = "A placeholder for what is said first, which is long enough to take up a few lines.";
+    const std::size_t trust = dialogue::add_fact(d);
+    report(app, dialogue::rename_fact(d, trust, "trust"));
+    const std::size_t more = add_dialogue_node(app, dialogue::NodeType::kRemember, 660.0F, 120.0F);
+    const std::size_t event = add_dialogue_node(app, dialogue::NodeType::kEvent, 660.0F, 240.0F);
+    const std::size_t branch = add_dialogue_node(app, dialogue::NodeType::kBranch, 960.0F, 120.0F);
+    d.nodes[branch].exits[0].condition = {.subject = dialogue::Subject::kFact, .value = 3};
+    d.nodes[branch].exits[0].next = dialogue::Link{event};
+    while (d.nodes[2].exit_count < 3)
+    {
+      static_cast<void>(dialogue::add_exit(d.nodes[2]));
+    }
+    d.nodes[2].exits[0].text = "First answer";
+    d.nodes[2].exits[0].next = dialogue::Link{more};
+    d.nodes[2].exits[1].text = "Second answer, only once";
+    d.nodes[2].exits[1].once = true;
+    d.nodes[2].exits[1].next = dialogue::Link{event};
+    d.nodes[2].exits[2].text = "Third answer";
+    d.nodes[2].exits[2].condition = {
+      .subject = dialogue::Subject::kFact, .index = static_cast<std::uint16_t>(trust), .value = 2};
+    d.nodes[2].exits[2].next = dialogue::Link{dialogue::find_node(d, "end")};
+    d.nodes[more].next = d.nodes[event].next = dialogue::Link{branch};
+    d.nodes[event].event = "smoke";
+    d.nodes[branch].next = dialogue::Link{2};
+    w.node = 2;
+    dialogue_changed(app, "Smoke");
+    if (!save_dialogue(app) or dialogue_modified(app))
+    {
+      report(app, Status::error("the dialogue was not saved"));
+    }
+    // By name, as they come in the order of those
+    const Name choice = d.nodes[2].name;
+    reread_dialogue(app);
+    const std::size_t read = dialogue::find_node(d, choice.view());
+    if (d.node_count != 6 or read == dialogue::kNone or d.nodes[read].exits[2].condition.value != 2)
+    {
+      report(app, Status::error("the dialogue was not read back as it was saved"));
+    }
+    // And it has changes as the editor is told to quit
+    d.nodes[d.start].text = "Changed on the way out, in what is long enough to take up a few lines of its step.";
+    w.node = (read == dialogue::kNone) ? d.start : read;
+    dialogue_changed(app, "Smoke");
+    break;
+  }
+  case 387:
+  case 388:
+    break;
   default:
     // Finish through "Save and quit": the editor exits once the save succeeds
     LVL_LOG_INFO() << "Smoke test complete";
@@ -9506,6 +9690,7 @@ Status initialize(App& app, const MemoryConfig& config, const char* path)
   app.spare_project = new (app.project_storage[1]) project::Project{app.memory.projects[1]};
   app.undo.initialize(app.memory.undo);
   create_sound(app);
+  create_dialogues(app);
   app.generators.heightmap.layer_count = 2;
   app.generators.heightmap.layers[1] = procgen::NoiseLayer{
     .kind = procgen::NoiseKind::kRidged,
@@ -9614,10 +9799,10 @@ void frame(App& app)
     request_exit(app);
   }
   // Any of them arms the browser's "leave site?" prompt, as any arms the editor's own
-  web::set_unsaved_changes(app.modified or app.project_modified or song_modified(app));
-  if (app.song.in_title != song_modified(app))
+  web::set_unsaved_changes(app.modified or app.project_modified or documents_modified(app));
+  if (app.documents_in_title != documents_modified(app))
   {
-    app.song.in_title = !app.song.in_title;
+    app.documents_in_title = !app.documents_in_title;
     update_title(app);
   }
   update_sound(app);
@@ -9684,6 +9869,7 @@ void frame(App& app)
   game_objects_window(app);
   weather_window(app);
   songs_window(app);
+  dialogues_window(app);
   version_window(app);
   if (kWfcUi and app.panels.neighbors)
   {
@@ -9714,6 +9900,7 @@ void frame(App& app)
   welcome_prompt(app);
   exit_prompt(app);
   song_prompt(app);
+  dialogue_prompt(app);
   import_prompt(app);
   adopt_sprite_mask(app);
   process_deletes(app);
@@ -9767,7 +9954,7 @@ void request_new_level(App& app, const level::Settings& settings)
 
 void request_exit(App& app, bool force)
 {
-  if (force or (!app.modified and !app.project_modified and !song_modified(app)))
+  if (force or (!app.modified and !app.project_modified and !documents_modified(app)))
   {
     app.exit = true;
     return;
@@ -9801,6 +9988,10 @@ void save_and_exit(App& app)
     {
       return;
     }
+  }
+  if (dialogue_modified(app) and !save_dialogue(app))
+  {
+    return;
   }
   if (!app.modified and !app.project_modified)
   {
