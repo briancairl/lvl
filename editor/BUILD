@@ -70,6 +70,10 @@ cc_library(
     srcs = [
         "src/adjacency.cpp",
         "src/app.cpp",
+        "src/behavior_fields.cpp",
+        "src/behavior_graph.cpp",
+        "src/behaviors.cpp",
+        "src/behaviors.hpp",
         "src/boxes.cpp",
         "src/deletion.cpp",
         "src/dialogue_graph.cpp",
@@ -123,6 +127,7 @@ cc_library(
         "//audio:font_trim",
         "//audio:output",
         "//audio:song",
+        "//behavior",
         "//core:file",
         "//core:json",
         "//core:logging",

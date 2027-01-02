@@ -180,6 +180,8 @@ struct GameObject
   GameObjectKind kind = GameObjectKind::kObject;
   /// Whether it goes on going along <code>path</code>: around a loop, or back and forth along a line, rather than once
   bool path_repeat = true;
+  /// How many of <code>equipment</code> are used. Here and not beside it, where it would take up eight bytes
+  std::uint8_t equipment_count = 0;
   /// One of <code>kObjectTypeNames</code> or <code>kStaticTypeNames</code>, or whatever the file said
   Text type;
   /// The folder the editor lists it in, empty for none; written to the file, and nothing to the game
@@ -202,6 +204,8 @@ struct GameObject
   Text path;
   /// A character's: what it has to say, and to whom (see <code>read_dialogues</code>); empty for nothing
   Text dialogues;
+  /// What an object does by itself: a behavior, by its path from the project's root; empty for none
+  Text behavior;
   /// A static's floating text, shown above it while the player is near; empty for none
   Text description;
   /// A static's starting activity, one of <code>kActivityNames</code>; empty for gft's own default
@@ -219,7 +223,6 @@ struct GameObject
 
   /// What it carries or, for a static, holds, by name, in slot order; the first <code>equipment_count</code> are used
   std::array<Text, kMaxEquipment> equipment = {};
-  std::uint8_t equipment_count = 0;
 
   /// Keys this build does not know, as compact JSON text; empty for none
   Text extra;

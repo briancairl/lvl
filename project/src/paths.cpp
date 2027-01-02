@@ -41,6 +41,7 @@ constexpr std::array<std::string_view, kFolderCount> kFolderPaths = {
   "songs",
   "sounds",
   "dialogues",
+  "behaviors",
   "artifacts",
   "sectors"};
 
@@ -61,6 +62,7 @@ constexpr std::array<std::string_view, kFolderCount> kFolderLabels = {
   "Songs",
   "Sounds",
   "Dialogues",
+  "Behaviors",
   "Artifacts",
   "Sectors"};
 

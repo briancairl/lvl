@@ -77,6 +77,11 @@ DIALOGUE=smoke_project/dialogues/smoke-talk.dialogue.json
 grep -q "Changed on the way out" "${DIALOGUE}" || fail "quitting through Save left the dialogue's changes behind"
 grep -q '"dialogue": *"dialogues/smoke-talk.dialogue.json"' smoke_project/objects/objects.json ||
   fail "the character does not name their dialogue"
+# And so have the behavior, and the one who has it
+BEHAVIOR=smoke_project/behaviors/smoke-guard.behavior.json
+grep -q '"seconds": *7' "${BEHAVIOR}" || fail "quitting through Save left the behavior's changes behind"
+grep -q '"behavior": *"behaviors/smoke-guard.behavior.json"' smoke_project/objects/objects.json ||
+  fail "the character does not name their behavior"
 # A member level is saved in project scope, so its file carries none of the shared sections
 if grep -q '^  "tilesets"' smoke_project/levels/demo.json; then
   fail "a member level was saved standalone, not in project scope"

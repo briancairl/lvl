@@ -531,6 +531,40 @@ TEST(GameObjects, CharactersGoAlongThePathsOfTheirLevel)
   EXPECT_NE(project::check_game_object(p, guard).view().find("night rounds"), std::string_view::npos);
 }
 
+TEST(GameObjects, AnyObjectHasABehavior)
+{
+  const std::string root = temp_dir("lvl-game-objects-behavior");
+  const std::string manifest = root + "/project.json";
+  const std::string file = root + "/objects/objects.json";
+  Fixture f;
+  project::Project p{f.project_arena};
+  project::create_default(p, "world", root);
+  project::add_level(p, "a", "levels/a.json");
+  ASSERT_TRUE(project::save_project(manifest.c_str(), p, f.ctx).ok);
+  for (const auto& [name, type] : {std::pair{"player", "Player"}, {"guard", "NonPlayer"}, {"lamp", "Item"}})
+  {
+    const std::size_t index = add(p, GameObjectKind::kObject, name, type);
+    p.game_objects[index].behavior = "behaviors/a.behavior.json";
+    EXPECT_EQ(project::check_game_object(p, index), std::string_view{}) << name;
+  }
+  add(p, GameObjectKind::kObject, "other", "Item");
+  ASSERT_TRUE(project::save_project(manifest.c_str(), p, f.ctx).ok);
+  const std::string text = read_text(file);
+  EXPECT_NE(text.find("\"behavior\": \"behaviors/a.behavior.json\""), std::string::npos) << text;
+
+  Fixture g;
+  project::Project read{g.project_arena};
+  ASSERT_TRUE(project::load_project(manifest.c_str(), read, g.ctx).ok);
+  for (const char* const name : {"player", "guard", "lamp"})
+  {
+    const std::size_t index = project::find_game_object(read, GameObjectKind::kObject, name);
+    ASSERT_NE(index, level::kNoGameObject) << name;
+    EXPECT_EQ(read.game_objects[index].behavior, std::string_view{"behaviors/a.behavior.json"}) << name;
+    EXPECT_TRUE(read.game_objects[index].extra.empty()) << name;
+  }
+  EXPECT_TRUE(read.game_objects[project::find_game_object(read, GameObjectKind::kObject, "other")].behavior.empty());
+}
+
 TEST(GameObjects, CharactersHaveDialoguesWithEachOther)
 {
   const std::string root = temp_dir("lvl-game-objects-dialogue");

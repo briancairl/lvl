@@ -1,0 +1,109 @@
+{
+  "facts": {},
+  "format": "lvl-behavior",
+  "nodes": {
+    "act": {
+      "at": [
+        686,
+        94
+      ],
+      "child": "choose",
+      "seconds": 0.5,
+      "type": "steady"
+    },
+    "already": {
+      "at": [
+        0,
+        188
+      ],
+      "check": "anyone",
+      "type": "if",
+      "who": "target"
+    },
+    "anything": {
+      "at": [
+        392,
+        188
+      ],
+      "type": "target",
+      "who": "seen_any"
+    },
+    "attacker": {
+      "at": [
+        196,
+        188
+      ],
+      "type": "target",
+      "who": "attacker"
+    },
+    "choose": {
+      "at": [
+        686,
+        220
+      ],
+      "children": [
+        "unhurt",
+        "shoot"
+      ],
+      "type": "first"
+    },
+    "follow": {
+      "at": [
+        588,
+        440
+      ],
+      "far": 64,
+      "near": 32,
+      "type": "follow",
+      "who": "target"
+    },
+    "pick": {
+      "at": [
+        196,
+        94
+      ],
+      "children": [
+        "already",
+        "attacker",
+        "anything"
+      ],
+      "type": "first"
+    },
+    "root": {
+      "at": [
+        441,
+        0
+      ],
+      "children": [
+        "pick",
+        "act"
+      ],
+      "type": "sequence"
+    },
+    "shoot": {
+      "at": [
+        784,
+        314
+      ],
+      "far": 72,
+      "near": 64,
+      "type": "attack",
+      "value": 1,
+      "who": "target"
+    },
+    "unhurt": {
+      "at": [
+        588,
+        314
+      ],
+      "check": "health",
+      "child": "follow",
+      "op": ">=",
+      "type": "if",
+      "value": 100,
+      "who": "self"
+    }
+  },
+  "root": "root",
+  "version": 1
+}

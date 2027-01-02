@@ -19,6 +19,7 @@
 #include <imgui_internal.h>
 
 // LVL
+#include "behaviors.hpp"
 #include "dialogues.hpp"
 #include "internal.hpp"
 #include "lvl/audio/song_edit.hpp"
@@ -77,6 +78,8 @@ void reserve_memory(App& app)
   memory::push(m.root, m.vcs, total / 1000 * 4, "vcs");
   // A dialogue and another beside it take most of this where there is little memory, and the rest is undoing
   memory::push(m.root, m.dialogue, total / 100 * 1, "dialogue");
+  // The same for a behavior, of which a step takes less
+  memory::push(m.root, m.behavior, total / 100 * 1, "behavior");
   memory::push(m.root, m.jobs, "jobs");
   LVL_LOG_INFO() << "Reserved " << memory::Bytes{app.config.total} << " for the editor";
 }
@@ -121,8 +124,8 @@ void apply_atlases(App& app, AtlasImages& atlases, std::size_t index)
 
 void update_title(App& app)
 {
-  // The project, the level, the open song and the open dialogue are saved separately, so the star means "one of them
-  // has changes"
+  // The project, the level, and the open song, dialogue and behavior are saved separately, so the star means "one of
+  // them has changes"
   const bool dirty = app.modified or app.project_modified or documents_modified(app);
   if (app.project_path.empty())
   {
@@ -862,6 +865,7 @@ void finish_job(App& app)
     const Path manifest = app.project_path;
     reread_song(app);
     reread_dialogue(app);
+    reread_behavior(app);
     reload_soundfont(app);
     file_action(app, FileAction::kOpenProject, manifest.c_str());
   }
@@ -1045,6 +1049,11 @@ void exit_prompt(App& app)
   {
     const std::string_view file = project::file_name(app.dialogue.path.view());
     ImGui::Text("The dialogue '%.*s' has unsaved changes.", static_cast<int>(file.size()), file.data());
+  }
+  if (!switching and behavior_modified(app))
+  {
+    const std::string_view file = project::file_name(app.behavior.path.view());
+    ImGui::Text("The behavior '%.*s' has unsaved changes.", static_cast<int>(file.size()), file.data());
   }
   ImGui::TextUnformatted(
     !switching             ? "Save them before quitting?"
@@ -1477,6 +1486,10 @@ void save(App& app)
   {
     static_cast<void>(save_dialogue(app));
   }
+  if (behavior_modified(app))
+  {
+    static_cast<void>(save_behavior(app));
+  }
   // The manifest first, and synchronously: a member level is written in project scope, so its file
   // means nothing without the manifest that holds the catalogs, tilesets and rules its cells name.
   // Writing the manifest before the level job starts also keeps the two out of each other's way.
@@ -1505,7 +1518,7 @@ void shortcuts(App& app)
     return;
   }
   // The Songs window has notes to delete and a song to undo, which are not to be the level's
-  if (song_shortcuts(app) or dialogue_shortcuts(app))
+  if (song_shortcuts(app) or dialogue_shortcuts(app) or behavior_shortcuts(app))
   {
     return;
   }
@@ -2239,6 +2252,8 @@ void main_menu(App& app)
       ImGui::SetItemTooltip("Music and sounds, made here and played by the game");
       ImGui::MenuItem("Dialogues", nullptr, &app.dialogue.open);
       ImGui::SetItemTooltip("What characters say to each other, and what that depends on");
+      ImGui::MenuItem("Behaviors", nullptr, &app.behavior.open);
+      ImGui::SetItemTooltip("What objects do by themselves, and what has them do it");
       ImGui::MenuItem("Weather", nullptr, &app.weather.open);
       ImGui::SetItemTooltip("The full-screen effects this project draws, and the patterns a region follows");
       if constexpr (vcs_ui)
@@ -2555,9 +2570,9 @@ void smoke_right_click_map(const App& app)
   ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Right, false);
 }
 
-/// Drags over the canvas of the open dialogue, from the one place on the screen to the other, or clicks where they are
-/// the same
-void smoke_drag_on_dialogue(ImVec2 from, ImVec2 to, ImGuiMouseButton button)
+/// Drags over the canvas of the open dialogue or behavior, from the one place on the screen to the other, or clicks
+/// where they are the same
+void smoke_drag_on_canvas(ImVec2 from, ImVec2 to, ImGuiMouseButton button)
 {
   ImGui::GetIO().AddMousePosEvent(from.x, from.y);
   ImGui::GetIO().AddMouseButtonEvent(button, true);
@@ -9412,7 +9427,7 @@ void smoke(App& app)
     }
     // A wire let go of over nothing asks for the step that it is to lead to
     const ImVec2 port = dialogue_port(app, app.dialogue.dialogue.start, 0);
-    smoke_drag_on_dialogue(port, ImVec2{port.x + 80.0F, port.y + 180.0F}, ImGuiMouseButton_Left);
+    smoke_drag_on_canvas(port, ImVec2{port.x + 80.0F, port.y + 180.0F}, ImGuiMouseButton_Left);
     break;
   }
   case 361:
@@ -9447,7 +9462,7 @@ void smoke(App& app)
     const ImVec2 from = dialogue_port(app, app.dialogue.dialogue.start, 0);
     const ImVec2 to = dialogue_entry(app, 2);
     const ImVec2 middle{(from.x + to.x) * 0.5F, (from.y + to.y) * 0.5F};
-    smoke_drag_on_dialogue(middle, middle, ImGuiMouseButton_Right);
+    smoke_drag_on_canvas(middle, middle, ImGuiMouseButton_Right);
     break;
   }
   case 373:
@@ -9475,7 +9490,7 @@ void smoke(App& app)
       break;
     }
     const ImVec2 title = dialogue_entry(app, 2);
-    smoke_drag_on_dialogue(
+    smoke_drag_on_canvas(
       ImVec2{title.x + 60.0F, title.y}, ImVec2{title.x + 100.0F, title.y + 30.0F}, ImGuiMouseButton_Left);
     app.smoke_check.dialogue_x = app.dialogue.dialogue.nodes[2].x;
     break;
@@ -9572,6 +9587,210 @@ void smoke(App& app)
     app.dialogue.node = dialogue::find_node(app.dialogue.dialogue, "give_2");
     break;
   case 388:
+    break;
+  case 389: {
+    // What somebody does by themselves, made as their fields do it
+    project::Project& pr = *app.project;
+    const std::size_t index = project::find_game_object(pr, level::GameObjectKind::kObject, "smoke_keeper");
+    Path relative;
+    report(app, make_behavior(app, "smoke-guard", relative));
+    pr.game_objects[index].behavior = project::intern_text(pr, relative.view());
+    app.project_modified = true;
+    Path absolute;
+    report(app, project::resolve(pr.root.view(), relative.view(), absolute));
+    request_behavior(app, absolute.view());
+    if (Path again; make_behavior(app, "smoke-guard", again).ok)
+    {
+      report(app, Status::error("a second behavior was made over one of the same name"));
+    }
+    break;
+  }
+  case 390:
+  case 391:
+    break;
+  case 392: {
+    const BehaviorWindow& w = app.behavior;
+    if (!w.loaded or w.behavior.node_count != 2 or behavior_files(app).size() != 1 or w.problem_count != 0)
+    {
+      report(app, Status::error("the new behavior is not open, or not among the project's"));
+      break;
+    }
+    if (w.hints.events.count != 1 or w.hints.facts.count != 1 or w.hints.steps.count != 8)
+    {
+      report(app, Status::error("what the dialogue of whoever has the behavior knows is not offered"));
+    }
+    // A wire let go of over nothing asks for the step that it is to lead to
+    const ImVec2 port = behavior_port(app, w.behavior.root);
+    smoke_drag_on_canvas(port, ImVec2{port.x + 200.0F, port.y + 120.0F}, ImGuiMouseButton_Left);
+    break;
+  }
+  case 393:
+  case 394:
+  case 395:
+  case 396:
+    break;
+  case 397:
+    if (!ImGui::IsPopupOpen(0U, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel))
+    {
+      report(app, Status::error("letting go of a wire over nothing did not ask for a step"));
+      break;
+    }
+    // The second of them is the first that works
+    smoke_press(ImGuiKey_DownArrow, false);
+    smoke_press(ImGuiKey_Enter, false);
+    break;
+  case 398:
+  case 399:
+  case 400:
+  case 401:
+  case 402:
+  case 403:
+    break;
+  case 404: {
+    const behavior::Behavior& b = app.behavior.behavior;
+    if (b.node_count != 3 or b.nodes[2].type != behavior::NodeType::kFirst or b.nodes[2].above() != b.root)
+    {
+      report(app, Status::error("the step that was asked for is not there, or not under the one the wire is from"));
+      break;
+    }
+    // Where the wire goes across
+    const ImVec2 from = behavior_port(app, b.root);
+    const ImVec2 to = behavior_entry(app, 2);
+    const ImVec2 middle{(from.x + to.x) * 0.5F, from.y + 18.0F * app.behavior.graph.zoom};
+    smoke_drag_on_canvas(middle, middle, ImGuiMouseButton_Right);
+    break;
+  }
+  case 405:
+  case 406:
+  case 407:
+    break;
+  case 408:
+    if (app.behavior.behavior.nodes[2].above() != behavior::kNone)
+    {
+      report(app, Status::error("a right click on a wire of the tree did not take it away"));
+    }
+    smoke_press(ImGuiKey_Z, true);
+    break;
+  case 409:
+  case 410:
+  case 411:
+  case 412:
+    break;
+  case 413: {
+    behavior::Behavior& b = app.behavior.behavior;
+    if (b.node_count != 3 or b.nodes[2].above() != b.root)
+    {
+      report(app, Status::error("undo did not bring the step back to where it was, and nothing else"));
+      break;
+    }
+    // One under it, which comes along with it
+    report(app, behavior::put_under(b, behavior::add_node(b, behavior::NodeType::kOn, 250.0F, 260.0F), 2));
+    const ImVec2 title = behavior_entry(app, 2);
+    const float z = app.behavior.graph.zoom;
+    const ImVec2 held{title.x + 40.0F * z, title.y + 12.0F * z};
+    smoke_drag_on_canvas(held, ImVec2{held.x - 400.0F * z, held.y + 30.0F * z}, ImGuiMouseButton_Left);
+    app.smoke_check.behavior_x = b.nodes[2].x;
+    app.smoke_check.behavior_under_x = b.nodes[3].x;
+    break;
+  }
+  case 414:
+  case 415:
+  case 416:
+  case 417:
+    break;
+  case 418: {
+    BehaviorWindow& w = app.behavior;
+    behavior::Behavior& b = w.behavior;
+    const float moved = b.nodes[2].x - app.smoke_check.behavior_x;
+    if (std::abs(moved + 400.0F) > 1.0F or b.nodes[3].x - app.smoke_check.behavior_under_x != moved or w.node != 2)
+    {
+      report(app, Status::error("dragging a step did not take it along with what is under it, and select it"));
+    }
+    const behavior::Children order = behavior::children_of(b, b.root);
+    if (order.count != 2 or order.nodes[0] != 2)
+    {
+      report(app, Status::error("a step that was dragged to the left of another does not come before it"));
+    }
+    // It waits for what the dialogue tells of, and everything else there is is under some step, for all of the fields
+    // and boxes to be drawn. The game plays this one in its tests.
+    const std::size_t heard = behavior::add_fact(b);
+    report(app, behavior::rename_fact(b, heard, "heard"));
+    b.nodes[3].event = behavior::Event::kSignal;
+    behavior::event_changed(b.nodes[3]);
+    b.nodes[3].text = "smoke";
+    const auto add = [&](behavior::NodeType type, std::size_t above) {
+      const std::size_t under = behavior::children_of(b, above).count;
+      const std::size_t added = add_behavior_node(app, type, 10000.0F + static_cast<float>(under), 0.0F);
+      put_behavior_node(app, added, above);
+      return added;
+    };
+    const std::size_t row = add(behavior::NodeType::kSequence, 3);
+    add(behavior::NodeType::kRemember, row);
+    const std::size_t call = add(behavior::NodeType::kSignal, row);
+    b.nodes[call].text = "answer";
+    const std::size_t trusted = add(behavior::NodeType::kIf, 2);
+    b.nodes[trusted].check = behavior::Check::kDialogueFact;
+    behavior::check_changed(b.nodes[trusted]);
+    b.nodes[trusted].text = "trust";
+    b.nodes[trusted].value = 2.0F;
+    const std::size_t give = add(behavior::NodeType::kGive, trusted);
+    b.nodes[give].text = "smoke_lamp_1";
+    const std::size_t rested = add(behavior::NodeType::kCooldown, 2);
+    const std::size_t once = add(behavior::NodeType::kOnce, rested);
+    const std::size_t any = add(behavior::NodeType::kRandom, once);
+    for (std::size_t t = static_cast<std::size_t>(behavior::NodeType::kTarget); t < behavior::kNodeTypeCount; ++t)
+    {
+      const auto type = static_cast<behavior::NodeType>(t);
+      if (type != behavior::NodeType::kSwitch and type != behavior::NodeType::kSignal)
+      {
+        add(type, any);
+      }
+    }
+    b.nodes[behavior::find_node(b, "give_2")].text = "smoke_lamp_1";
+    behavior::arrange(b);
+    behavior_changed(app, "Smoke");
+    if (w.problem_count != 0)
+    {
+      report(app, Status::error("there is said to be something wrong: %s", w.problems[0].text.c_str()));
+    }
+    const std::size_t count = b.node_count;
+    if (!save_behavior(app) or behavior_modified(app))
+    {
+      report(app, Status::error("the behavior was not saved"));
+    }
+    reread_behavior(app);
+    const std::size_t read = behavior::find_node(b, "on");
+    if (
+      b.node_count != count or read == behavior::kNone or b.nodes[read].text != std::string_view{"smoke"} or
+      behavior::children_of(b, behavior::find_node(b, "random")).count != 15)
+    {
+      report(app, Status::error("the behavior was not read back as it was saved"));
+      break;
+    }
+    // What there is none of is said
+    b.nodes[behavior::find_node(b, "give")].text = "no_such_thing";
+    b.nodes[behavior::find_node(b, "if")].text = "no_such_fact";
+    behavior_changed(app, "Smoke");
+    if (w.problem_count != 2)
+    {
+      report(app, Status::error("names of nothing in the project, or in the dialogue, were not told from others"));
+    }
+    b.nodes[behavior::find_node(b, "give")].text = "smoke_lamp_1";
+    b.nodes[behavior::find_node(b, "if")].text = "trust";
+    // And it has changes as the editor is told to quit
+    b.nodes[behavior::find_node(b, "wait")].seconds = 7.0F;
+    behavior_changed(app, "Smoke");
+    w.node = read;
+    w.graph.show_all = true;
+    break;
+  }
+  case 419:
+  case 420:
+    break;
+  case 421:
+    app.behavior.node = behavior::find_node(app.behavior.behavior, "if");
+    break;
+  case 422:
     break;
   default:
     // Finish through "Save and quit": the editor exits once the save succeeds
@@ -9724,6 +9943,7 @@ Status initialize(App& app, const MemoryConfig& config, const char* path)
   app.undo.initialize(app.memory.undo);
   create_sound(app);
   create_dialogues(app);
+  create_behaviors(app);
   app.generators.heightmap.layer_count = 2;
   app.generators.heightmap.layers[1] = procgen::NoiseLayer{
     .kind = procgen::NoiseKind::kRidged,
@@ -9903,6 +10123,7 @@ void frame(App& app)
   weather_window(app);
   songs_window(app);
   dialogues_window(app);
+  behaviors_window(app);
   version_window(app);
   if (kWfcUi and app.panels.neighbors)
   {
@@ -9934,6 +10155,7 @@ void frame(App& app)
   exit_prompt(app);
   song_prompt(app);
   dialogue_prompt(app);
+  behavior_prompt(app);
   import_prompt(app);
   adopt_sprite_mask(app);
   process_deletes(app);
@@ -10023,6 +10245,10 @@ void save_and_exit(App& app)
     }
   }
   if (dialogue_modified(app) and !save_dialogue(app))
+  {
+    return;
+  }
+  if (behavior_modified(app) and !save_behavior(app))
   {
     return;
   }
