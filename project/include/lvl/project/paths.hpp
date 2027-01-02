@@ -92,12 +92,14 @@ enum class Folder : std::uint8_t
   kSongs,
   /// The same for what plays once
   kSounds,
+  /// What characters say: a file for each dialogue, which an object names
+  kDialogues,
   kArtifacts,
   /// Levels cut into sectors for a game to stream, a folder each: made from levels/, never read back
   kSectors,
 };
 
-inline constexpr std::size_t kFolderCount = 17;
+inline constexpr std::size_t kFolderCount = 18;
 
 /// Path of <code>folder</code> relative to the root ("levels", "assets/atlases", ... ; "" for kRoot)
 [[nodiscard]] std::string_view folder_path(Folder folder);

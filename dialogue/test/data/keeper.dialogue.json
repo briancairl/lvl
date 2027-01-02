@@ -1,0 +1,28 @@
+{
+  "format": "lvl-dialogue",
+  "version": 1,
+  "start": "met",
+  "facts": {"trust": 0},
+  "nodes": {
+    "met": {"type": "branch", "at": [0, 0], "cases": [
+      {"if": {"fact": "trust", "op": ">=", "value": 2}, "next": "friend"},
+      {"if": {"visits": "hello", "op": ">=", "value": 1}, "next": "again"}
+    ], "else": "hello"},
+    "hello": {"type": "say", "at": [240, 120], "who": "npc", "text": "First time line.", "next": "ask"},
+    "again": {"type": "say", "at": [240, 0], "who": "npc", "text": "Second time line.", "next": "ask"},
+    "friend": {"type": "say", "at": [240, -120], "who": "npc", "text": "Trusted line.", "next": "bye"},
+    "ask": {"type": "choose", "at": [480, 60], "options": [
+      {"text": "Ask for the long text.", "next": "more"},
+      {"text": "Ask for the item, which there is only one of and which takes two rows.", "next": "trusted", "once": true},
+      {"text": "Ask for the secret.", "next": "told", "if": {"fact": "trust", "op": ">=", "value": 1}},
+      {"text": "Leave.", "next": "bye"}
+    ]},
+    "more": {"type": "say", "at": [720, 200], "who": "npc", "text": "Page one, row one of some text that is there to be too long for one page.\nAfter a line break there are more words in it, and they go on for a while, until there is no room left for them. What does not fit is on a second page, which is come to by pressing the same button as before, and this is the end of it.", "next": "ask"},
+    "trusted": {"type": "remember", "at": [720, 60], "fact": "trust", "add": 1, "next": "give"},
+    "give": {"type": "event", "at": [960, 60], "event": "give_item", "argument": "lamp", "next": "thanks"},
+    "thanks": {"type": "say", "at": [1200, 60], "who": "player", "text": "Player line.", "next": "ask"},
+    "told": {"type": "remember", "at": [720, -60], "fact": "trust", "add": 1, "next": "secret"},
+    "secret": {"type": "say", "at": [960, -60], "who": "npc", "text": "Secret line.", "next": "bye"},
+    "bye": {"type": "end", "at": [1200, -120]}
+  }
+}

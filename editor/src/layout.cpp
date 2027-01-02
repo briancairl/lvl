@@ -54,7 +54,7 @@ struct WindowFlag
   bool* open;
 };
 
-constexpr std::size_t kWindowCount = 24;
+constexpr std::size_t kWindowCount = 25;
 
 /// Every window whose being open is part of the layout, in the order the file lists them
 std::array<WindowFlag, kWindowCount> window_flags(App& app)
@@ -84,6 +84,7 @@ std::array<WindowFlag, kWindowCount> window_flags(App& app)
     {"version_control", &app.version.open},
     {"game_objects", &app.game_object.open},
     {"songs", &app.song.open},
+    {"dialogues", &app.dialogue.open},
   }};
 }
 
@@ -219,6 +220,7 @@ void reset_layout_windows(App& app)
   app.properties_window = false;
   app.version.open = false;
   app.game_object.open = false;
+  app.dialogue.open = false;
 }
 
 void load_layout(App& app)

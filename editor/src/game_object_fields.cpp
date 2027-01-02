@@ -692,6 +692,10 @@ void game_object_fields(App& app, std::size_t index)
     {
       changed |= path_fields(app, object);
     }
+    if (can_talk(object.kind, object.type.view()) or !object.dialogues.empty())
+    {
+      changed |= object_dialogues(app, index);
+    }
     equipment_section(app, index);
     // Handing things about, or renaming, may have moved the list this one is in
     if (index >= pr.game_objects.size())

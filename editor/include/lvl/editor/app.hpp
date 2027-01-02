@@ -29,6 +29,8 @@
 #include "lvl/core/image.hpp"
 #include "lvl/core/jobs.hpp"
 #include "lvl/core/memory.hpp"
+#include "lvl/dialogue/dialogue.hpp"
+#include "lvl/dialogue/history.hpp"
 #include "lvl/editor/jobs.hpp"
 #include "lvl/editor/platform.hpp"
 #include "lvl/editor/style.hpp"
@@ -98,6 +100,8 @@ struct Memory
   memory::Arena soundfont;
   /// The sound device's, and what plays on it
   memory::Arena output;
+  /// The open dialogue and its undo steps
+  memory::Arena dialogue;
   memory::Arena jobs;
 };
 
@@ -1409,8 +1413,6 @@ struct SongWindow
   std::size_t scene = 0;
   /// Selected
   std::size_t element = 0;
-  /// Whether the title of the editor's window says that there are changes to it
-  bool in_title = false;
   /// The last selected that plays notes, which are the ones shown
   std::size_t notes = 0;
   audio::NotePick pick;
@@ -1440,6 +1442,82 @@ struct SongWindow
   Path requested;
   /// What was last done, or why it was not
   FixedString<256> message;
+};
+
+/// The canvas that the steps of a dialogue are on
+struct DialogueGraph
+{
+  /// Where the top left of the canvas is, in its units, and how many pixels one of those is
+  float x = -40.0F;
+  float y = -40.0F;
+  float zoom = 1.0F;
+  /// The step that a wire is being drawn from, and by which of its ways out
+  std::size_t wiring = dialogue::kNone;
+  std::size_t port = 0;
+  /// The step whose place is being changed, and where it was when it was taken hold of
+  std::size_t moving = dialogue::kNone;
+  float from_x = 0.0F;
+  float from_y = 0.0F;
+  /// The step that the menu is of, or where on the canvas one that adds a step was opened
+  std::size_t menu = dialogue::kNone;
+  float menu_x = 0.0F;
+  float menu_y = 0.0F;
+  /// Where the canvas was when it was last drawn, on the screen
+  float origin_x = 0.0F;
+  float origin_y = 0.0F;
+  float width = 0.0F;
+  float height = 0.0F;
+};
+
+/// The dialogues that the project's folder for them has
+struct DialogueFiles
+{
+  static constexpr std::size_t kCapacity = 256;
+  std::span<Path> paths;
+  std::size_t count = 0;
+  /// The project they are of
+  Path root;
+  bool stale = true;
+};
+
+/**
+ * @brief The Dialogues window: the dialogue that is open in it
+ *
+ * It is a document of its own, as a song is: it has a file, changes that are unsaved, and undo steps. It has a file
+ * from the start, as a new one is made in the project under the name it is given.
+ */
+struct DialogueWindow
+{
+  bool open = false;
+  /// As of the last frame it was drawn, as the shortcuts go by it
+  bool focused = false;
+  /// Whether there is one
+  bool loaded = false;
+  dialogue::Dialogue dialogue;
+  /// What a file is read into first, so that one that is wrong leaves the open one alone
+  dialogue::Dialogue beside;
+  /// Where it is kept, not relative to the project
+  Path path;
+  dialogue::History history;
+  /// It was changed since the last undo step. The step is made once whatever is changing it is let go.
+  bool changed = false;
+  FixedString<48> change;
+  /// Selected
+  std::size_t node = 0;
+  DialogueGraph graph;
+  /// A file to open, or nothing for closing the open one, while there is something to be saved first
+  bool requested = false;
+  Path request;
+  /// Names being typed: of the selected step, of a fact, and of a file to make
+  Name step_name;
+  Name fact_name;
+  std::size_t fact_named = dialogue::kNone;
+  Name file_name;
+  std::array<dialogue::Problem, 64> problems;
+  std::size_t problem_count = 0;
+  /// What was last done, or why it was not
+  FixedString<256> message;
+  DialogueFiles files;
 };
 
 /// The songs and sounds that the project's folders have
@@ -1570,6 +1648,8 @@ struct App
   /// The Songs window, and what there is to hear
   SongWindow song;
   SoundPlayer sound;
+  /// The Dialogues window
+  DialogueWindow dialogue;
   VersionWindow version;
   /**
    * @brief The member Open project should open first, rather than the project's first member
@@ -1707,6 +1787,8 @@ struct App
     Path project_path;
     /// The level a step expects the next one to have switched to
     Name level_name;
+    /// Where a step of the dialogue was before it is dragged
+    float dialogue_x = 0.0F;
   } smoke_check;
 
   /**
@@ -1756,6 +1838,8 @@ struct App
   bool exit_after_save = false;
   /// Set by "Save and quit" while a place for the open song is being chosen: goes on with quitting once it has one
   bool exit_after_song = false;
+  /// Whether the title says that the open song or dialogue has changes
+  bool documents_in_title = false;
   /// Scripted smoke test: drives generators, undo, save/load and exports through the UI code paths
   bool smoke = false;
   int smoke_step = 0;

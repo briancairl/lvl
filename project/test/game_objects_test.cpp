@@ -531,6 +531,81 @@ TEST(GameObjects, CharactersGoAlongThePathsOfTheirLevel)
   EXPECT_NE(project::check_game_object(p, guard).view().find("night rounds"), std::string_view::npos);
 }
 
+TEST(GameObjects, CharactersHaveDialoguesWithEachOther)
+{
+  const std::string root = temp_dir("lvl-game-objects-dialogue");
+  const std::string manifest = root + "/project.json";
+  const std::string file = root + "/objects/objects.json";
+  Fixture f;
+  project::Project p{f.project_arena};
+  project::create_default(p, "world", root);
+  project::add_level(p, "a", "levels/a.json");
+  const std::size_t keeper = add(p, GameObjectKind::kObject, "keeper", "NonPlayer");
+  const std::size_t guard = add(p, GameObjectKind::kObject, "guard", "NonPlayer");
+  const std::size_t player = add(p, GameObjectKind::kObject, "player", "Player");
+  const std::size_t lamp = add(p, GameObjectKind::kObject, "lamp", "Item");
+  const auto give = [&p](std::size_t object, std::initializer_list<level::DialogueList::Entry> entries) {
+    level::DialogueList list;
+    for (const level::DialogueList::Entry& entry : entries)
+    {
+      list.entries[list.count++] = entry;
+    }
+    p.game_objects[object].dialogues = project::intern_text(p, level::pack_dialogues(list).view());
+  };
+  const auto problem = [&p](std::size_t object) { return std::string{project::check_game_object(p, object).view()}; };
+  ASSERT_TRUE(project::save_project(manifest.c_str(), p, f.ctx).ok);
+  EXPECT_EQ(read_text(file).find("dialogue"), std::string::npos);
+
+  give(keeper, {{.with = "", .file = "dialogues/a.dialogue.json"}});
+  give(
+    guard,
+    {{.with = "", .file = "dialogues/a.dialogue.json"}, {.with = "keeper", .file = "dialogues/b.dialogue.json"}});
+  EXPECT_EQ(problem(keeper), "");
+  EXPECT_EQ(problem(guard), "");
+  // Whoever is renamed is still who it is with
+  ASSERT_TRUE(project::rename_game_object(p, keeper, "elder").ok);
+  ASSERT_TRUE(project::save_project(manifest.c_str(), p, f.ctx).ok);
+  const std::string text = read_text(file);
+  EXPECT_NE(text.find("\"dialogue\": \"dialogues/a.dialogue.json\""), std::string::npos) << text;
+
+  Fixture g;
+  project::Project q{g.project_arena};
+  ASSERT_TRUE(project::load_project(manifest.c_str(), q, g.ctx).ok);
+  const level::GameObject& read = q.game_objects[find(q, "guard")];
+  EXPECT_TRUE(read.extra.empty());
+  const level::DialogueList list = level::read_dialogues(read.dialogues.view());
+  ASSERT_EQ(list.count, 2U);
+  EXPECT_EQ(list.entries[0].with.view(), "");
+  EXPECT_EQ(list.entries[0].file.view(), "dialogues/a.dialogue.json");
+  EXPECT_EQ(list.entries[1].with.view(), "elder");
+  EXPECT_EQ(list.entries[1].file.view(), "dialogues/b.dialogue.json");
+
+  give(lamp, {{.with = "", .file = "dialogues/a.dialogue.json"}});
+  EXPECT_NE(problem(lamp), "");
+  for (const char* const with : {"nobody", "lamp", "guard"})
+  {
+    give(guard, {{.with = with, .file = "dialogues/a.dialogue.json"}});
+    EXPECT_NE(problem(guard), "") << with;
+  }
+  give(guard, {{.with = "elder", .file = ""}});
+  EXPECT_NE(problem(guard), "");
+  give(guard, {{.with = "", .file = "a"}, {.with = "player", .file = "b"}});
+  EXPECT_NE(problem(guard), "") << "they are with one and the same";
+  EXPECT_EQ(problem(player), "");
+
+  // As many as there is room for, each as long as it can be
+  level::DialogueList full;
+  while (full.count < level::kMaxObjectDialogues)
+  {
+    level::DialogueList::Entry& entry = full.entries[full.count++];
+    entry.with.assign(std::string(63, 'w'));
+    entry.file.assign(std::string(511, 'f'));
+  }
+  const level::DialogueList again = level::read_dialogues(level::pack_dialogues(full).view());
+  ASSERT_EQ(again.count, full.count);
+  EXPECT_EQ(again.entries[7].file, full.entries[7].file);
+}
+
 TEST(GameObjects, AFileThatIsWrongLeavesTheProjectAlone)
 {
   const std::string root = temp_dir("lvl-game-objects-bad");
