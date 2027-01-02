@@ -54,7 +54,7 @@ namespace
 constexpr std::array<std::string_view, 3> kSections = {"objects", "statics", "light_emitters"};
 
 /// As many as the kind with the most of them has; the others' lists end in empty ones
-constexpr std::size_t kMostKeys = 18;
+constexpr std::size_t kMostKeys = 19;
 
 /// The keys lvl reads for each kind; anything else is kept as it was (GameObject::extra)
 constexpr std::array<std::string_view, kMostKeys> kObjectKeys = {
@@ -75,6 +75,7 @@ constexpr std::array<std::string_view, kMostKeys> kObjectKeys = {
   "equipment",
   "path",
   "dialogue",
+  "behavior",
   "group"};
 constexpr std::array<std::string_view, kMostKeys> kStaticKeys = {
   "type",
@@ -346,6 +347,7 @@ void load_object_blocks(json::Reader& r, const Json& j, project::Project& projec
     r.get_optional(b, "repeat", out.path_repeat);
   });
   load_dialogues(r, j, project, out);
+  get_text(r, j, "behavior", Path::kMaxLength, project, out.behavior);
   load_carried(r, j, "equipment", project, out);
 }
 
@@ -763,6 +765,7 @@ void save_object_blocks(Json& j, const GameObject& object)
       j["dialogue"] = std::move(b);
     }
   }
+  save_text(j, "behavior", object.behavior);
   save_carried(j, "equipment", object);
 }
 

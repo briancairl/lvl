@@ -788,8 +788,9 @@ const char* dialogue_node_help(NodeType type)
     "The player picks an answer. It is shown along with what was said before it.",
     "Goes on by the first of its cases that is so.",
     "Changes a fact.",
-    "Tells the game of something. What the game does about it is its own business: so far, it only writes it to its "
-    "log.",
+    "Tells the game of something: whoever has a behavior with a When for a signal by that name does something about "
+    "it, "
+    "once they are through talking.",
     "One of the two gives the other something that they carry. The player can be asked for one thing, or to pick any. "
     "It goes on another way if nothing was given: they do not have it, there is no room for it, or the player would "
     "not.",

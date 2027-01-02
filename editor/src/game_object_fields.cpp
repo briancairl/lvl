@@ -696,6 +696,10 @@ void game_object_fields(App& app, std::size_t index)
     {
       changed |= object_dialogues(app, index);
     }
+    if (object.kind == GameObjectKind::kObject)
+    {
+      changed |= object_behavior(app, index);
+    }
     equipment_section(app, index);
     // Handing things about, or renaming, may have moved the list this one is in
     if (index >= pr.game_objects.size())

@@ -25,6 +25,8 @@
 #include "lvl/audio/history.hpp"
 #include "lvl/audio/notes.hpp"
 #include "lvl/audio/output.hpp"
+#include "lvl/behavior/behavior.hpp"
+#include "lvl/behavior/history.hpp"
 #include "lvl/core/fixed_string.hpp"
 #include "lvl/core/image.hpp"
 #include "lvl/core/jobs.hpp"
@@ -102,6 +104,8 @@ struct Memory
   memory::Arena output;
   /// The open dialogue and its undo steps
   memory::Arena dialogue;
+  /// The open behavior and its undo steps
+  memory::Arena behavior;
   memory::Arena jobs;
 };
 
@@ -1469,7 +1473,7 @@ struct DialogueGraph
   float height = 0.0F;
 };
 
-/// The dialogues that the project's folder for them has
+/// The dialogues, or the behaviors, that the project's folder for them has
 struct DialogueFiles
 {
   static constexpr std::size_t kCapacity = 256;
@@ -1514,6 +1518,92 @@ struct DialogueWindow
   std::size_t fact_named = dialogue::kNone;
   Name file_name;
   std::array<dialogue::Problem, 64> problems;
+  std::size_t problem_count = 0;
+  /// What was last done, or why it was not
+  FixedString<256> message;
+  DialogueFiles files;
+};
+
+/// The canvas that the steps of a behavior are on
+struct BehaviorGraph
+{
+  /// Where the top left of the canvas is, in its units, and how many pixels one of those is
+  float x = 0.0F;
+  float y = 0.0F;
+  float zoom = 1.0F;
+  /// It is to show all there is once it is drawn, which is when it is known how large it is
+  bool show_all = false;
+  /// The step that a wire is being drawn from, and whether that is for what it is to be under
+  std::size_t wiring = behavior::kNone;
+  bool upwards = false;
+  /// The step whose place is being changed, and where it was when it was taken hold of
+  std::size_t moving = behavior::kNone;
+  float from_x = 0.0F;
+  float from_y = 0.0F;
+  /// The step that the menu is of, or where on the canvas one that adds a step was opened
+  std::size_t menu = behavior::kNone;
+  float menu_x = 0.0F;
+  float menu_y = 0.0F;
+  /// Where the canvas was when it was last drawn, on the screen
+  float origin_x = 0.0F;
+  float origin_y = 0.0F;
+  float width = 0.0F;
+  float height = 0.0F;
+};
+
+/// What the dialogues of whoever has the open behavior know, for its steps to be about
+struct BehaviorHints
+{
+  static constexpr std::size_t kCapacity = 256;
+  /// Names of one kind, each of them once
+  struct Names
+  {
+    std::span<Name> names;
+    std::size_t count = 0;
+    /// There are more than there is room for, so one that is not among them may be there all the same
+    bool full = false;
+
+    [[nodiscard]] std::span<const Name> all() const { return names.first(count); }
+  };
+  Names facts;
+  Names steps;
+  Names events;
+  /// Whether anybody who has the behavior has a dialogue
+  bool any = false;
+};
+
+/**
+ * @brief The Behaviors window: the behavior that is open in it, which is a document as a dialogue is
+ */
+struct BehaviorWindow
+{
+  bool open = false;
+  /// As of the last frame it was drawn, as the shortcuts go by it
+  bool focused = false;
+  /// Whether there is one
+  bool loaded = false;
+  behavior::Behavior behavior;
+  /// What a file is read into first, so that one that is wrong leaves the open one alone
+  behavior::Behavior beside;
+  /// Where it is kept, not relative to the project
+  Path path;
+  behavior::History history;
+  /// It was changed since the last undo step. The step is made once whatever is changing it is let go.
+  bool changed = false;
+  FixedString<48> change;
+  /// Selected
+  std::size_t node = 0;
+  BehaviorGraph graph;
+  BehaviorHints hints;
+  /// A file to open while there is something to be saved first
+  bool requested = false;
+  Path request;
+  /// Names being typed: of the selected step, of a fact, and of a file to make
+  Name step_name;
+  Name fact_name;
+  std::size_t fact_named = behavior::kNone;
+  Name file_name;
+  std::array<behavior::Problem, 64> problems;
   std::size_t problem_count = 0;
   /// What was last done, or why it was not
   FixedString<256> message;
@@ -1650,6 +1740,8 @@ struct App
   SoundPlayer sound;
   /// The Dialogues window
   DialogueWindow dialogue;
+  /// The Behaviors window
+  BehaviorWindow behavior;
   VersionWindow version;
   /**
    * @brief The member Open project should open first, rather than the project's first member
@@ -1789,6 +1881,9 @@ struct App
     Name level_name;
     /// Where a step of the dialogue was before it is dragged
     float dialogue_x = 0.0F;
+    /// The same of a step of the behavior, and of the one under it
+    float behavior_x = 0.0F;
+    float behavior_under_x = 0.0F;
   } smoke_check;
 
   /**
@@ -1838,7 +1933,7 @@ struct App
   bool exit_after_save = false;
   /// Set by "Save and quit" while a place for the open song is being chosen: goes on with quitting once it has one
   bool exit_after_song = false;
-  /// Whether the title says that the open song or dialogue has changes
+  /// Whether the title says that the open song, dialogue or behavior has changes
   bool documents_in_title = false;
   /// Scripted smoke test: drives generators, undo, save/load and exports through the UI code paths
   bool smoke = false;

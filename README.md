@@ -46,6 +46,9 @@ portal and a spawn marker, the tileset palette and tile metadata with seasonal v
 - **Dialogues**: write what characters say to each other as a graph of steps (View > Dialogues): lines, answers to choose
   from, things to give each other, branches, facts to remember and events for the game. The game remembers what has come of it for each two
   characters, and what is said can depend on that.
+- **Behaviors**: draw what objects do by themselves as behavior trees (View > Behaviors), and give them to any object, the
+  player included: what they do, in which order, and what has them do it, such as being hurt, something that was said, a
+  signal, nightfall or snow.
 - **Tile metadata**: semantic type, material, collision quadrants and flags, free-form properties.
 - **Seasons**: a level has one or more seasons with climate (duration, temperature, precipitation,
   humidity, wind, tint, how cold it has to be for snow to lie and how warm for it to thaw). Tiles can
