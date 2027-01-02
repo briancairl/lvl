@@ -9,7 +9,7 @@
  * <pre>
  *   shoreline/                 the project root; its name is the project's default name
  *     project.json             the manifest (always JSON; see io.hpp)
- *     levels/                  one file per level ("lvl-level")
+ *     levels/                  one file per level ("lvl-level"), and the cells it links to (*.grid)
  *     tilesets/                one file per tileset ("lvl-tileset")
  *     rules/                   one file per rule set ("lvl-wfc": WFC + auto-tiling + height steps)
  *     sprites/                 one file per sprite sheet (gft's own sprite format)

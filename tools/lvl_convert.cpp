@@ -10,9 +10,12 @@
  *   lvl_convert <in> --png <out.png> [--ppc N] [--season NAME] [--objects] [--no-overlays]
  *   lvl_convert <in> --minimap <out.png> [--size N] [--season NAME]
  *   lvl_convert <project> --sectors[=N]    export every level of a project in sectors, as the editor does
- *   [--memory=MiB] [--workers=N]
+ *   lvl_convert <project> --cells=linked|inline    save every level of a project again, and the sectors it has, with
+ *                                          their cells in binary files or in the JSON
+ *   [--cells=linked|inline] [--memory=MiB] [--workers=N]
  *
- * Every binary file has a JSON translation (and vice versa) through this tool.
+ * Every binary file has a JSON translation (and vice versa) through this tool: a level's ".lvlb", and the cells that
+ * one in JSON links to.
  */
 
 // C++ Standard Library
@@ -54,9 +57,19 @@ struct Options
   /// Export a project's levels in sectors: this many cells across, or the project's own size if 0
   bool sectors = false;
   int sector_size = 0;
+  /// Where the cells of what is written go
+  level::CellStorage cells = level::CellStorage::kDefault;
   std::size_t memory_mib = 1024;
   std::size_t workers = 0;
 };
+
+/// True for what is done to a whole project: its sectors, or its cells when there is nothing else to do
+bool is_for_project(const Options& o)
+{
+  return o.sectors or
+    (o.cells != level::CellStorage::kDefault and o.output == nullptr and !o.info and o.png == nullptr and
+     o.minimap == nullptr);
+}
 
 int usage()
 {
@@ -67,7 +80,8 @@ int usage()
     "       lvl_convert <in> --png <out.png> [--ppc N] [--season NAME] [--objects] [--no-overlays]\n"
     "       lvl_convert <in> --minimap <out.png> [--size N] [--season NAME]\n"
     "       lvl_convert <project folder or project.json> --sectors[=N]\n"
-    "       options: [--memory=MiB] [--workers=N]\n");
+    "       lvl_convert <project folder or project.json> --cells=linked|inline\n"
+    "       options: [--cells=linked|inline] [--memory=MiB] [--workers=N]\n");
   return EXIT_FAILURE;
 }
 
@@ -124,6 +138,14 @@ bool parse(int argc, char** argv, Options& o)
         return false;
       }
     }
+    else if (std::strcmp(a, "--cells=linked") == 0)
+    {
+      o.cells = level::CellStorage::kLinked;
+    }
+    else if (std::strcmp(a, "--cells=inline") == 0)
+    {
+      o.cells = level::CellStorage::kInline;
+    }
     else if (std::strncmp(a, "--memory=", 9) == 0)
     {
       o.memory_mib = static_cast<std::size_t>(std::strtoull(a + 9, nullptr, 10));
@@ -149,7 +171,7 @@ bool parse(int argc, char** argv, Options& o)
       return false;
     }
   }
-  if (o.sectors)
+  if (is_for_project(o))
   {
     // It works on a whole project, so it goes with none of what works on one level
     return o.input != nullptr and o.output == nullptr and !o.info and o.png == nullptr and o.minimap == nullptr;
@@ -200,11 +222,12 @@ void print_info(const project::Project& pr, const level::Level& lv)
 }
 
 /**
- * @brief Exports every member of the project at <code>input</code> in sectors, and says so in its manifest
+ * @brief Exports every member of the project at <code>input</code> in sectors, and says so in its manifest; or saves
+ *        every member again with its cells where <code>--cells</code> says, and the sectors it has with them
  *
  * What the editor does as each level is saved, for a project that is built or changed without it.
  */
-Status export_project_sectors(const Options& o, project::Project& project, level::Level& level, level::IoContext& ctx)
+Status convert_project(const Options& o, project::Project& project, level::Level& level, level::IoContext& ctx)
 {
   Path manifest;
   if (project::is_project_root(o.input))
@@ -220,7 +243,7 @@ Status export_project_sectors(const Options& o, project::Project& project, level
   {
     project.sector_size = o.sector_size;
   }
-  else if (project.sector_size <= 0)
+  else if (o.sectors and project.sector_size <= 0)
   {
     project.sector_size = level::kDefaultSectorSize;
   }
@@ -236,10 +259,23 @@ Status export_project_sectors(const Options& o, project::Project& project, level
       return Status::error(
         "'%s' carries its own tilesets rather than its project's; save it from the editor first", entry.name.c_str());
     }
-    LVL_RETURN_IF_ERROR(project::export_sectors(project, level, entry.file.view(), ctx, entry.sectors));
-    std::printf("%s: %s\n", entry.name.c_str(), entry.sectors.c_str());
+    if (!o.sectors and level::format_of(file.c_str()) == level::FileFormat::kJson)
+    {
+      LVL_RETURN_IF_ERROR(level::save_level(file.c_str(), project, level, ctx, level::LevelScope::kProject, o.cells));
+      std::printf("%s: %s\n", entry.name.c_str(), entry.file.c_str());
+    }
+    if (o.sectors or !entry.sectors.empty())
+    {
+      if (project.sector_size <= 0)
+      {
+        return Status::error("'%s' has sectors, but the project does not say of what size", entry.name.c_str());
+      }
+      LVL_RETURN_IF_ERROR(project::export_sectors(project, level, entry.file.view(), ctx, entry.sectors, o.cells));
+      std::printf("%s: %s\n", entry.name.c_str(), entry.sectors.c_str());
+    }
   }
-  return project::save_project(manifest.c_str(), project, ctx);
+  // Where the cells are is for each level's file to say, and nothing to the manifest
+  return o.sectors ? project::save_project(manifest.c_str(), project, ctx) : Status::okay();
 }
 
 }  // namespace
@@ -284,7 +320,7 @@ int main(int argc, char** argv)
     project::Project project{project_arena};
     level::Level level{document};
     if (const Status s =
-          o.sectors ? export_project_sectors(o, project, level, ctx) : level::load_level(o.input, project, level, ctx);
+          is_for_project(o) ? convert_project(o, project, level, ctx) : level::load_level(o.input, project, level, ctx);
         !s.ok)
     {
       std::fprintf(stderr, "error: %s\n", s.message.c_str());
@@ -298,7 +334,8 @@ int main(int argc, char** argv)
     {
       // Always self-contained: a converted file has no project beside it, so it carries the
       // catalogs, seasons, tilesets and rules its cells reference
-      if (const Status s = level::save_level(o.output, project, level, ctx, level::LevelScope::kStandalone); !s.ok)
+      if (const Status s = level::save_level(o.output, project, level, ctx, level::LevelScope::kStandalone, o.cells);
+          !s.ok)
       {
         std::fprintf(stderr, "error: %s\n", s.message.c_str());
         rc = EXIT_FAILURE;

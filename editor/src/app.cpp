@@ -2464,6 +2464,36 @@ void smoke_press(ImGuiKey key, bool ctrl)
   }
 }
 
+/// A cell for the smoke test to change, of the collision layer that every new level has
+std::uint8_t& smoke_first_wall(level::Level& level)
+{
+  const std::size_t layer = level::find_layer(level, level::LayerKind::kCollision);
+  LVL_ASSERT_LT(layer, level.layers.size());
+  return level::plane<level::MaskGrid>(level.layers[layer]).at(0, 0);
+}
+
+/// True if what has changed since the last version is the new member level and nothing else: its JSON, and the
+/// files of its cells, the one it had and the one that it has
+bool smoke_only_level_changed(const vcs::Snapshot& s)
+{
+  bool level = false;
+  std::size_t cells = 0;
+  for (std::size_t i = 0; i < s.change_count; ++i)
+  {
+    const std::string_view path = s.changes[i].path.view();
+    const bool is_cells = path.substr(0, 17) == "levels/smoke_new." and
+      file::extension(s.changes[i].path.c_str()) == std::string_view{".grid"};
+    level = level or path == "levels/smoke_new.json";
+    // One taking the place of the other may be told as a rename
+    cells += is_cells ? (s.changes[i].from.empty() ? 1 : 2) : 0;
+    if (!is_cells and path != "levels/smoke_new.json")
+    {
+      return false;
+    }
+  }
+  return level and cells == 2;
+}
+
 /// The loudest there is in the next second of whatever is playing
 float smoke_listen(App& app)
 {
@@ -6162,6 +6192,8 @@ void smoke(App& app)
     // Something worth a second version: the level's seed, saved the way Ctrl+S saves
     app.smoke_check.semantics = static_cast<std::size_t>(app.level->settings.seed);
     app.level->settings.seed += 1000;
+    // And a cell of it, which is in a file of its own beside the level's
+    smoke_first_wall(*app.level) ^= level::collision::kTrigger;
     app.modified = true;
     save_open(app);
     break;
@@ -6169,7 +6201,7 @@ void smoke(App& app)
   case 103: {
     refresh_version(app);
     const vcs::Snapshot& s = app.version.snapshot;
-    if (s.change_count != 1 or s.changes[0].path.view() != "levels/smoke_new.json")
+    if (!smoke_only_level_changed(s))
     {
       report(app, Status::error("saving the level did not show it, and only it, as changed"));
       break;
@@ -6198,7 +6230,9 @@ void smoke(App& app)
       report(app, Status::error("restoring a version did not reopen the project on the level that was open"));
       break;
     }
-    if (app.level->settings.seed != app.smoke_check.semantics or app.modified)
+    if (
+      app.level->settings.seed != app.smoke_check.semantics or app.modified or
+      (smoke_first_wall(*app.level) & level::collision::kTrigger) != 0)
     {
       report(app, Status::error("the reopened level is not the one the restored version holds"));
       break;
@@ -6206,7 +6240,7 @@ void smoke(App& app)
     refresh_version(app);
     const vcs::Snapshot& s = app.version.snapshot;
     // The history is untouched; the restore is a change waiting to be committed
-    if (s.commit_count != 2 or s.change_count != 1)
+    if (s.commit_count != 2 or !smoke_only_level_changed(s))
     {
       report(app, Status::error("a restore rewrote the history rather than leaving a change to commit"));
       break;
@@ -10032,6 +10066,8 @@ void file_action(App& app, FileAction action, const char* path)
       job->path.assign(path);
       // A level inside a project is a member of it; one with no project folder stands alone
       job->scope = app.project_path.empty() ? level::LevelScope::kStandalone : level::LevelScope::kProject;
+      // A browser hands it over as one download, so there it has to be all there is to the level
+      job->cells = web::kAvailable ? level::CellStorage::kInline : level::CellStorage::kDefault;
       start_job(app);
     }
     break;

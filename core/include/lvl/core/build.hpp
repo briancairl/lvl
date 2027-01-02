@@ -17,6 +17,11 @@ namespace lvl
  * rather than beside the other objects, because the block is positional and putting them where they
  * belong by kind would move every byte after them -- so a 0.4 file simply has none.
  *
+ * 0.28 has the cells of a project's levels, and of their sectors, in binary files that the JSON links to
+ * (core/grid_blob.hpp) where it had them as arrays. Those still read, layer by layer, and a level handed to
+ * somebody on its own still has them. An older editor knows nothing of links, and would say of such a level that it
+ * has no data: that it refuses a newer file is what has it say why.
+ *
  * 0.27 lets the ground be cut out of sprites as it is out of tiles: a frame group of a sheet may say where on the
  * atlas its ground is, in an optional "beneath" key. Sheets are only ever JSON, so no level file and no binary block
  * changed. The version is what keeps an older editor, which would write a sheet back without that key and so leave
@@ -149,7 +154,7 @@ namespace lvl
  * happening quietly. Every 0.1 file still loads: it carries them, as they all did.
  */
 inline constexpr int kVersionMajor = 0;
-inline constexpr int kVersionMinor = 27;
+inline constexpr int kVersionMinor = 28;
 inline constexpr int kVersionPatch = 0;
 
 /// Packed version number: <code>major * 10000 + minor * 100 + patch</code>

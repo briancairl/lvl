@@ -16,7 +16,10 @@ keep them.
    file reads) check first and return a `Status`.
 2. **Human-readable formats are the source of truth.** Everything round-trips through JSON. Binary
    is always a *translation* of the same data, and `//tools:lvl_convert` converts either way (the
-   JSON → binary → JSON round trip is byte-for-byte stable and tested).
+   JSON → binary → JSON round trip is byte-for-byte stable and tested). **The cells of large grids are
+   the exception**: those of a project's levels, and of their sectors, are in binary files that the JSON
+   links to ("Cells in binary files"). Everything about a grid but its cells is JSON, the cells may
+   always be JSON as well, and `lvl_convert --cells=inline` makes them so, as stable and as tested.
 3. **No virtual dispatch.** No `virtual`/`override`/`std::function` in first-party code. Closed sets
    of shapes use `std::variant` + `lvl::overloaded{...}`, a closed `enum` + `switch`, or templates.
    The only function pointers are ones third-party APIs demand (`glfwSetErrorCallback`). Third-party
@@ -110,7 +113,7 @@ allocations, GL/GLFW, the system's sound library (miniaudio itself is given memo
 
 | package | contents |
 |---|---|
-| `//core` | `logging` (`LVL_LOG_*`, `LVL_ASSERT*`, thread-safe line buffering, log history for the UI), `types` (`FixedString`, `overloaded`), `text` (`Text`: a string stored once, elsewhere), `memory`, `file` (atomic `file::Writer`), `json`, `binary`, `jobs` (`parallel_for`, `Background<Job>`, `Progress`, seeded `random`), `image`, `process` (run a program from an argument vector, output captured into an arena, cancellable) |
+| `//core` | `logging` (`LVL_LOG_*`, `LVL_ASSERT*`, thread-safe line buffering, log history for the UI), `types` (`FixedString`, `overloaded`), `text` (`Text`: a string stored once, elsewhere), `memory`, `file` (atomic `file::Writer`), `json`, `binary`, `grid_blob` (the cells of grids in a binary file that JSON links to), `jobs` (`parallel_for`, `Background<Job>`, `Progress`, seeded `random`), `image`, `process` (run a program from an argument vector, output captured into an arena, cancellable) |
 | `//level` | `model`: `Level`, `Grid<T>`, `Layer` (`LayerKind` → plane type, plus `z_sorted`), tileset slicing and metadata (`TileInfo`, properties, `SeasonalVariant`, `TileGroup` multi-tile stamps), `WfcRules` (side adjacency, plus corner adjacency when `diagonals` is set), `AutoTileRules` (terrains keyed on a neighbor pattern), `StepRules` (terrains keyed on the difference in height level), EnTT objects (portals, regions and their ambient tracks, markers, path nodes/edges). A `Level` is now its settings, layers, path graphs and objects: the tilesets its cells name, the catalogs they index, the seasons it follows and all three kinds of tile rules belong to its `//project`. `for_each_id_cell`/`count_id_cells` and the four `clear_tileset_refs` overloads (one per `Level`/`WfcRules`/`AutoTileRules`/`StepRules`) are the primitives the project drives them through, and `derive_collision`/`derive_materials`/`derive_semantics` take the `TileSets` they read. `weather`: `WeatherEffect` (a sprite sequence tiled across the view, drifting, at an opacity and a rate) and `WeatherPattern` (the `rain_shed` tiers that say which effects draw in which season and what standing in them does), with `tier_at` the lookup a game reads. `sprite`: `SpriteSheet` (named frame sequences cut out of an atlas) and `AnimationSet` (which sequence a gft object plays for each action it performs), in gft's own shapes. `frame_edit`: one collision box and baseline written to some of the frames of many sequences (`FrameEdit`, `FramePick`, `edit_frames`, `summarize_frames`), cutting the grids they are in. `sprite_ground`: the ground cut out of a sheet's sprites (`plan_sprite_ground`, `draw_sprite_ground`, `move_accumulation_mask`, `apply_sprite_ground`, `adopt_ground`). `squash`: several tile layers made into one (`squash_layers`, `plan_squash`, `SquashPick`). `merge`: the same with new tiles drawn so the map looks as it did (`plan_merge`, `draw_merged`, `add_merged`, `squash_merged`, `grow_atlas`). `io`: level/tileset/rules/path files in JSON and binary, and sprite sheets / animation sets / game objects in gft's own JSON. `game_object`: `GameObject`, what stands in the levels, field for field as gft configures it |
 | `//project` | `paths`: the folder tree a project owns (`Folder`, `subfolder`/`resolve`/`relativize`, `ensure_tree`, `plan_copy`/`apply_copy` for copying an asset in). `model`: `Project` (the tilesets its levels draw from, the `RuleSet`s they auto-tile with (`find_rules`/`add_rules`/`intern_rules`/`rules_of`/`remove_rules`), the seasons they follow and the semantic/material catalogs their cells index, the tileset/rule-set files it owns, the `ScatterProfile`s its levels are populated from (`find_scatter`/`add_scatter`/`remove_scatter`/`add_scatter_object`/`remove_scatter_object`/`validate_scatter`), the `WeatherEffect`s and `WeatherPattern`s its regions draw their weather from (`find_weather_effect`/`add_weather_effect`/`remove_weather_effect`, the four for patterns, `add_weather_tier`/`remove_weather_tier` and `weather_of`), the `SpriteSheet`s its objects are drawn from and the `AnimationSet`s that bind their actions to sequences (`find_sprite_sheet`/`add_sprite_sheet`/`intern_sprite_sheet`/`remove_sprite_sheet` and the four for sets, plus `find_sequence`/`duplicate_sequence`/`rename_sequence`), and a `LevelEntry` index of its member levels), `portal_link`. `game_objects`: the project's `GameObject`s and the tree they are carried in. `io`: the `project.json` manifest |
 | `//procgen` | `noise` (heightmaps), `watershed` (erosion, flow routing, rivers/lakes/tunnels; a river's bed widens with the flow it gathers past the threshold and tapers into the terrain over its banks), `wfc` (solver), `autotile` (`paint_terrain`: a terrain and its border; `autotile`: the WFC-scored fallback), `fill` (`fill_masked`: a whole-map fill masked by the other layers), `scatter` (`scatter`: tile groups and footprints placed over an area, whole and clear of each other; `scatter_groups`: the same for groups alone), `steps` (`terrace`: a heightmap cut into whole levels; `tidy_levels`: squaring them into shapes the tiles can draw; `tile_steps`: the cliffs between them), `shape` (`apply_pyramid`: a mound stamped over a rectangle; `smooth_scalar`/`blurred_at`: a heightmap box-blurred) |
@@ -149,6 +152,7 @@ worker's share.
   is sized by the level. A layer's *data array* never goes through the DOM, as it is never written
   through one: a DOM of the cells costs several times what the cells do. Only the header is parsed,
   from the object with `"data": []` in place of the cells.
+- **Linked cells** (see below) are read by the same workers, each from the file straight into the plane.
 - **Binary**: a Bitsery metadata block, then raw per-layer chunks with FNV-1a checksums
   computed/verified in parallel. Loading reads the chunks in place, so the whole file stays resident
   in `shared`.
@@ -156,6 +160,36 @@ worker's share.
 The one buffer still sized by the level is the file's own text when loading, which must fit `shared`.
 Lifting that means a scanner that works from disk plus ranged reads, so for the very largest levels
 JSON load, not save, is the wall.
+
+#### Cells in binary files
+
+Where a layer has `"data"`, and a sector's layer `"runs"`, JSON may have a link instead of an array
+(`core/grid_blob.hpp`):
+
+```json
+"data": {"blob": "forest.9f3c21aa.grid", "bytes": 3844, "checksum": "0d4a1185", "encoding": "raw",
+         "offset": 16, "size": [31, 31], "type": "i32"}
+```
+
+- **What a project has is saved this way**: its member levels, and the sectors made of them. A **standalone** file
+  has its cells in it, being all there is to it, and so does a level that the browser hands over as a download
+  (`SaveLevelJob::cells`). `level::CellStorage` is how to ask for either. **Loading takes both**, layer by layer, so
+  every older file opens, and is saved with links the next time.
+- The name is that of a file in the same folder, never a path. `"encoding"` is `"raw"`, or `"runs"` of a cell and how
+  many times over (a u32), whichever is smaller. Tiles are `i32` (-1 for none), collision `u8`, ids and height levels
+  `u16` and scalars `f32`; a sector's scalars are the whole steps that they always were there, as `u16`.
+- **A level's is named after what is in it** (`name_for`), so saving never writes over the file that the JSON on disk
+  links to. It is written first, then the JSON is renamed into place, and only then is the one before removed: cut
+  short anywhere, there is a whole level on disk. The next save clears away what that left behind.
+- **`remove_unlinked` removes only what nothing links to**: a name that this level could have given, which is nowhere
+  in any other file of the folder. Somebody who copies a level's JSON beside it has two levels with the same cells.
+- A level with the same cells has the same file, so a change to anything else is a change to the JSON alone. The two go
+  into a version together and come back together, since those are of the whole project folder.
+- A sector's is `<x>_<y>.grid`. It needs no such care: there is no index while sectors are being written.
+- Nothing is staged on either side. A grid is *measured* first (its encoding, size and checksum, in parallel), so that
+  links and the file's name are known before there is a file, and then written.
+- **gft reads these** with a reader of its own, and its `core/grid_blob.hpp` has the same format. Changing it means
+  changing both; each tests its own against the same bytes, put together by hand (`//core:grid_blob_test`).
 
 Catalogs, seasons and tilesets are referenced by name in JSON. Standalone tileset/WFC/path files carry
 the catalog entries they use and are remapped by name on load.
@@ -200,7 +234,8 @@ holds or saves a level changes**: `levels/<name>.json` is still the source of tr
   row of sectors are only as big as what is left. **What only the game's weather wants comes last**: what it
   starts with (`humidity`, `accumulation`, `moisture`), in `steps` of a thousandth, and then the heightmap, so
   the game, which wants it once for its weather, stops short of it every other time. Its heights are
-  whole numbers, 0 to `steps` over the `cell_range` its header gives; a flat one is left out.
+  whole numbers, 0 to `steps` over the `cell_range` its header gives; a flat one is left out. The `runs` are
+  links into `<x>_<y>.grid` unless asked otherwise, and `"layer"` always comes before them.
 
 `level::save_sectors` writes them, a sector per worker, removes the sectors of a previous export that
 no longer exist, and writes the index last. The manifest names it (`LevelEntry::sectors`), which is
@@ -264,7 +299,7 @@ the whole folder can be moved, copied or committed as one thing. Its manifest is
 ```
 shoreline/                 the project root; its name is the project's default name
   project.json             the manifest
-  levels/                  one file per level ("lvl-level")
+  levels/                  one file per level ("lvl-level"), and beside each the cells it links to (*.grid)
   tilesets/                one file per tileset ("lvl-tileset")
   rules/                   one file per rule set ("lvl-wfc": WFC + auto-tiling + height steps)
   scatter/                 one file per scatter profile ("lvl-scatter")
@@ -2879,7 +2914,11 @@ one check to mark required:
   A level exported in sectors reads back to exactly the cells it was cut from, its first heightmap last
   and in whole steps, with partial sectors
   at the far edges, blank layers left out and hidden ones handled as the game needs, a re-export with
-  fewer sectors leaving no stale one behind, and sectors that cannot be made a `Status`.
+  fewer sectors leaving no stale one behind, and sectors that cannot be made a `Status`. Linked sectors hold the cells inline ones do.
+  A project's level has its cells in one file beside it, of the types that gft asks for, and goes from linked to inline
+  and back byte for byte; one with some layers of each reads; saving again leaves no cells that nothing has, and a
+  copy's alone; a save cut short at any point leaves a level that opens; and cells that are missing, cut off, changed or
+  another level's are a `Status` naming the layer.
   Where a portal is come out of and its door travel through both formats, beside a portal with neither and no key for
   them, and a binary level from before them still reads.
 - `//project:game_objects_test`: names unique among a kind, the equipment tree (no cycles, one carrier
@@ -2991,6 +3030,9 @@ one check to mark required:
 - `//render`: tile colors, compose with seasons and overlays, size refusal, mini-preview, PNG export,
   one layer exported as a pixel per cell, a retired catalog entry drawing as nothing, and what the weather
   starts with showing only where there is some.
+- `//core:grid_blob_test`: a file put together by hand read as it is meant, and written again byte for byte, links
+  included; grids longer than what is read at a time; all that can be wrong with a link or a file said; and only files
+  that nothing in the folder names being removed.
 - `//core:process_test`: both streams and the exit code captured, arguments never parsed by a shell,
   extra environment replacing the inherited entry, stdin empty so nothing waits on it, output past
   the limit dropped and reported, a missing program and a too-small arena both a `Status`, and a
@@ -3222,7 +3264,8 @@ a layer written to the project's artifacts folder as a PNG; an atlas chosen from
   not as `./imgui.ini`, then **starts the editor a second time**, which has to read it back: the
   session leaves the mini-preview closed and the Weather window open, and the second launch must
   write them the same way on its way out, which defaults it built itself would not.
-- `//tools:convert_test`.
+- `//tools:convert_test`: levels and a whole project, with its sectors, to binary and back, and to linked cells and
+  back, each the same byte for byte with nothing left over.
 
 ## Style
 

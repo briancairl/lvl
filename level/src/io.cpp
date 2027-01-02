@@ -50,15 +50,25 @@ Status logged(const char* what, const char* path, Status status)
 
 }  // namespace
 
-Status
-save_level(const char* path, const project::Project& project, const Level& level, IoContext& ctx, LevelScope scope)
+Status save_level(
+  const char* path,
+  const project::Project& project,
+  const Level& level,
+  IoContext& ctx,
+  LevelScope scope,
+  CellStorage cells)
 {
   check_context(ctx);
+  if (cells == CellStorage::kDefault)
+  {
+    // A file handed to someone on its own has to be all there is to it
+    cells = scope == LevelScope::kProject ? CellStorage::kLinked : CellStorage::kInline;
+  }
   return logged(
     "Saved level",
     path,
     format_of(path) == FileFormat::kBinary ? io::save_level_binary(path, project, level, ctx, scope)
-                                           : io::save_level_json(path, project, level, ctx, scope));
+                                           : io::save_level_json(path, project, level, ctx, scope, cells));
 }
 
 Status load_level(const char* path, project::Project& project, Level& level, IoContext& ctx, LevelScope* carried)
@@ -85,7 +95,8 @@ Status save_sectors(
   const project::Project& project,
   const Level& level,
   int sector_size,
-  IoContext& ctx)
+  IoContext& ctx,
+  CellStorage cells)
 {
   check_context(ctx);
   if (sector_size < 1)
@@ -106,7 +117,11 @@ Status save_sectors(
       }
     }
   }
-  return logged("Exported sectors to", directory, io::save_sectors_json(directory, level, sector_size, ctx));
+  return logged(
+    "Exported sectors to",
+    directory,
+    io::save_sectors_json(
+      directory, level, sector_size, ctx, cells == CellStorage::kDefault ? CellStorage::kLinked : cells));
 }
 
 Status save_tileset(const char* path, const project::Project& project, TileSetId id, IoContext& ctx)

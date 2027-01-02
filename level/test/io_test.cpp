@@ -9,6 +9,7 @@
 #include <new>
 #include <set>
 #include <string>
+#include <tuple>
 #include <vector>
 
 // GTest
@@ -16,6 +17,7 @@
 
 // LVL
 #include "lvl/core/file.hpp"
+#include "lvl/core/grid_blob.hpp"
 #include "lvl/level/io.hpp"
 #include "lvl/project/project.hpp"
 
@@ -2008,7 +2010,7 @@ TEST_F(LevelIo, SectorsHoldEveryCellTheGameReads)
 
   // 37x23 in tens: neither side divides evenly, so the last column and row are cut short
   const auto dir = temp("sectors_whole");
-  const auto saved = save_sectors(dir.c_str(), *pr_a, original, 10, ctx);
+  const auto saved = save_sectors(dir.c_str(), *pr_a, original, 10, ctx, CellStorage::kInline);
   ASSERT_TRUE(saved.ok) << saved;
 
   // Which level layer each exported one is, by position
@@ -2135,7 +2137,7 @@ TEST_F(LevelIo, SectorsCarryTheFirstHeightmapLastAndInWholeSteps)
     }
   }
   const auto dir = temp("sectors_height");
-  ASSERT_TRUE(save_sectors(dir.c_str(), *pr_a, original, 5, ctx).ok);
+  ASSERT_TRUE(save_sectors(dir.c_str(), *pr_a, original, 5, ctx, CellStorage::kInline).ok);
   float low = 0.0F;
   float high = 0.0F;
   read_json(workers[0].json, dir + "/index.json", [&](const Json& j) {
@@ -2169,7 +2171,7 @@ TEST_F(LevelIo, SectorsCarryTheFirstHeightmapLastAndInWholeSteps)
 
   // A flat one says nothing, so there is no such layer
   std::fill(height.values.begin(), height.values.end(), 3.0F);
-  ASSERT_TRUE(save_sectors(dir.c_str(), *pr_a, original, 5, ctx).ok);
+  ASSERT_TRUE(save_sectors(dir.c_str(), *pr_a, original, 5, ctx, CellStorage::kInline).ok);
   read_json(workers[0].json, dir + "/index.json", [&](const Json& j) { EXPECT_EQ(j["layers"].size(), 2UL); });
 }
 
@@ -2195,7 +2197,7 @@ TEST_F(LevelIo, SectorsCarryWhatTheWeatherStartsWithBeforeTheHeightmap)
   add_layer(original, LayerKind::kTiles, "ground");
 
   const auto dir = temp("sectors_moisture");
-  ASSERT_TRUE(save_sectors(dir.c_str(), *pr_a, original, 5, ctx).ok);
+  ASSERT_TRUE(save_sectors(dir.c_str(), *pr_a, original, 5, ctx, CellStorage::kInline).ok);
   read_json(workers[0].json, dir + "/index.json", [&](const Json& j) {
     const auto& layers = j["layers"];
     ASSERT_EQ(layers.size(), 4UL);
@@ -2253,4 +2255,370 @@ TEST_F(LevelIo, SectorsThatCannotBeMadeAreReportedNotFatal)
   // Cells of a tileset the project does not have
   plane<TileGrid>(original.layers[1]).at(0, 0) = TileRef{7, 0};
   EXPECT_FALSE(save_sectors(temp("sectors_unknown").c_str(), *pr_a, original, 10, ctx).ok);
+}
+
+namespace
+{
+
+/// Names of the files of grids in a folder
+std::set<std::string> grids_in(const std::string& folder)
+{
+  std::set<std::string> names;
+  for (const auto& entry : std::filesystem::directory_iterator{folder})
+  {
+    if (entry.path().extension() == ".grid")
+    {
+      names.insert(entry.path().filename().string());
+    }
+  }
+  return names;
+}
+
+std::string text_of(const std::string& path)
+{
+  std::ifstream in{path, std::ios::binary};
+  return {std::istreambuf_iterator<char>{in}, {}};
+}
+
+/// A folder of its own for a test, empty
+std::string folder_for(const char* name)
+{
+  const auto folder = std::string{::testing::TempDir()} + name;
+  std::filesystem::remove_all(folder);
+  std::filesystem::create_directories(folder);
+  return folder;
+}
+
+/// Reads two JSON files, of which only one can be open at a time with <code>read_json</code>
+template <typename Fn> void read_both(memory::Arena& arena, const std::string& a, const std::string& b, Fn&& fn)
+{
+  json::Installation installation{arena};
+  const auto status = json::read_file(a.c_str(), [&](const Json& ja) {
+    return json::read_file(b.c_str(), [&](const Json& jb) {
+      fn(ja, jb);
+      return Status::okay();
+    });
+  });
+  ASSERT_TRUE(status.ok) << status;
+}
+
+/// The cells that the "runs" of a sector's layer come to, whichever way it has them
+std::vector<long long> expand(const std::string& sector, const Json& runs, std::size_t count)
+{
+  std::vector<long long> out;
+  if (runs.is_array())
+  {
+    for (std::size_t r = 0; r < runs.size(); r += 2)
+    {
+      out.insert(out.end(), runs[r + 1].get<std::size_t>(), runs[r].get<long long>());
+    }
+    return out;
+  }
+  grid_blob::Link link;
+  const Status parsed = grid_blob::load(runs, link);
+  EXPECT_TRUE(parsed.ok) << parsed;
+  EXPECT_EQ(static_cast<std::size_t>(link.width * link.height), count);
+  std::vector<char> bytes(count * grid_blob::cell_bytes(link.type));
+  const Status read = grid_blob::read(sector.c_str(), link, bytes.data());
+  EXPECT_TRUE(read.ok) << read;
+  for (std::size_t i = 0; i < count; ++i)
+  {
+    std::int32_t v = 0;
+    std::memcpy(&v, bytes.data() + i * grid_blob::cell_bytes(link.type), grid_blob::cell_bytes(link.type));
+    out.push_back(v);
+  }
+  return out;
+}
+
+}  // namespace
+
+TEST_F(LevelIo, AProjectsLevelHasItsCellsInAFileBesideIt)
+{
+  Level original{doc_a};
+  populate(*pr_a, original);
+  const auto folder = folder_for("linked");
+  const auto path = folder + "/meadow.json";
+  const auto inline_path = folder + "/inline.json";
+  ASSERT_TRUE(save_level(path.c_str(), *pr_a, original, ctx, LevelScope::kProject).ok);
+  ASSERT_TRUE(save_level(inline_path.c_str(), *pr_a, original, ctx, LevelScope::kProject, CellStorage::kInline).ok);
+  const auto grids = grids_in(folder);
+  ASSERT_EQ(grids.size(), 1UL);
+  EXPECT_EQ(grids.begin()->rfind("meadow.", 0), 0UL);
+
+  read_json(workers[0].json, path, [&](const Json& j) {
+    ASSERT_EQ(j["layers"].size(), original.layers.size());
+    for (std::size_t i = 0; i < original.layers.size(); ++i)
+    {
+      const auto& data = j["layers"][i]["data"];
+      ASSERT_TRUE(data.is_object()) << i;
+      EXPECT_EQ(data["blob"].get<std::string>(), *grids.begin());
+      // As the game has to find them: see gft's data/lvl/level.cpp
+      const auto kind = original.layers[i].kind;
+      const char* type = kind == LayerKind::kTiles ? "i32"
+        : kind == LayerKind::kCollision            ? "u8"
+        : is_scalar(kind)                          ? "f32"
+                                                   : "u16";
+      EXPECT_EQ(data["type"].get<std::string>(), type) << i;
+      EXPECT_EQ(data["size"][0].get<int>(), 37);
+      EXPECT_EQ(data["size"][1].get<int>(), 23);
+    }
+  });
+  read_json(workers[0].json, inline_path, [&](const Json& j) {
+    for (const auto& layer : j["layers"])
+    {
+      EXPECT_TRUE(layer["data"].is_array());
+    }
+  });
+
+  // Each opens, and made into the other it is byte for byte what the other was
+  Level loaded{doc_b};
+  for (const auto& [from, to, cells] :
+       {std::tuple{path, inline_path, CellStorage::kInline}, std::tuple{inline_path, path, CellStorage::kLinked}})
+  {
+    const auto read = load_level(from.c_str(), *pr_a, loaded, ctx);
+    ASSERT_TRUE(read.ok) << read;
+    expect_equal_layers(original, loaded);
+    const auto again = folder + "/again/" + std::filesystem::path{to}.filename().string();
+    std::filesystem::create_directories(folder + "/again");
+    ASSERT_TRUE(save_level(again.c_str(), *pr_a, loaded, ctx, LevelScope::kProject, cells).ok);
+    expect_same_file(to, again);
+  }
+  ASSERT_EQ(grids_in(folder + "/again"), grids);
+  expect_same_file(folder + "/" + *grids.begin(), folder + "/again/" + *grids.begin());
+
+  // A file on its own is all there is to it, unless it is asked not to be
+  const auto alone = folder_for("linked_alone");
+  ASSERT_TRUE(save_level((alone + "/meadow.json").c_str(), *pr_a, original, ctx).ok);
+  EXPECT_TRUE(grids_in(alone).empty());
+  ASSERT_TRUE(
+    save_level((alone + "/meadow.json").c_str(), *pr_a, original, ctx, LevelScope::kStandalone, CellStorage::kLinked)
+      .ok);
+  EXPECT_EQ(grids_in(alone).size(), 1UL);
+  ASSERT_TRUE(load_level((alone + "/meadow.json").c_str(), *pr_b, loaded, ctx).ok);
+  expect_equal(*pr_a, original, *pr_b, loaded);
+}
+
+TEST_F(LevelIo, ALevelMayHaveSomeLayersLinkedAndOthersNot)
+{
+  Level original{doc_a};
+  populate(*pr_a, original);
+  const auto folder = folder_for("linked_mixed");
+  const auto path = folder + "/meadow.json";
+  const auto inline_path = folder + "/inline.json";
+  ASSERT_TRUE(save_level(path.c_str(), *pr_a, original, ctx, LevelScope::kProject).ok);
+  ASSERT_TRUE(save_level(inline_path.c_str(), *pr_a, original, ctx, LevelScope::kProject, CellStorage::kInline).ok);
+  std::string mixed;
+  read_both(workers[0].json, path, inline_path, [&](const Json& linked, const Json& j) {
+    Json both = linked;
+    for (std::size_t i = 0; i < both["layers"].size(); i += 2)
+    {
+      both["layers"][i]["data"] = j["layers"][i]["data"];
+    }
+    const JsonString text = json::dump(both, 1);
+    mixed.assign(text.data(), text.size());
+  });
+  std::ofstream{path} << mixed;
+  Level loaded{doc_b};
+  const auto status = load_level(path.c_str(), *pr_a, loaded, ctx);
+  ASSERT_TRUE(status.ok) << status;
+  expect_equal_layers(original, loaded);
+}
+
+TEST_F(LevelIo, SavingAgainLeavesNoCellsThatNothingHas)
+{
+  Level level{doc_a};
+  populate(*pr_a, level);
+  const auto folder = folder_for("linked_again");
+  const auto path = folder + "/meadow.json";
+  const auto save = [&](LevelScope scope = LevelScope::kProject) {
+    const auto saved = save_level(path.c_str(), *pr_a, level, ctx, scope);
+    EXPECT_TRUE(saved.ok) << saved;
+  };
+  save();
+  const auto first = grids_in(folder);
+  ASSERT_EQ(first.size(), 1UL);
+  // With the same cells it is the same file, so what keeps versions of it has nothing to keep
+  level.settings.seed += 1;
+  save();
+  EXPECT_EQ(grids_in(folder), first);
+
+  plane<MaskGrid>(level.layers[3]).at(0, 0) = collision::kSolid;
+  save();
+  const auto second = grids_in(folder);
+  ASSERT_EQ(second.size(), 1UL);
+  EXPECT_NE(second, first);
+
+  // Somebody's copy of the level has the same cells, which are not this one's to remove
+  std::filesystem::copy_file(path, folder + "/meadow (copy).json");
+  plane<MaskGrid>(level.layers[3]).at(1, 0) = collision::kSolid;
+  save();
+  EXPECT_EQ(grids_in(folder).size(), 2UL);
+  Level copy{doc_b};
+  ASSERT_TRUE(load_level((folder + "/meadow (copy).json").c_str(), *pr_a, copy, ctx).ok);
+  EXPECT_EQ(plane<MaskGrid>(copy.layers[3]).at(0, 0), collision::kSolid);
+  EXPECT_EQ(plane<MaskGrid>(copy.layers[3]).at(1, 0), collision::kNone);
+
+  // And saved on its own it has them in itself
+  std::filesystem::remove(folder + "/meadow (copy).json");
+  save(LevelScope::kStandalone);
+  EXPECT_TRUE(grids_in(folder).empty());
+}
+
+TEST_F(LevelIo, ASaveThatIsCutShortLeavesTheLevelAsItWas)
+{
+  Level level{doc_a};
+  populate(*pr_a, level);
+  const auto folder = folder_for("linked_cut");
+  const auto path = folder + "/meadow.json";
+  ASSERT_TRUE(save_level(path.c_str(), *pr_a, level, ctx, LevelScope::kProject).ok);
+  const auto before = grids_in(folder);
+  const auto text = text_of(path);
+  auto& mask = plane<MaskGrid>(level.layers[3]);
+  const auto was = mask.at(0, 0);
+  const auto opens_as = [&](std::uint8_t cell) {
+    Level loaded{doc_b};
+    const auto status = load_level(path.c_str(), *pr_a, loaded, ctx);
+    ASSERT_TRUE(status.ok) << status;
+    EXPECT_EQ(plane<MaskGrid>(loaded.layers[3]).at(0, 0), cell);
+  };
+  mask.at(0, 0) = collision::kTrigger;
+
+  // Before the cells are written: a folder is where the JSON's temporary file goes, and one where that of the
+  // cells does
+  std::string wanted;
+  {
+    const auto elsewhere = folder_for("linked_cut_name");
+    ASSERT_TRUE(save_level((elsewhere + "/meadow.json").c_str(), *pr_a, level, ctx, LevelScope::kProject).ok);
+    wanted = *grids_in(elsewhere).begin();
+  }
+  std::filesystem::create_directories(folder + "/" + wanted + ".tmp/in the way");
+  EXPECT_FALSE(save_level(path.c_str(), *pr_a, level, ctx, LevelScope::kProject).ok);
+  EXPECT_EQ(grids_in(folder), before);
+  opens_as(was);
+  std::filesystem::remove_all(folder + "/" + wanted + ".tmp");
+
+  // Between the cells and the JSON
+  std::filesystem::create_directories(path + ".tmp/in the way");
+  EXPECT_FALSE(save_level(path.c_str(), *pr_a, level, ctx, LevelScope::kProject).ok);
+  EXPECT_EQ(grids_in(folder).size(), 2UL);
+  EXPECT_EQ(text_of(path), text);
+  opens_as(was);
+  std::filesystem::remove_all(path + ".tmp");
+
+  // Between the JSON and the old cells being removed
+  const auto old = text_of(folder + "/" + *before.begin());
+  ASSERT_TRUE(save_level(path.c_str(), *pr_a, level, ctx, LevelScope::kProject).ok);
+  EXPECT_EQ(grids_in(folder), std::set<std::string>{wanted});
+  std::ofstream{folder + "/" + *before.begin(), std::ios::binary} << old;
+  opens_as(collision::kTrigger);
+
+  // The next one sees to what was left behind
+  ASSERT_TRUE(save_level(path.c_str(), *pr_a, level, ctx, LevelScope::kProject).ok);
+  EXPECT_EQ(grids_in(folder), std::set<std::string>{wanted});
+}
+
+TEST_F(LevelIo, CellsThatAreNotTheLevelsAreReportedNotFatal)
+{
+  Level original{doc_a};
+  populate(*pr_a, original);
+  const auto folder = folder_for("linked_bad");
+  const auto path = folder + "/meadow.json";
+  ASSERT_TRUE(save_level(path.c_str(), *pr_a, original, ctx, LevelScope::kProject).ok);
+  const auto text = text_of(path);
+  const auto blob = folder + "/" + *grids_in(folder).begin();
+  const auto bytes = text_of(blob);
+  Level loaded{doc_b};
+  const auto fails_with = [&](const char* what) {
+    const auto status = load_level(path.c_str(), *pr_a, loaded, ctx);
+    EXPECT_FALSE(status.ok) << what;
+    EXPECT_NE(status.message.view().find(what), std::string_view::npos) << status;
+    EXPECT_NE(status.message.view().find("layer '"), std::string_view::npos) << status;
+  };
+  const auto edited = [&](const std::string& from, const std::string& to, const char* what) {
+    std::string out = text;
+    const auto at = out.find(from);
+    ASSERT_NE(at, std::string::npos) << from;
+    std::ofstream{path} << out.replace(at, from.size(), to);
+    fails_with(what);
+    std::ofstream{path} << text;
+  };
+  edited("\"size\":[37,23]", "\"size\":[23,37]", "expected 37x23");
+  edited("\"type\":\"f32\"", "\"type\":\"i32\"", "expected f32");
+  edited("\"blob\":\"", "\"blob\":\"../", "same folder");
+  edited("\"checksum\":\"", "\"note\":\"", "checksum");
+
+  std::ofstream{blob, std::ios::binary} << bytes.substr(0, bytes.size() / 2);
+  fails_with("cut off");
+  auto flipped = bytes;
+  flipped[flipped.size() - 3] = static_cast<char>(~flipped[flipped.size() - 3]);
+  std::ofstream{blob, std::ios::binary} << flipped;
+  fails_with("meadow.");
+  std::filesystem::remove(blob);
+  fails_with("cannot open");
+  std::ofstream{blob, std::ios::binary} << bytes;
+  EXPECT_TRUE(load_level(path.c_str(), *pr_a, loaded, ctx).ok);
+}
+
+TEST_F(LevelIo, LinkedSectorsHoldTheSameCells)
+{
+  Level original{doc_a};
+  populate(*pr_a, original);
+  const auto linked = folder_for("sectors_linked");
+  const auto inlined = folder_for("sectors_inline");
+  ASSERT_TRUE(save_sectors(linked.c_str(), *pr_a, original, 10, ctx).ok);
+  ASSERT_TRUE(save_sectors(inlined.c_str(), *pr_a, original, 10, ctx, CellStorage::kInline).ok);
+  EXPECT_TRUE(grids_in(inlined).empty());
+  expect_same_file(linked + "/index.json", inlined + "/index.json");
+  std::size_t layers = 0;
+  for (int y = 0; y < 3; ++y)
+  {
+    for (int x = 0; x < 4; ++x)
+    {
+      const auto stem = "/" + std::to_string(x) + "_" + std::to_string(y);
+      // The game goes through it in order, and needs to know whose cells they are first
+      EXPECT_EQ(text_of(linked + stem + ".json").find("{\"runs\""), std::string::npos);
+      read_both(workers[0].json, linked + stem + ".json", inlined + stem + ".json", [&](const Json& a, const Json& b) {
+        EXPECT_EQ(a["size"], b["size"]);
+        const auto count = a["size"][0].get<std::size_t>() * a["size"][1].get<std::size_t>();
+        ASSERT_EQ(a["layers"].size(), b["layers"].size());
+        for (std::size_t i = 0; i < a["layers"].size(); ++i)
+        {
+          const auto& la = a["layers"][i];
+          EXPECT_EQ(la["layer"], b["layers"][i]["layer"]);
+          EXPECT_TRUE(la["runs"].is_object());
+          EXPECT_EQ(la["runs"]["size"], a["size"]);
+          EXPECT_EQ(
+            expand(linked + stem + ".json", la["runs"], count),
+            expand(inlined + stem + ".json", b["layers"][i]["runs"], count));
+          ++layers;
+        }
+      });
+    }
+  }
+  EXPECT_GT(layers, 20UL);
+}
+
+TEST_F(LevelIo, SectorsLeaveNoCellsOfAnExportBefore)
+{
+  Level level{doc_a};
+  create_default(level, Settings{.name = "plain", .extents = {20, 10}});
+  level.layers.clear();
+  auto& mask = plane<MaskGrid>(level.layers[add_layer(level, LayerKind::kCollision, "walls")]);
+  mask.at(0, 0) = collision::kSolid;
+  mask.at(19, 9) = collision::kSolid;
+  const auto folder = folder_for("sectors_cells");
+  const auto save = [&](int size, CellStorage cells = CellStorage::kDefault) {
+    ASSERT_TRUE(save_sectors(folder.c_str(), *pr_a, level, size, ctx, cells).ok);
+  };
+  save(5);
+  // Only where there are any
+  EXPECT_EQ(grids_in(folder), (std::set<std::string>{"0_0.grid", "3_1.grid"}));
+  std::ofstream{folder + "/mine.grid"} << "mine";
+  save(10);
+  EXPECT_EQ(grids_in(folder), (std::set<std::string>{"0_0.grid", "1_0.grid", "mine.grid"}));
+  mask.at(0, 0) = collision::kNone;
+  save(10);
+  EXPECT_EQ(grids_in(folder), (std::set<std::string>{"1_0.grid", "mine.grid"}));
+  save(10, CellStorage::kInline);
+  EXPECT_EQ(grids_in(folder), (std::set<std::string>{"mine.grid"}));
 }

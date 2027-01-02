@@ -76,7 +76,8 @@ Status export_sectors(
   const level::Level& level,
   std::string_view level_file,
   level::IoContext& ctx,
-  Path& index);
+  Path& index,
+  level::CellStorage cells = level::CellStorage::kDefault);
 
 /**
  * @brief Where <code>project</code> would write its tileset <code>id</code>, root-relative

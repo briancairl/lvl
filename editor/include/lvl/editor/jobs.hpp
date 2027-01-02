@@ -99,6 +99,8 @@ struct SaveLevelJob
    * file has always been and what a file handed to someone else has to be.
    */
   level::LevelScope scope = level::LevelScope::kStandalone;
+  /// Where its cells go: for a member of a project, a file of their own beside it
+  level::CellStorage cells = level::CellStorage::kDefault;
   JobMemory* memory = nullptr;
   Status result;
   /**

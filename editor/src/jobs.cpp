@@ -174,7 +174,7 @@ void load_atlases(
 void SaveLevelJob::run(jobs::Progress& progress)
 {
   auto ctx = memory->context(&progress);
-  result = level::save_level(path.c_str(), *project, *level, ctx, scope);
+  result = level::save_level(path.c_str(), *project, *level, ctx, scope, cells);
   if (result.ok and scope == level::LevelScope::kProject and project->sector_size > 0)
   {
     Path file;

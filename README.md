@@ -79,7 +79,8 @@ portal and a spawn marker, the tileset palette and tile metadata with seasonal v
   a clickable path bar that can also be typed into, search, sortable columns, keyboard navigation,
   file-type filters and overwrite confirmation.
 - **Files**: levels, tilesets, WFC rules and path graphs save and load as **JSON** (the human-readable
-  source of truth) or **binary**. `lvl_convert` translates either way.
+  source of truth) or **binary**. `lvl_convert` translates either way. A project's levels keep their cells in
+  a binary file beside the JSON, which is smaller and much faster to open; both files belong to the level.
 - **Exports**: the full map as a PNG at any scale, and a mini-preview PNG (also shown live in a panel).
 - **Generators** live in tabs of the Generate panel: Heightmap, Water-shedding and WFC.
 - **UI style profiles**: Dear ImGui's style editor with presets (lvl, dark, light, classic) and a
@@ -125,6 +126,17 @@ bazel run //tools:lvl_convert -- level.json level.lvlb
 bazel run //tools:lvl_convert -- level.lvlb --png map.png --ppc 16 --season winter
 ```
 
+Put the cells of a project's levels (and of their sectors) into the JSON, to read or compare them, or back into
+binary files, which is how the editor saves them:
+
+```bash
+bazel run //tools:lvl_convert -- ~/shoreline --cells=inline
+```
+
+```bash
+bazel run //tools:lvl_convert -- ~/shoreline --cells=linked
+```
+
 Run every test (the editor's up/down test needs a display, or `xvfb-run`):
 
 ```bash
@@ -150,6 +162,10 @@ A level JSON file holds `settings`, the `semantics`/`materials`/`seasons` catalo
 seasons and tilesets are referenced **by name**, so standalone tileset/WFC/path files move between
 levels. Tile cells are `-1` (empty) or `tileset * 65536 + tile`. Binary files (`.lvlb`/`.bin`) carry
 the same data, checksummed per layer.
+
+A level saved inside a project has a link for each layer's cells instead, into a `.grid` file in the same folder
+(`{"blob": "forest.9f3c21aa.grid", "offset": 16, ...}`). Move or send the two together. Files with the cells in the
+JSON still open.
 
 A level can also leave the shared sections out and let its project carry them, which is what a
 level saved inside a project does. A **project** is a folder with a fixed sub-folder tree and a
