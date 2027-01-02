@@ -229,13 +229,16 @@ Setup setup(const App& app, FileAction action)
     return Setup{.title = "Make a song of a MIDI file", .filters = kMidiFilters, .folder = project::Folder::kAudio};
   case FileAction::kSoundfont:
     return Setup{.title = "Choose soundfont", .filters = kSoundfontFilters, .folder = project::Folder::kSoundfonts};
+  case FileAction::kPickFromFont:
+    return Setup{
+      .title = "Pick from a soundfont", .filters = kSoundfontFilters, .folder = project::Folder::kSoundfonts};
   case FileAction::kExportSoundfont:
     return Setup{
-      .title = "Export a soundfont with only what is used",
+      .title = "Export the picked instruments",
       .filters = kSoundfontFilters,
       .save = true,
       .folder = project::Folder::kSoundfonts,
-      .name = "game.sf2"};
+      .name = font_tool_name(app)};
   case FileAction::kLoadWfc:
     return Setup{.title = "Import WFC rules", .filters = kDataFilters, .folder = project::Folder::kRules};
   case FileAction::kSaveWfc:

@@ -156,6 +156,34 @@ Status Writer::commit()
   return Status::okay();
 }
 
+Reader::~Reader()
+{
+  if (file_ != nullptr)
+  {
+    std::fclose(file_);
+  }
+}
+
+Status Reader::open(const char* path)
+{
+  LVL_ASSERT_NULL(file_) << "file::Reader opened twice";
+  LVL_RETURN_IF_ERROR(file::size(path, size_));
+  file_ = std::fopen(path, "rb");
+  if (file_ == nullptr)
+  {
+    return Status::error("cannot open '%s': %s", path, std::strerror(errno));
+  }
+  return Status::okay();
+}
+
+bool Reader::read(std::size_t offset, void* data, std::size_t size)
+{
+  LVL_ASSERT_NON_NULL(file_) << "file::Reader not open";
+  return offset <= size_ and size <= size_ - offset and
+    (size == 0 or
+     (::fseeko(file_, static_cast<off_t>(offset), SEEK_SET) == 0 and std::fread(data, 1, size, file_) == size));
+}
+
 const char* extension(const char* path)
 {
   const char* const dot = std::strrchr(path, '.');

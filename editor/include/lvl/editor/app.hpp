@@ -22,6 +22,7 @@
 #include <imgui.h>
 
 // LVL
+#include "lvl/audio/font_file.hpp"
 #include "lvl/audio/history.hpp"
 #include "lvl/audio/notes.hpp"
 #include "lvl/audio/output.hpp"
@@ -102,6 +103,8 @@ struct Memory
   memory::Arena soundfont;
   /// The sound device's, and what plays on it
   memory::Arena output;
+  /// What the soundfont tool has read of the font it picks from, and the instrument that it plays
+  memory::Arena font_tool;
   /// The open dialogue and its undo steps
   memory::Arena dialogue;
   /// The open behavior and its undo steps
@@ -1206,7 +1209,9 @@ enum class FileAction : std::uint8_t
   kImportMidi,
   /// The soundfont the project's songs are played with
   kSoundfont,
-  /// That soundfont with only the instruments that are used
+  /// One to pick instruments from, which the project does not get
+  kPickFromFont,
+  /// Those that are picked, as a soundfont of their own
   kExportSoundfont,
   kLoadWfc,
   kSaveWfc,
@@ -1355,6 +1360,8 @@ struct CurveLane
   /// Which parameter of which element
   std::size_t element = sound::kNoElement;
   std::size_t param = 0;
+  /// Whether it is the second one that is drawn in, if there is one: what the game turns the first into
+  bool second = false;
   /// The point that is being moved
   std::size_t grabbed = 0;
   /// Where it was when it was last drawn, on the screen: where the parameter is at the most it can be, and the least
@@ -1638,6 +1645,42 @@ struct SoundfontFiles
   bool stale = true;
 };
 
+/// The Soundfonts window, which makes small soundfonts of big ones
+struct FontTool
+{
+  bool open = false;
+  /// Whether there is a font to pick from, and why there is none if it would not be read
+  bool loaded = false;
+  FixedString<256> problem;
+  audio::FontFile font;
+  /// One for each of its instruments, not 0 if it is picked
+  std::span<std::uint8_t> picked;
+  /// The instruments by bank and program
+  std::span<std::uint16_t> order;
+  Name filter;
+  /// Have the project play with what is exported
+  bool use = false;
+
+  /// What exporting comes to, worked out again once <code>stale</code>
+  bool stale = true;
+  std::size_t count = 0;
+  std::size_t size = 0;
+
+  /// The one that the keys play, and the last key that was
+  std::size_t selected = audio::kNoPreset;
+  int key = 60;
+  /// A font of just that instrument, and of it only what that key plays
+  memory::Arena tried;
+  sound::Heap heap;
+  sound::Soundfont sound;
+  bool sounds = false;
+
+  /// What was last done
+  FixedString<256> message;
+  /// An exported one that the project is to play with, once the job that wrote it is over
+  Path to_use;
+};
+
 /// What is heard, and what it is played with
 struct SoundPlayer
 {
@@ -1738,6 +1781,7 @@ struct App
   /// The Songs window, and what there is to hear
   SongWindow song;
   SoundPlayer sound;
+  FontTool font_tool;
   /// The Dialogues window
   DialogueWindow dialogue;
   /// The Behaviors window

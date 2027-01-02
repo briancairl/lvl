@@ -19,7 +19,7 @@
 #include <imgui.h>
 
 // LVL
-#include "lvl/audio/font_trim.hpp"
+#include "lvl/audio/font_file.hpp"
 #include "lvl/audio/song_edit.hpp"
 #include "lvl/audio/song_io.hpp"
 #include "lvl/core/file.hpp"
@@ -228,6 +228,7 @@ void create_sound(App& app)
 void destroy_sound(App& app)
 {
   unload_soundfont(app);
+  destroy_font_tool(app);
   audio::destroy_output(*app.sound.output);
   app.sound.output = nullptr;
 }
@@ -591,12 +592,15 @@ void soundfont_field(App& app)
     request_delete_soundfont(app, path.view());
   }
   ImGui::Separator();
-  if (ImGui::MenuItem("Export a small one for the game...", nullptr, false, !path.empty()))
+  Path absolute;
+  if (
+    ImGui::MenuItem("Make a smaller one...", nullptr, false, !path.empty()) and
+    project::resolve(app.project->root.view(), path.view(), absolute).ok)
   {
-    open_file_dialog(app, FileAction::kExportSoundfont);
+    open_font_tool(app, absolute.c_str(), true);
   }
-  ImGui::SetItemTooltip("Only the instruments that the project's songs, sounds and MIDI files play.\n"
-                        "The game keeps all of the soundfont it is given in memory.");
+  ImGui::SetItemTooltip("Opens it in the Soundfonts window, with what the project's songs, sounds and MIDI files play\n"
+                        "picked. The game keeps all of the soundfont it is given in memory.");
   ImGui::EndPopup();
 }
 
@@ -608,53 +612,25 @@ void set_soundfont(App& app, std::string_view stored)
   reload_soundfont(app);
 }
 
-void export_soundfont(App& app, const char* path)
+Status project_font_use(App& app, audio::FontUse& use)
 {
-  if (busy(app))
-  {
-    report(app, Status::error("another operation is still running"));
-    return;
-  }
-  Path from;
-  Path to{path};
-  if (
-    !project::resolve(app.project->root.view(), app.project->soundfont.view(), from).ok or
-    app.project->soundfont.empty())
-  {
-    report(app, Status::error("the project has no soundfont to take instruments from"));
-    return;
-  }
-  std::error_code ec;
-  if (std::filesystem::equivalent(from.c_str(), to.c_str(), ec))
-  {
-    // Or the rest of it would be gone
-    report(app, Status::error("'%s' is the soundfont the project uses: give the small one another name", path));
-    return;
-  }
   memory::Arena& arena = app.memory.jobs;
   memory::Scope scope{arena};
-  audio::FontUse use;
-  std::size_t files = 0;
-  // One that cannot be read would leave out what it plays, which would only be noticed in the game
-  Status status = Status::okay();
   app.sound.files.stale = true;
   refresh_song_files(app);
   for (const Path& file : app.sound.files.paths.first(app.sound.files.count))
   {
     Path absolute;
-    status = status.ok ? project::resolve(app.project->root.view(), file.view(), absolute) : status;
-    status = status.ok ? audio::load_song(absolute.c_str(), app.sound.beside, app.memory.frame) : status;
-    if (status.ok)
-    {
-      audio::add_use(use, app.sound.beside);
-      ++files;
-    }
+    LVL_RETURN_IF_ERROR(project::resolve(app.project->root.view(), file.view(), absolute));
+    LVL_RETURN_IF_ERROR(audio::load_song(absolute.c_str(), app.sound.beside, app.memory.frame));
+    audio::add_use(use, app.sound.beside);
   }
   if (app.song.loaded)
   {
     // As it is now, whether or not that has been saved
     audio::add_use(use, app.song.song);
   }
+  Status status = Status::okay();
   each_file(app, project::Folder::kAudio, [&](const Path& file) {
     if (audio::sound_kind(file.view()) != audio::SoundKind::kMidi or !status.ok)
     {
@@ -664,34 +640,8 @@ void export_soundfont(App& app, const char* path)
     Path absolute;
     status = project::resolve(app.project->root.view(), file.view(), absolute);
     status = status.ok ? add_midi_use(use, absolute.c_str(), arena) : status;
-    files += status.ok ? 1 : 0;
   });
-  std::size_t size = 0;
-  char* data = nullptr;
-  status = status.ok ? file::size(from.c_str(), size) : status;
-  if (status.ok and size + 64 > memory::available(arena))
-  {
-    status =
-      Status::error("'%s' is too big to read (%zu MiB); start lvl with more (--memory)", from.c_str(), size >> 20);
-  }
-  status = status.ok ? file::read(from.c_str(), arena, data, size) : status;
-  audio::FontTrim trim;
-  status = status.ok ? audio::trim_font(std::as_bytes(std::span{data, size}), use, arena, trim) : status;
-  status = status.ok ? file::write(path, trim.file.data(), trim.file.size()) : status;
-  report(app, status);
-  if (status.ok)
-  {
-    app.song.message.assign(format<256>(
-      "Exported %zu instruments that %zu files play: %.2f MiB, from %.2f%s",
-      trim.presets,
-      files,
-      static_cast<double>(trim.file.size()) / (1 << 20),
-      static_cast<double>(size) / (1 << 20),
-      trim.missing > 0 ? format<64>(". %zu are not in the soundfont", trim.missing) : ""));
-    LVL_LOG_INFO() << app.song.message << " ('" << path << "')";
-    app.version.stale = true;
-    app.sound.fonts.stale = true;
-  }
+  return status;
 }
 
 void toggle_song(App& app)

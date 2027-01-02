@@ -570,6 +570,8 @@ bool is_playing_beside(const Output& o)
   return o.beside.fade.wanted or o.recording.fade.wanted or o.midi.fade.wanted;
 }
 
+void release_beside(Output& o) { close(o, o.beside); }
+
 void release_soundfont(Output& o)
 {
   close(o, o.song);

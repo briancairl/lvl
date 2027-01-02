@@ -39,10 +39,12 @@ portal and a spawn marker, the tileset palette and tile metadata with seasonal v
   runs. A piano roll, step sequencers and drums play oscillators or the instruments of a soundfont, through delay,
   reverb, vibrato and pitch modulation, wired together on a canvas; scenes hold other notes for the same instruments.
   A song can be started from a MIDI file. Most parameters can move by themselves, by a wave in time with the beat or a
-  curve drawn under the notes. It can **follow the game**: rain, daylight, danger and the like may drive those parameters
-  or choose its scene, some of its elements write notes of their own, and sliders stand in for the game while you work
+  curve drawn under the notes. It can **follow the game**: rain, daylight, danger and the like may drive those parameters,
+  turn one curve into another (by day and by night, say) or choose its scene, some of its elements write notes of their own, and sliders stand in for the game while you work
   on it.
   They go wherever a recording can, and each of those places has a play button.
+- **Small soundfonts from big ones** (View > Soundfonts): list and try out the instruments of a soundfont of any size, tick
+  those you want or those that the project plays, and export them as a soundfont of their own.
 - **Dialogues**: write what characters say to each other as a graph of steps (View > Dialogues): lines, answers to choose
   from, things to give each other, branches, facts to remember and events for the game. The game remembers what has come of it for each two
   characters, and what is said can depend on that.

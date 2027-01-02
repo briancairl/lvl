@@ -2894,6 +2894,13 @@ void soundfont_row(App& app, const Path& path, std::size_t bytes)
   {
     ImGui::TextDisabled("%s", path.c_str());
   }
+  ImGui::SameLine();
+  Path absolute;
+  if (ImGui::SmallButton("Pick from it...") and project::resolve(pr.root.view(), path.view(), absolute).ok)
+  {
+    open_font_tool(app, absolute.c_str(), false);
+  }
+  ImGui::SetItemTooltip("Make a smaller one of some of its instruments (View > Soundfonts)");
   ImGui::PopID();
 }
 
@@ -2903,7 +2910,7 @@ void soundfont_list(App& app)
   info_header(
     "Soundfonts",
     "What the project's songs and MIDI files are played with. It plays with one at a time, which is chosen here or "
-    "in the Songs window. The others in its folder are only kept there, such as a small one exported for the game.\n\n"
+    "in the Songs window. The others in its folder are only kept there, such as a small one made for the game.\n\n"
     "Removing one deletes its file, if that is in the project's assets/soundfonts folder. One that is elsewhere is no "
     "longer used, and its file is left alone.");
   if (ImGui::IsWindowAppearing())

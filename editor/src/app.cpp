@@ -80,6 +80,8 @@ void reserve_memory(App& app)
   memory::push(m.root, m.dialogue, total / 100 * 1, "dialogue");
   // The same for a behavior, of which a step takes less
   memory::push(m.root, m.behavior, total / 100 * 1, "behavior");
+  // What a soundfont has is some megabytes at most, and one instrument of it a few more
+  memory::push(m.root, m.font_tool, total / 100 * 2, "font-tool");
   memory::push(m.root, m.jobs, "jobs");
   LVL_LOG_INFO() << "Reserved " << memory::Bytes{app.config.total} << " for the editor";
 }
@@ -778,6 +780,7 @@ void finish_job(App& app)
       [&app](jobs::Background<SpriteMaskJob>& bg) { finish_sprite_mask(app, bg.job()); },
       [&app](jobs::Background<SplitSpritesJob>& bg) { finish_sprite_split(app, bg.job()); },
       [&app](jobs::Background<MergeTilesJob>& bg) { apply_merge(app, bg.job()); },
+      [&app](jobs::Background<ExportFontJob>& bg) { finish_font_export(app, bg.job(), bg.progress().cancelled()); },
       [&app](jobs::Background<GitJob>& bg) {
         auto& job = bg.job();
         if (!job.result.ok)
@@ -2250,6 +2253,8 @@ void main_menu(App& app)
       ImGui::SetItemTooltip("The characters, items, trees, doors and lights placed in this project's levels");
       ImGui::MenuItem("Songs", nullptr, &app.song.open);
       ImGui::SetItemTooltip("Music and sounds, made here and played by the game");
+      ImGui::MenuItem("Soundfonts", nullptr, &app.font_tool.open);
+      ImGui::SetItemTooltip("Pick instruments from a big soundfont to make a small one");
       ImGui::MenuItem("Dialogues", nullptr, &app.dialogue.open);
       ImGui::SetItemTooltip("What characters say to each other, and what that depends on");
       ImGui::MenuItem("Behaviors", nullptr, &app.behavior.open);
@@ -2477,6 +2482,16 @@ void smoke_remove_soundfont(const char* stored)
   if (ImGuiWindow* const win = ImGui::FindWindowByName("Project"); win != nullptr)
   {
     ImGui::ActivateItemByID(ImHashStr("x##delete", 0, ImHashStr(stored, 0, win->GetID("soundfonts"))));
+  }
+}
+
+/// Presses what a row of the Soundfonts window has, as of the next frame
+void smoke_font_row(int preset, const char* item)
+{
+  if (const ImGuiWindow* const win = ImGui::FindWindowByName("Soundfonts"); win != nullptr)
+  {
+    const ImGuiID table = ImHashStr("##presets", 0, win->ID);
+    ImGui::ActivateItemByID(ImHashStr(item, 0, ImHashData(&preset, sizeof(preset), table)));
   }
 }
 
@@ -8719,7 +8734,26 @@ void smoke(App& app)
       report(app, Status::error("the MIDI file was not heard"));
     }
     stop_file(app);
+    // A smaller one for the game has what those two play, of which the project goes on to play
+    FontTool& t = app.font_tool;
+    open_font_tool(app, "smoke_project/assets/soundfonts/smoke_font.sf2", true);
+    if (!t.loaded or std::ranges::count(t.picked, 1) != 2)
+    {
+      report(app, Status::error("what the project plays was not picked from its soundfont"));
+      break;
+    }
+    t.use = true;
     file_action(app, FileAction::kExportSoundfont, "smoke_project/assets/soundfonts/small.sf2");
+    break;
+  }
+  case 275:
+    // A frame for the window to have the project play with it
+    break;
+  case 276: {
+    if (!file::exists("smoke_font.sf2"))
+    {
+      break;
+    }
     std::size_t all = 0;
     std::size_t some = 0;
     if (
@@ -8728,21 +8762,18 @@ void smoke(App& app)
     {
       report(app, Status::error("the soundfont for the game is %zu bytes, of the %zu that all of it is", some, all));
     }
-    // It is one that can be used in the place of the other
-    set_soundfont(app, "assets/soundfonts/small.sf2");
     const sound::Soundfont* const small = soundfont(app);
     if (
-      small == nullptr or sound::preset_count(*small) != 2 or sound::preset_name(*small, 0, 5)[0] == '\0' or
+      app.project->soundfont != std::string_view{"assets/soundfonts/small.sf2"} or small == nullptr or
+      sound::preset_count(*small) != 2 or sound::preset_name(*small, 0, 5)[0] == '\0' or
       sound::preset_name(*small, 0, 9)[0] != '\0')
     {
-      report(app, Status::error("the soundfont for the game does not have just what is played"));
+      report(app, Status::error("the project does not play with one that has just what it plays"));
     }
+    app.font_tool.open = false;
     app.modified = false;
     break;
   }
-  case 275:
-  case 276:
-    break;
   case 277:
     // Another scene, which a rule has play while there is danger, when the speaker also fades out. Both are made with
     // the buttons for it.
@@ -9791,7 +9822,167 @@ void smoke(App& app)
     app.behavior.node = behavior::find_node(app.behavior.behavior, "if");
     break;
   case 422:
+  case 424:
+  case 426:
+  case 428:
+  case 430:
     break;
+  case 423:
+    // Picking from a soundfont that is not the project's, by the window's own controls. The project has none by now
+    if (file::exists("smoke_font.sf2"))
+    {
+      file_action(app, FileAction::kPickFromFont, "smoke_font.sf2");
+      if (!app.font_tool.loaded or app.font_tool.picked.size() != 4 or !app.project->soundfont.empty())
+      {
+        report(app, Status::error("a soundfont was not just opened to be picked from"));
+      }
+    }
+    break;
+  case 425:
+    if (const ImGuiWindow* const win = ImGui::FindWindowByName("Soundfonts"); win != nullptr and app.font_tool.loaded)
+    {
+      ImGui::ActivateItemByID(ImHashStr("Tick all", 0, win->ID));
+    }
+    break;
+  case 427:
+    if (app.font_tool.loaded)
+    {
+      if (app.font_tool.count != 4 or app.font_tool.size == 0)
+      {
+        report(app, Status::error("ticking all came to %zu instruments, and not 4", app.font_tool.count));
+      }
+      smoke_font_row(1, "##picked");
+    }
+    break;
+  case 429:
+    if (app.font_tool.loaded)
+    {
+      if (app.font_tool.count != 3 or app.font_tool.picked[1] != 0)
+      {
+        report(app, Status::error("unticking one of four instruments left %zu", app.font_tool.count));
+      }
+      smoke_font_row(2, "P0:9##name");
+    }
+    break;
+  case 431:
+    if (FontTool& t = app.font_tool; t.loaded)
+    {
+      if (t.selected != 2 or smoke_listen(app) < 0.01F)
+      {
+        report(app, Status::error("an instrument was not heard when its name was clicked"));
+      }
+      t.use = false;
+      file_action(app, FileAction::kExportSoundfont, "smoke_picked.sf2");
+      // While it is written the window has to put up with it
+      font_tool_window(app);
+    }
+    break;
+  case 432:
+    if (FontTool& t = app.font_tool; t.loaded)
+    {
+      const std::size_t wanted = t.size;
+      std::size_t size = 0;
+      if (!file::size("smoke_picked.sf2", size).ok or size != wanted or !app.project->soundfont.empty())
+      {
+        report(app, Status::error("the picked instruments are a file of %zu bytes, and not %zu", size, wanted));
+      }
+      open_font_tool(app, "smoke_picked.sf2", false);
+      if (!t.loaded or t.font.presets.size() != 3)
+      {
+        report(app, Status::error("the soundfont of picked instruments does not have just those"));
+      }
+      t.open = false;
+    }
+    break;
+  case 433: {
+    // The speaker's level by a curve that is silent by night, and by another shape of it by day
+    SongWindow& w = app.song;
+    w.open = true;
+    w.scene = 0;
+    w.signals = sound::default_game_signals();
+    const auto elements = w.song.all_elements();
+    const auto speaker = static_cast<std::size_t>(
+      std::ranges::find(elements, sound::ElementType::kSpeaker, &sound::Element::type) - elements.begin());
+    const auto roll = static_cast<std::size_t>(
+      std::ranges::find(elements, sound::ElementType::kPianoRoll, &sound::Element::type) - elements.begin());
+    select_element(app, roll);
+    select_element(app, speaker);
+    show_curve(app, speaker, sound::speaker::kGain);
+    static_cast<void>(sound::remove_wave(w.song, speaker, sound::speaker::kGain));
+    static_cast<void>(sound::remove_modulation(w.song, speaker, sound::speaker::kGain));
+    const sound::CurvePoint silent{.tick = 0, .value = -w.song.elements[speaker].params[sound::speaker::kGain]};
+    report(
+      app,
+      audio::to_status(
+        sound::set_curve(w.song, 0, speaker, sound::speaker::kGain, std::span{&silent, 1}, 4 * sound::kTicksPerBeat)));
+    reshape_shown_curve(app, sound::GameSignal::kDaylight);
+    w.roll.left = 0.0F;
+    ImGui::SetWindowFocus("Songs");
+    break;
+  }
+  case 434:
+  case 435:
+  case 437:
+  case 438:
+  case 439:
+    break;
+  case 436:
+    smoke_drag_on_curve(app, ImVec2{0.0F, 0.0F}, ImVec2{0.0F, 0.8F}, ImGuiMouseButton_Left);
+    break;
+  case 440: {
+    SongWindow& w = app.song;
+    const auto night = smoke_level_curve(app);
+    const sound::ParamCurve* const day =
+      sound::find_curve(w.song, 0, w.curve.element, sound::speaker::kGain, /*second=*/true);
+    if (
+      !w.curve.second or day == nullptr or day->count != 1 or night.size() != 1 or
+      sound::points_of(w.song, *day)[0].value <= night[0].value + 0.1F)
+    {
+      report(app, Status::error("the shape that a curve has by day was not the one that was drawn in"));
+      break;
+    }
+    toggle_song(app);
+    static_cast<void>(smoke_listen(app));
+    if (const float peak = smoke_listen(app); peak < 0.01F)
+    {
+      report(app, Status::error("by day the song is only as loud as %.3f", peak));
+    }
+    w.signals[static_cast<std::size_t>(sound::GameSignal::kDaylight)] = 0.0F;
+    audio::set_game(*app.sound.output, w.signals, w.follow_rules);
+    for (int i = 0; i < 4; ++i)
+    {
+      // It takes a moment to get there
+      static_cast<void>(smoke_listen(app));
+    }
+    if (const float peak = smoke_listen(app); peak > 0.002F)
+    {
+      report(app, Status::error("by night, when its curve has it silent, the song is as loud as %.3f", peak));
+    }
+    toggle_song(app);
+    w.signals = sound::default_game_signals();
+    // And from its file
+    const sound::CurvePoint was = sound::points_of(w.song, *day)[0];
+    if (!save_song(app))
+    {
+      report(app, Status::error("the song with a curve of two shapes was not saved"));
+      break;
+    }
+    report(app, audio::load_song(w.path.c_str(), app.sound.beside, app.memory.frame));
+    const sound::ParamCurve* const back =
+      sound::find_curve(app.sound.beside, 0, w.curve.element, sound::speaker::kGain, /*second=*/true);
+    if (
+      back == nullptr or back->signal != sound::GameSignal::kDaylight or
+      std::abs(sound::points_of(app.sound.beside, *back)[0].value - was.value) > 1e-4F)
+    {
+      report(app, Status::error("the second shape of a curve is not in the song's file"));
+    }
+    // Back to having a wave as well, which quitting saves
+    report(
+      app,
+      audio::to_status(sound::set_wave(w.song, audio::usual_wave(w.song, w.curve.element, sound::speaker::kGain))));
+    song_changed(app, "Add wave");
+    break;
+  }
   default:
     // Finish through "Save and quit": the editor exits once the save succeeds
     LVL_LOG_INFO() << "Smoke test complete";
@@ -10122,6 +10313,7 @@ void frame(App& app)
   game_objects_window(app);
   weather_window(app);
   songs_window(app);
+  font_tool_window(app);
   dialogues_window(app);
   behaviors_window(app);
   version_window(app);
@@ -10748,6 +10940,9 @@ void file_action(App& app, FileAction action, const char* path)
       }
     }
     app.exit_after_song = false;
+    break;
+  case FileAction::kPickFromFont:
+    open_font_tool(app, path, false);
     break;
   case FileAction::kExportSoundfont:
     export_soundfont(app, path);

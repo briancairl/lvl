@@ -10,6 +10,7 @@
 // C++ Standard Library
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string_view>
 
 // LVL
@@ -77,6 +78,8 @@ struct CurveRef
   std::size_t scene = 0;
   std::size_t element = 0;
   std::size_t param = 0;
+  /// The one that a signal of the game's turns the first into
+  bool second = false;
 
   friend constexpr bool operator==(const CurveRef&, const CurveRef&) = default;
 };
@@ -92,10 +95,17 @@ add_curve_point(sound::Song& song, CurveRef ref, sound::CurvePoint point, std::i
 /// Moves a point as far as it can go: not past those beside it, nor past the end of the curve
 void move_curve_point(sound::Song& song, CurveRef ref, std::size_t index, sound::CurvePoint to);
 
-/// Takes out a point, and the curve along with its last
+/// Takes out a point, and the curve along with its last: see <code>remove_curve</code>
 void remove_curve_point(sound::Song& song, CurveRef ref, std::size_t index);
 
-/// Changes how long a curve is, keeping all of its points
+/// Takes one curve away. If that is the first of two, the second is the only one from then on.
+void remove_curve(sound::Song& song, CurveRef ref);
+
+/// Has a signal turn a parameter's curve into a second one, which is like the first until it is changed. If there is a
+/// second one, it is only for another signal from then on. With no signal, the second one is taken away.
+Status reshape_curve(sound::Song& song, CurveRef ref, std::optional<sound::GameSignal> signal);
+
+/// Changes how long a curve is, and its second with it, keeping all of their points
 Status set_curve_length(sound::Song& song, CurveRef ref, std::int32_t length);
 
 /// Whether a player of one can go on with the other: see <code>sound::open</code>

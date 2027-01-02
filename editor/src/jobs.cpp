@@ -550,6 +550,21 @@ void SpriteMaskJob::run(jobs::Progress& progress)
   progress.advance();
 }
 
+void ExportFontJob::run(jobs::Progress& progress)
+{
+  progress.stage("Writing the soundfont");
+  audio::FontPlan plan;
+  result = audio::plan_font(*font, picked, memory->general, plan);
+  if (!result.ok)
+  {
+    return;
+  }
+  presets = plan.presets;
+  size = plan.size;
+  progress.reset(plan.size);
+  result = audio::write_font(*font, plan, path.c_str(), memory->general, &progress);
+}
+
 void SplitSpritesJob::run(jobs::Progress& progress)
 {
   progress.reset(3);

@@ -33,14 +33,16 @@ cc_library(
     ],
 )
 
-# A soundfont cut down to the instruments that are used
+# What is in a soundfont, and making a smaller one of some of its instruments
 cc_library(
-    name = "font_trim",
-    srcs = ["src/font_trim.cpp"],
-    hdrs = ["include/lvl/audio/font_trim.hpp"],
+    name = "font_file",
+    srcs = ["src/font_file.cpp"],
+    hdrs = ["include/lvl/audio/font_file.hpp"],
     copts = LVL_COPTS,
     strip_include_prefix = "include",
     deps = [
+        "//core:file",
+        "//core:jobs",
         "//core:logging",
         "//core:memory",
         "@lvl_sound//sound",
@@ -76,7 +78,7 @@ cc_library(
         copts = LVL_COPTS,
         data = ["test/data/sine.ogg"],
         deps = [
-            ":font_trim",
+            ":font_file",
             ":output",
             ":song",
             "//core:file",
@@ -87,7 +89,7 @@ cc_library(
         ],
     )
     for name in [
-        "font_trim",
+        "font_file",
         "output",
         "song",
     ]

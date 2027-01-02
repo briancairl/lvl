@@ -79,8 +79,8 @@ What to know about it:
 - **No modulators, and no reverb or chorus sends.** Some fonts will sound plainer than in FluidSynth. Our own reverb
   covers part of that.
 - **It expands samples to 32-bit floats**, twice their size in an SF2 and four times while loading. Ours is patched to
-  play them from the file, so one takes no more than its own size. That is still much for a game, hence lvl exports a
-  font holding only the instruments that the songs use.
+  play them from the file, so one takes no more than its own size. That is still much for a game, hence lvl makes
+  fonts holding only the instruments that are picked from a bigger one, or that the songs use.
 - It allocates voices and channels on first use. Setting the voice limit and touching all 16 channels at load avoids
   that.
 - The project refuses AI-written contributions, so any fix we make stays a local patch.
@@ -104,7 +104,8 @@ A song can use them in three ways, all authored in lvl:
 - **Generators**: elements that write notes instead of holding them: a random walk in key, an arpeggiator, a Euclidean
   rhythm, a drone. They are seeded, so the same seed gives the same music.
 
-Parameters also move without the game: a **wave** goes up and down by the beat, and a **curve** is drawn for a scene.
+Parameters also move without the game: a **wave** goes up and down by the beat, and a **curve** is drawn for a scene, which may have a
+second shape that the game turns it into.
 Both are part of the song and add to what the parameter is otherwise, which is what it is set to or what a signal has it
 be. So a song's own movement and what the game does to it can go together.
 

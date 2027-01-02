@@ -238,8 +238,9 @@ void request_delete_soundfont(App& app, std::string_view stored);
  */
 void remove_soundfont(App& app, std::string_view stored);
 
-/// Writes the soundfont with only what the project's songs, sounds and MIDI files play
-void export_soundfont(App& app, const char* path);
+/// Gathers what the project's songs, sounds and MIDI files play of its soundfont. Fails if one cannot be read, as what
+/// it plays would be missing.
+Status project_font_use(App& app, audio::FontUse& use);
 
 /// The button that names the soundfont, and what can be done with it
 void soundfont_field(App& app);
@@ -256,6 +257,30 @@ void sync_song(App& app);
 
 /// The button that plays the open song or stops it; true when it is pressed
 bool transport_button(App& app);
+
+// The Soundfonts window, which picks instruments from one to make a smaller one (font_tool.cpp)
+
+/// The window, if it is open
+void font_tool_window(App& app);
+
+/// Opens it on a font, with nothing picked, or with what the project plays
+void open_font_tool(App& app, const char* path, bool pick_what_is_played);
+
+/// Picks what the project's songs, sounds and MIDI files play, in place of what was
+void pick_what_is_played(App& app);
+
+/// Plays a note of one of its instruments
+void try_font_preset(App& app, std::size_t preset, int key);
+
+/// A file name for what is picked
+[[nodiscard]] FixedString<160> font_tool_name(const App& app);
+
+/// Writes what is picked to a file
+void export_soundfont(App& app, const char* path);
+void finish_font_export(App& app, const ExportFontJob& job, bool cancelled);
+
+/// Before the output goes
+void destroy_font_tool(App& app);
 
 // Songs (songs.cpp)
 
