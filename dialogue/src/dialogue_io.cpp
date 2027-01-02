@@ -191,6 +191,12 @@ bool get_node(json::Reader& r, const Json& j, const Dialogue& d, Node& node)
     get_text(r, j, "event", node.event);
     get_text(r, j, "argument", node.argument);
     break;
+  case NodeType::kGive:
+    only(r, j, {"type", "at", "who", "item", "next", "else"});
+    r.get_optional(j, "who", node.speaker);
+    get_text(r, j, "item", node.item);
+    get_link(r, j, "else", d, node.otherwise);
+    break;
   case NodeType::kEnd:
     only(r, j, {"type", "at", "next_time"});
     get_link(r, j, "next_time", d, node.next);
@@ -364,6 +370,14 @@ void put_link(Json& j, std::string_view key, const Dialogue& d, const Link& link
     {
       json::write(j, "argument", node.argument);
     }
+    break;
+  case NodeType::kGive:
+    json::write(j, "who", node.speaker);
+    if (!node.item.empty())
+    {
+      json::write(j, "item", node.item);
+    }
+    put_link(j, "else", d, node.otherwise);
     break;
   case NodeType::kEnd:
     next = "next_time";

@@ -1,0 +1,23 @@
+{
+  "format": "lvl-dialogue",
+  "version": 1,
+  "start": "met",
+  "facts": {"given": 0},
+  "nodes": {
+    "met": {"type": "branch", "at": [0, 0], "cases": [
+      {"if": {"visits": "got", "op": ">=", "value": 1}, "next": "asked"}
+    ], "else": "hello"},
+    "hello": {"type": "say", "at": [290, 120], "who": "npc", "text": "Before it is given.", "next": "gift"},
+    "gift": {"type": "give", "at": [580, 120], "who": "npc", "item": "sword_0", "next": "got", "else": "kept"},
+    "got": {"type": "say", "at": [870, 120], "who": "npc", "text": "After it is given.", "next": "bye"},
+    "kept": {"type": "say", "at": [870, 240], "who": "npc", "text": "It could not be given.", "next": "bye"},
+    "asked": {"type": "say", "at": [290, -120], "who": "npc", "text": "Asks for something.", "next": "offer"},
+    "offer": {"type": "give", "at": [580, -120], "who": "player", "next": "count", "else": "refused"},
+    "count": {"type": "remember", "at": [870, -160], "fact": "given", "add": 1, "next": "thanks"},
+    "thanks": {"type": "say", "at": [1160, -160], "who": "npc", "text": "Was given something.", "next": "wanted"},
+    "refused": {"type": "say", "at": [870, -40], "who": "npc", "text": "Was given nothing.", "next": "bye"},
+    "wanted": {"type": "give", "at": [1450, -160], "who": "player", "item": "sword_0", "next": "pleased", "else": "bye"},
+    "pleased": {"type": "say", "at": [1740, -160], "who": "npc", "text": "Was given the one it wanted.", "next": "bye"},
+    "bye": {"type": "end", "at": [1740, 120]}
+  }
+}

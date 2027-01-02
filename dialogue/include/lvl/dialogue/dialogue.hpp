@@ -48,10 +48,12 @@ enum class NodeType : std::uint8_t
   kRemember,
   /// The game is told of something
   kEvent,
+  /// One of the two gives the other something of what they carry
+  kGive,
   /// It is over, and where it leads to is where the two start the next time
   kEnd,
 };
-inline constexpr std::size_t kNodeTypeCount = 6;
+inline constexpr std::size_t kNodeTypeCount = 7;
 
 enum class Speaker : std::uint8_t
 {
@@ -130,12 +132,16 @@ struct Node
   /// What the game is told of, and what about it
   Name event;
   FixedString<128> argument;
+  /// The object that is given, by name. Where it is the player who gives, nothing is for them to pick something
+  Name item;
   /// The fact that is changed, and whether by <code>value</code> or to it
   std::uint16_t fact = 0;
   bool adds = true;
   std::int32_t value = 1;
   /// Where it goes on. Of a branch, where none of its cases is so; of an end, for the next time.
   Link next;
+  /// Where it goes on if nothing was given
+  Link otherwise;
   std::array<Exit, kMaxExits> exits = {};
   std::uint8_t exit_count = 0;
   /// Where it is on the canvas
@@ -179,10 +185,13 @@ void copy(const Dialogue& from, Dialogue& to);
 /**
  * @name The ways out of a step
  *
- * One for each answer of a choice; one for each case of a branch, and one more; and one for anything else.
+ * One for each answer of a choice; one for each case of a branch, and one more; two where something is given, which are
+ * for when it was and for when it was not; and one for anything else.
  * @{
  */
 [[nodiscard]] std::size_t port_count(const Node& node);
+/// Whether there is a line on the canvas for each, rather than the one being level with the title
+[[nodiscard]] bool has_port_rows(const Node& node);
 [[nodiscard]] Link& link_of(Node& node, std::size_t port);
 [[nodiscard]] const Link& link_of(const Node& node, std::size_t port);
 /** @} */
@@ -248,7 +257,8 @@ namespace lvl
 
 template <> struct EnumNames<dialogue::NodeType>
 {
-  static constexpr std::array<std::string_view, 6> kNames = {"say", "choose", "branch", "remember", "event", "end"};
+  static constexpr std::array<std::string_view, 7> kNames =
+    {"say", "choose", "branch", "remember", "event", "give", "end"};
 };
 
 template <> struct EnumNames<dialogue::Speaker>
