@@ -6621,6 +6621,11 @@ void smoke(App& app)
     const level::Entity post = level::create_path_node(reg, patrol, {7.0F, 5.0F});
     level::create_path_edge(reg, corner, post);
     reg.get<level::PathNode>(post).wait = 1.5F;
+    if (game_object_problem(app, walker).empty())
+    {
+      report(app, Status::error("nothing is said of a path that no behavior has an object go along"));
+    }
+    pr.game_objects[walker].behavior = "behaviors/smoke.behavior.json";
     if (!game_object_problem(app, walker).empty() or path_of(app, pr.game_objects[walker], here) != patrol)
     {
       report(app, Status::error("an object does not go along the path that it names"));
@@ -6630,6 +6635,7 @@ void smoke(App& app)
     {
       report(app, Status::error("nothing is said of a path in pieces"));
     }
+    pr.game_objects[walker].behavior = {};
     level::destroy_path_node(reg, loose);
     // There is one selection: an entity picked since takes it, and the window follows
     select_game_object(app, walker);
@@ -9747,6 +9753,9 @@ void smoke(App& app)
       }
     }
     b.nodes[behavior::find_node(b, "give_2")].text = "smoke_lamp_1";
+    behavior::Node& patrol = b.nodes[behavior::find_node(b, "patrol")];
+    patrol.text = "smoke_patrol";
+    patrol.repeats = false;
     behavior::arrange(b);
     behavior_changed(app, "Smoke");
     if (w.problem_count != 0)

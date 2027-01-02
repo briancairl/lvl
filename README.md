@@ -77,7 +77,7 @@ portal and a spawn marker, the tileset palette and tile metadata with seasonal v
   a tree (an equipment tree with drag and drop). They are listed as a tree with their pictures, filed in folders, and can be
   cloned, or scattered over the map by the thousand (Generate > Scatter). A static can have text that
   floats above it when the player is near, which the map shows as the game will. A character, the player included, can
-  be given a path graph to go along, waiting at its nodes for as long as they say. A light can be made to flicker
+  be given a path graph for its behavior to have it go along, waiting at its nodes for as long as they say. A light can be made to flicker
   (View > Animate shows it). The game loads them straight
   from the project, each in the level it is assigned to.
 - **File dialogs** ([ImGuiFileDialog](https://github.com/aiekick/ImGuiFileDialog)): a places pane

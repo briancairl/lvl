@@ -241,6 +241,7 @@ TEST_F(BehaviorTest, EverythingIsReadAsItWasWritten)
     it.negated = fields.has(Field::kCheck);
     it.waits = fields.has(Field::kWaits);
     it.fast = fields.has(Field::kFast);
+    it.repeats = it.type != NodeType::kPatrol;
     it.state = fields.has(Field::kState) ? Switch::kShut : it.state;
     if (fields.has(Field::kWho))
     {
@@ -294,7 +295,8 @@ TEST_F(BehaviorTest, EverythingIsReadAsItWasWritten)
     {
       EXPECT_EQ(is.*member, was.*member) << was.name.c_str();
     }
-    for (const auto member : {&Node::negated, &Node::waits, &Node::fast, &Node::adds, &Node::of_dialogue})
+    for (const auto member :
+         {&Node::negated, &Node::waits, &Node::fast, &Node::adds, &Node::of_dialogue, &Node::repeats})
     {
       EXPECT_EQ(is.*member, was.*member) << was.name.c_str();
     }
@@ -319,7 +321,9 @@ TEST_F(BehaviorTest, TheOneThatTheGameHas)
   EXPECT_EQ(b.nodes[b.root].name.view(), "root");
   const Children under = children_of(b, b.root);
   ASSERT_EQ(under.count, 2U);
-  EXPECT_EQ(b.nodes[under.nodes[0]].name.view(), "pick");
+  EXPECT_EQ(b.nodes[under.nodes[0]].name.view(), "hunt");
+  EXPECT_EQ(b.nodes[under.nodes[1]].type, NodeType::kPatrol);
+  EXPECT_EQ(summary(b.nodes[under.nodes[1]]).view(), "the path it has");
   std::array<Problem, 8> problems;
   EXPECT_EQ(check(b, problems), 0U) << problems[0].text.c_str();
   const std::string file = path("archer.behavior.json");
@@ -360,6 +364,7 @@ TEST_F(BehaviorTest, WhatMakesNoSenseIsRefused)
   refused(R"("a": {"type": "first", "children": ["b", "b"]}, "b": {"type": "patrol"})", "under two others");
   refused(R"("a": {"type": "patrol", "children": []})", "no use for");
   refused(R"("a": {"type": "patrol", "seconds": 3})", "no use for");
+  refused(R"("a": {"type": "patrol", "repeat": false})", "no use for");
   refused(R"("a": {"type": "remember", "name": "f"})", "either 'add' or 'set'");
   refused(R"("a": {"type": "on", "event": "becomes", "check": "chance"})", "chance");
   refused(

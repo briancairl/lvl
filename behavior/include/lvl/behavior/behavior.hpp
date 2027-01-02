@@ -193,6 +193,7 @@ enum class Field : std::uint32_t
   kMore = 1U << 11U,
   kNear = 1U << 12U,
   kFar = 1U << 13U,
+  kRepeats = 1U << 14U,
 };
 
 struct Fields
@@ -219,7 +220,9 @@ struct Node
   bool fast = false;
   bool adds = true;
   bool of_dialogue = false;
-  /// A fact, a thing, a place, a static, a signal, a season, a level, or a step of a dialogue
+  /// Goes along its path over and over again, rather than once
+  bool repeats = true;
+  /// A fact, a thing, a place, a path, a static, a signal, a season, a level, or a step of a dialogue
   FixedString<128> text;
   /// Whom it is about, where that is somebody in particular
   Name object;

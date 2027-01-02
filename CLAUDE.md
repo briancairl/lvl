@@ -1817,8 +1817,9 @@ season can have its own.
 "New..." gives an object a set of its own, of the kind it plays, and a copy of the one it had shared.
 
 **A character may go along a path** (`GameObject::path`, and `path_repeat`; `"path": {"name": ..., "repeat": ...}` in the
-file): a path graph of the level it is in, by name, which gft has it walk from the nearest node on whenever it has
-nothing else to do. Any kind of graph will do, any number of objects may share one, and the player can have one too
+file): a path graph of the level it is in, by name, which it has to begin with. **It walks that only for as long as a
+Patrol step of its behavior says so**, which may also give it another one (see "Behaviors"). One with a path and no
+behavior at all is red and says so (`check_game_object`). Any kind of graph will do, any number of objects may share one, and the player can have one too
 (`can_walk`). It stands at each node for as long as the node's `wait` says, which the map shows beside it. In the
 properties it is "Path" and "Repeat": around a loop, back and forth along a line, or once.
 
@@ -1826,7 +1827,8 @@ properties it is "Path" and "Repeat": around a loop, back and forth along a line
   are nodes nobody comes to. `level::path_shape` tells, and the object is red and says so (`path_problem`), as it does
   where the graph is not there or has no nodes. Only the open level's graphs can be looked at.
 - **Renaming a graph has the objects of its level follow** once it is typed (`project::rename_object_path`), and
-  deleting one says how many go along it. They then name what is not there, as with anything else that is deleted.
+  deleting one says how many go along it. They then name what is not there, as with anything else that is deleted. Steps
+  of behaviors do not follow: the open one lists what it names and is not there.
 - The map draws a line from the selected object to the node that it starts at.
 
 **A static may have floating text** (`GameObject::description`, `"description"` in the file as gft has it): the box
@@ -2200,6 +2202,9 @@ top in every tick; gft's `CLAUDE.md` ("Behaviors") has how, and what each step c
   levels, seasons, markers and portals, and the facts, steps and events of the dialogues that whoever has the behavior has,
   which are read from their files for it (`look_for_hints`). Each field can be typed in as well as chosen from, as what it
   is about may be made later. Renaming an object does not rename it in a behavior; it is listed as unknown then.
+- **A Patrol step may name a path**, which the object then has from there on, with whether it repeats; without one it is the
+  object's own, and "Repeat" is not there. Only the open level's graphs can be offered, and one is only said to be unknown
+  if whoever has the behavior is in that level and nowhere else (`is_of_this_level`).
 - `fields_of` says which members a step has a use for, and the fields, the file and the tests all go by it: **a key that
   a step has no use for is refused**, as with dialogues. `set_defaults` has what the game takes where a file says nothing.
 - **The enums are in the game's order with the game's names** (`data/behavior.hpp` there). A new kind of step goes in both.

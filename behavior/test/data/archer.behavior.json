@@ -5,7 +5,7 @@
     "act": {
       "at": [
         686,
-        94
+        188
       ],
       "child": "choose",
       "seconds": 0.5,
@@ -14,7 +14,7 @@
     "already": {
       "at": [
         0,
-        188
+        282
       ],
       "check": "anyone",
       "type": "if",
@@ -23,7 +23,7 @@
     "anything": {
       "at": [
         392,
-        188
+        408
       ],
       "type": "target",
       "who": "seen_any"
@@ -31,7 +31,7 @@
     "attacker": {
       "at": [
         196,
-        188
+        408
       ],
       "type": "target",
       "who": "attacker"
@@ -39,7 +39,7 @@
     "choose": {
       "at": [
         686,
-        220
+        314
       ],
       "children": [
         "unhurt",
@@ -50,29 +50,17 @@
     "follow": {
       "at": [
         588,
-        440
+        534
       ],
       "far": 64,
       "near": 32,
       "type": "follow",
       "who": "target"
     },
-    "pick": {
-      "at": [
-        196,
-        94
-      ],
-      "children": [
-        "already",
-        "attacker",
-        "anything"
-      ],
-      "type": "first"
-    },
-    "root": {
+    "hunt": {
       "at": [
         441,
-        0
+        94
       ],
       "children": [
         "pick",
@@ -80,10 +68,50 @@
       ],
       "type": "sequence"
     },
+    "noticed": {
+      "at": [
+        392,
+        282
+      ],
+      "check": "anyone",
+      "child": "anything",
+      "type": "if",
+      "who": "seen_any"
+    },
+    "patrol": {
+      "at": [
+        931,
+        94
+      ],
+      "type": "patrol"
+    },
+    "pick": {
+      "at": [
+        196,
+        188
+      ],
+      "children": [
+        "already",
+        "struck",
+        "noticed"
+      ],
+      "type": "first"
+    },
+    "root": {
+      "at": [
+        686,
+        0
+      ],
+      "children": [
+        "hunt",
+        "patrol"
+      ],
+      "type": "first"
+    },
     "shoot": {
       "at": [
         784,
-        314
+        408
       ],
       "far": 72,
       "near": 64,
@@ -91,10 +119,20 @@
       "value": 1,
       "who": "target"
     },
+    "struck": {
+      "at": [
+        196,
+        282
+      ],
+      "check": "anyone",
+      "child": "attacker",
+      "type": "if",
+      "who": "attacker"
+    },
     "unhurt": {
       "at": [
         588,
-        314
+        408
       ],
       "check": "health",
       "child": "follow",

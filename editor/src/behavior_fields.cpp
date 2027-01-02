@@ -50,6 +50,7 @@ enum class Names : std::uint8_t
   kSignal,
   kStatic,
   kObject,
+  kPath,
 };
 
 [[nodiscard]] Names names_of(const Node& node)
@@ -80,6 +81,8 @@ enum class Names : std::uint8_t
     return (node.event == Event::kSignal) ? Names::kSignal : Names::kItem;
   case NodeType::kGo:
     return Names::kPlace;
+  case NodeType::kPatrol:
+    return Names::kPath;
   case NodeType::kRemember:
     return node.of_dialogue ? Names::kDialogueFact : Names::kOwnFact;
   case NodeType::kSignal:
@@ -93,7 +96,7 @@ enum class Names : std::uint8_t
 
 [[nodiscard]] const char* name_kind(Names names)
 {
-  constexpr std::array<const char*, 10> kLabels = {
+  constexpr std::array<const char*, 11> kLabels = {
     "fact",
     "fact of a dialogue",
     "step of a dialogue",
@@ -103,7 +106,8 @@ enum class Names : std::uint8_t
     "level",
     "signal",
     "static",
-    "object"};
+    "object",
+    "path in this level"};
   return kLabels[static_cast<std::size_t>(names)];
 }
 
@@ -162,6 +166,15 @@ template <typename Fn> void each_name(const App& app, Names names, Fn&& fn)
       }
     }
     break;
+  case Names::kPath:
+    // Those of other levels are not in memory to look at
+    std::ranges::for_each(app.level->graphs, [&fn](const level::PathGraph& graph) {
+      if (!graph.name.empty())
+      {
+        fn(graph.name.view());
+      }
+    });
+    break;
   case Names::kSeason:
     std::ranges::for_each(pr.seasons, [&fn](const level::Season& season) { fn(season.name.view()); });
     break;
@@ -182,13 +195,33 @@ template <typename Fn> void each_name(const App& app, Names names, Fn&& fn)
 }
 
 /// Whether there is anything of that kind by a name; also where that cannot be told
+/// Whether whoever has the open behavior is in the open level, and nobody is anywhere else
+[[nodiscard]] bool is_of_this_level(const App& app)
+{
+  const Name here = open_level_name(app);
+  bool any = false;
+  for (const level::GameObject& object : app.project->game_objects)
+  {
+    if (has_open_behavior(app, object))
+    {
+      any = true;
+      if (object.level != here)
+      {
+        return false;
+      }
+    }
+  }
+  return any;
+}
+
 [[nodiscard]] bool is_known(const App& app, Names names, std::string_view name)
 {
   const BehaviorHints& hints = app.behavior.hints;
   // Others may call out as well, and facts are looked for by the behavior itself
   const bool unsure = names == Names::kSignal or names == Names::kOwnFact or
     (names == Names::kDialogueFact and (!hints.any or hints.facts.full)) or
-    (names == Names::kDialogueStep and (!hints.any or hints.steps.full));
+    (names == Names::kDialogueStep and (!hints.any or hints.steps.full)) or
+    (names == Names::kPath and !is_of_this_level(app));
   bool known = unsure;
   each_name(app, names, [&](std::string_view each) {
     // A marker goes by its own name as well as by that and its level's
@@ -240,7 +273,8 @@ bool name_field(App& app, const char* label, const char* hint, Names names, Fixe
       ImGui::TextDisabled(
         (names == Names::kDialogueFact or names == Names::kDialogueStep)
           ? "None: it is for the dialogues of whoever has this"
-          : "There is none yet");
+          : (names == Names::kPath) ? "This level has none: draw one with the Node (N) and Edge (K) tools"
+                                    : "There is none yet");
     }
     ImGui::EndCombo();
   }
@@ -399,6 +433,7 @@ bool content_fields(App& app, Node& node)
   {
     const char* const hint = (node.type == NodeType::kGo)      ? "(somebody)"
       : (node.type == NodeType::kDrop)                         ? "(everything)"
+      : (node.type == NodeType::kPatrol)                       ? "(the one it has)"
       : (node.type == NodeType::kOn and names == Names::kItem) ? "(any)"
                                                                : "(choose one)";
     changed |= name_field(app, behavior::text_label(node), hint, names, node.text);
@@ -474,6 +509,12 @@ bool content_fields(App& app, Node& node)
   if (fields.has(Field::kFast))
   {
     changed |= ImGui::Checkbox("Runs", &node.fast);
+  }
+  if (fields.has(Field::kRepeats))
+  {
+    changed |= ImGui::Checkbox("Repeat", &node.repeats);
+    ImGui::SetItemTooltip("Around and around a loop, and back and forth along a line, unless it has one-way edges:\n"
+                          "there it is done at the end. Without this it goes along it once.");
   }
   if (fields.has(Field::kWaits))
   {
