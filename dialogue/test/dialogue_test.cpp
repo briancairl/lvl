@@ -3,8 +3,8 @@
  *
  * @file dialogue_test.cpp
  *
- * test/data/keeper.dialogue.json is a copy of the game's own fixture (gft: game/test/data/dialogue_fixture), which is
- * what holds the two to one format.
+ * test/data has copies of the game's own fixtures (gft: game/test/data/dialogue_fixture), which is what holds the two
+ * to one format.
  */
 
 // C++ Standard Library
@@ -32,6 +32,7 @@ namespace
 {
 
 constexpr const char* kKeeper = "dialogue/test/data/keeper.dialogue.json";
+constexpr const char* kGifts = "dialogue/test/data/gifts.dialogue.json";
 
 class DialogueTest : public ::testing::Test
 {
@@ -121,6 +122,53 @@ TEST_F(DialogueTest, TheGamesOwnIsReadAndWrittenAsItWas)
   const std::string path = temporary("again.dialogue.json");
   ASSERT_TRUE(save_dialogue(path.c_str(), d).ok);
   EXPECT_EQ(canonical(path.c_str()), canonical(kKeeper));
+}
+
+TEST_F(DialogueTest, WhatIsGivenIsReadAndWrittenAsItWas)
+{
+  ASSERT_EQ(load_dialogue(kGifts, d, arena).message.view(), "");
+  const Node& gift = d.nodes[node("gift")];
+  EXPECT_EQ(gift.type, NodeType::kGive);
+  EXPECT_EQ(gift.speaker, Speaker::kNpc);
+  EXPECT_EQ(gift.item.view(), "sword_0");
+  ASSERT_EQ(port_count(gift), 2U);
+  EXPECT_EQ(link_of(gift, 0).node(), node("got"));
+  EXPECT_EQ(link_of(gift, 1).node(), node("kept"));
+  const Node& offer = d.nodes[node("offer")];
+  EXPECT_EQ(offer.speaker, Speaker::kPlayer);
+  EXPECT_TRUE(offer.item.empty());
+  EXPECT_EQ(problems(""), 0U);
+  const std::string path = temporary("gifts_again.dialogue.json");
+  ASSERT_TRUE(save_dialogue(path.c_str(), d).ok);
+  EXPECT_EQ(canonical(path.c_str()), canonical(kGifts));
+
+  // Both of its ways out follow what they lead to
+  remove_node(d, node("asked"));
+  EXPECT_EQ(link_of(d.nodes[node("gift")], 1).node(), node("kept"));
+  remove_node(d, node("kept"));
+  EXPECT_EQ(link_of(d.nodes[node("gift")], 0).node(), node("got"));
+  EXPECT_EQ(link_of(d.nodes[node("gift")], 1).node(), kNone);
+}
+
+TEST_F(DialogueTest, GivingThatMakesNoSenseIsSaid)
+{
+  start_dialogue(d);
+  d.nodes[0].text.assign("Said.");
+  const std::size_t give = add_node(d, NodeType::kGive, 0.0F, 0.0F);
+  d.nodes[0].next = Link{give};
+  d.nodes[give].next = Link{1U};
+  EXPECT_EQ(problems("what is given"), 1U);
+  d.nodes[give].item.assign("lamp");
+  EXPECT_EQ(problems(""), 0U);
+  d.nodes[give].next = Link{give};
+  EXPECT_EQ(problems("nothing said"), 1U);
+  // The player is asked each time, for as long as they have anything
+  d.nodes[give].speaker = Speaker::kPlayer;
+  d.nodes[give].item.clear();
+  EXPECT_EQ(problems("nothing said"), 0U);
+  EXPECT_EQ(problems("what is given"), 0U);
+  d.nodes[give].otherwise = Link{give};
+  EXPECT_EQ(problems("nothing said"), 1U);
 }
 
 TEST_F(DialogueTest, ANewOneIsReadBack)

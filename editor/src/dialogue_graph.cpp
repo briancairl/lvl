@@ -169,7 +169,8 @@ void draw_node(const App& app, std::size_t n, const Pointed& pointed)
   }
 
   draw.PushClipRect(p, ImVec2{q.x - 12.0F * z, q.y - 4.0F * z}, true);
-  const bool by_player = node.type == NodeType::kSay and node.speaker == dialogue::Speaker::kPlayer;
+  const bool by_player =
+    (node.type == NodeType::kSay or node.type == NodeType::kGive) and node.speaker == dialogue::Speaker::kPlayer;
   draw_line(
     g,
     p,
@@ -239,6 +240,18 @@ void draw_node(const App& app, std::size_t n, const Pointed& pointed)
       kTop,
       node.event.empty() ? kDim : kText,
       node.event.empty() ? "(nothing yet)" : format<256>("%s %s", node.event.c_str(), node.argument.c_str()));
+    break;
+  case NodeType::kGive:
+    draw_line(
+      g,
+      p,
+      kLeft,
+      kTop,
+      node.item.empty() ? kDim : kText,
+      !node.item.empty() ? node.item.c_str()
+        : by_player      ? "(what the player picks)"
+                         : "(nothing yet)");
+    draw_line(g, p, kLeft, kTop + dialogue::kLineHeight, kDim, "if nothing was given");
     break;
   case NodeType::kEnd:
     draw_line(
@@ -360,6 +373,7 @@ ImU32 dialogue_node_color(NodeType type)
     IM_COL32(190, 150, 235, 255),
     IM_COL32(128, 205, 140, 255),
     IM_COL32(238, 140, 120, 255),
+    IM_COL32(110, 205, 205, 255),
     IM_COL32(168, 172, 184, 255)};
   return kColors[static_cast<std::size_t>(type)];
 }

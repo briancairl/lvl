@@ -2155,6 +2155,7 @@ which is how what is said depends on what was. gft's `CLAUDE.md` ("Dialogue") ha
 | Branch | goes on by the first of its cases that is so, or else by "otherwise" |
 | Remember | adds to a fact, or sets it |
 | Event | tells the game of something, by a name and an argument. The game only logs them so far |
+| Give | one of the two gives the other something they carry: the item named, or what the player picks where it is theirs to give and none is. It goes on another way if nothing was given |
 | End | it is over, and its wire goes to where the two begin the next time |
 
 - **They are files, and not in the manifest**, as songs are: `dialogues/*.dialogue.json`, always JSON. In memory a step is
@@ -2170,7 +2171,8 @@ which is how what is said depends on what was. gft's `CLAUDE.md` ("Dialogue") ha
   asks for the step to put there. Where a box and its ports are is `node_height` and `port_y` in `//dialogue`, which
   `arrange` lays them out by as well.
 - **What is wrong with it is listed** (`check`): steps that are never come to, going around with nothing said, answers that
-  may all be closed. None of it keeps it from being saved.
+  may all be closed, and giving what is no item of the project, which the window adds as `check` has only the dialogue to
+  go by (`look_for_problems`). None of it keeps it from being saved.
 
 **A character is given them in their properties** (`GameObject::dialogues`, `object_dialogues`): one with whoever the
 player plays, or one with each of several by name. In `objects.json` that is `"dialogue"`, a file or one by name, `""`
@@ -3069,7 +3071,7 @@ one check to mark required:
   changed and moved about in while it plays, going by what it is told of a game (told before or
   while it plays, kept when the song is changed, and nothing of it heard beside it), recordings of each format, a MIDI file, variants, and the whole of it with
   a thread of its own that takes the sound.
-- `//dialogue`: every kind of step saved and read back, what the game's own fixture has among it, and a full one in the
+- `//dialogue`: every kind of step saved and read back, what the game's own fixtures have among it, and a full one in the
   memory it is said to take; steps, answers and facts taken out with what refers to them following; layout; undo steps; each
   thing that `check` reports; and files that make no sense, or have a key that is not known, refused.
 - `//render`: tile colors, compose with seasons and overlays, size refusal, mini-preview, PNG export,

@@ -34,7 +34,10 @@ cc_test(
     size = "small",
     srcs = ["test/dialogue_test.cpp"],
     copts = LVL_COPTS,
-    data = ["test/data/keeper.dialogue.json"],
+    data = [
+        "test/data/gifts.dialogue.json",
+        "test/data/keeper.dialogue.json",
+    ],
     deps = [
         ":dialogue",
         "//core:file",

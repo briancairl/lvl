@@ -56,9 +56,29 @@ void check_selection(App& app)
   w.graph.wiring = w.graph.moving = w.graph.menu = kNone;
 }
 
+/// Whether there is an object of that name in the project that somebody could have on them
+[[nodiscard]] bool is_item(const App& app, std::string_view name)
+{
+  const std::size_t index = project::find_game_object(*app.project, level::GameObjectKind::kObject, name);
+  return index != level::kNoGameObject and
+    !level::can_talk(level::GameObjectKind::kObject, app.project->game_objects[index].type.view());
+}
+
 void look_for_problems(App& app)
 {
-  app.dialogue.problem_count = dialogue::check(app.dialogue.dialogue, app.dialogue.problems);
+  DialogueWindow& w = app.dialogue;
+  w.problem_count = dialogue::check(w.dialogue, w.problems);
+  // And what only the project can tell
+  for (std::size_t n = 0; n < w.dialogue.node_count and w.problem_count < w.problems.size(); ++n)
+  {
+    const Node& node = w.dialogue.nodes[n];
+    if (node.type == NodeType::kGive and !node.item.empty() and !is_item(app, node.item.view()))
+    {
+      w.problems[w.problem_count++] = dialogue::Problem{
+        .node = n,
+        .text = format<160>("'%s' gives '%s', and there is no such item", node.name.c_str(), node.item.c_str())};
+    }
+  }
 }
 
 /// Makes one undo step of what has been changed since the last
@@ -475,6 +495,112 @@ void exit_fields(App& app, Node& node)
   ImGui::EndDisabled();
 }
 
+/// Calls <code>fn</code> with each thing that somebody who has the open dialogue starts out with
+template <typename Fn> void each_carried(const App& app, Fn&& fn)
+{
+  const project::Project& pr = *app.project;
+  for (const level::GameObject& object : pr.game_objects)
+  {
+    if (object.dialogues.empty())
+    {
+      continue;
+    }
+    const level::DialogueList list = level::read_dialogues(object.dialogues.view());
+    const auto is_open = [&](const level::DialogueList::Entry& entry) {
+      Path absolute;
+      return project::resolve(pr.root.view(), entry.file.view(), absolute).ok and absolute == app.dialogue.path;
+    };
+    if (std::any_of(list.entries.begin(), list.entries.begin() + list.count, is_open))
+    {
+      for (std::size_t i = 0; i < object.equipment_count; ++i)
+      {
+        fn(object.equipment[i].view());
+      }
+    }
+  }
+}
+
+/// What is given, and by whom
+void give_fields(App& app, Node& node)
+{
+  const project::Project& pr = *app.project;
+  int who = static_cast<int>(node.speaker);
+  bool changed = ImGui::RadioButton("Whoever has this", &who, 0);
+  ImGui::SetItemTooltip("They give something that they carry to the other");
+  ImGui::SameLine();
+  changed |= ImGui::RadioButton("The other", &who, 1);
+  ImGui::SetItemTooltip("The player gives something that they carry to whoever has this");
+  node.speaker = static_cast<dialogue::Speaker>(who);
+  const bool by_player = node.speaker == dialogue::Speaker::kPlayer;
+
+  const bool missing = !node.item.empty() and !is_item(app, node.item.view());
+  if (missing)
+  {
+    ImGui::PushStyleColor(ImGuiCol_Text, kBad);
+  }
+  const bool open = ImGui::BeginCombo(
+    "Item",
+    !node.item.empty() ? node.item.c_str()
+      : by_player      ? "(what the player picks)"
+                       : "(choose one)",
+    ImGuiComboFlags_HeightLarge);
+  if (missing)
+  {
+    ImGui::PopStyleColor();
+  }
+  if (open)
+  {
+    const auto choice = [&](const char* label, std::string_view name) {
+      if (ImGui::Selectable(label, node.item == name) and node.item != name)
+      {
+        node.item.assign(name);
+        changed = true;
+      }
+    };
+    if (by_player)
+    {
+      choice("(what the player picks)", {});
+    }
+    else
+    {
+      ImGui::SeparatorText("They start out with");
+      ImGui::PushID("carried");
+      each_carried(app, [&choice](std::string_view name) { choice(Name{name}.c_str(), name); });
+      ImGui::PopID();
+      ImGui::SeparatorText("All");
+    }
+    for (const level::GameObject& object : pr.game_objects)
+    {
+      if (object.kind == level::GameObjectKind::kObject and !level::can_talk(object.kind, object.type.view()))
+      {
+        choice(object.name.c_str(), object.name.view());
+      }
+    }
+    ImGui::EndCombo();
+  }
+  else if (missing)
+  {
+    ImGui::SetItemTooltip("There is no such item in the project, so nothing is given");
+  }
+  if (!by_player and !node.item.empty() and !missing)
+  {
+    bool carried = false;
+    each_carried(app, [&](std::string_view name) { carried = carried or node.item == name; });
+    if (!carried)
+    {
+      ImGui::PushStyleColor(ImGuiCol_Text, kWarning);
+      ImGui::TextWrapped("Nobody who has this dialogue starts out with it. They have to have come by it to give it.");
+      ImGui::PopStyleColor();
+    }
+  }
+  if (changed)
+  {
+    dialogue_changed(app, "Change what is given");
+  }
+  link_field(app, "Leads to", "(the end)", node.next);
+  link_field(app, "If not given", "(the end)", node.otherwise);
+}
+
 /// The fields of the step that is selected
 void node_fields(App& app)
 {
@@ -551,6 +677,9 @@ void node_fields(App& app)
       dialogue_changed(app, "Change event");
     }
     link_field(app, "Leads to", "(the end)", node.next);
+    break;
+  case NodeType::kGive:
+    give_fields(app, node);
     break;
   case NodeType::kEnd:
     link_field(app, "Next time", "(from the start)", node.next);
@@ -661,6 +790,9 @@ const char* dialogue_node_help(NodeType type)
     "Changes a fact.",
     "Tells the game of something. What the game does about it is its own business: so far, it only writes it to its "
     "log.",
+    "One of the two gives the other something that they carry. The player can be asked for one thing, or to pick any. "
+    "It goes on another way if nothing was given: they do not have it, there is no room for it, or the player would "
+    "not.",
     "It is over. Where it leads to is where these two begin the next time."};
   return kHelp[static_cast<std::size_t>(type)];
 }

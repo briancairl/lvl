@@ -49,7 +49,15 @@ template <typename NodeT, typename Fn> void each_condition(NodeT& node, Fn&& fn)
 /// Goes on by itself, without anybody having to do anything first
 [[nodiscard]] bool is_silent(const Node& node)
 {
-  return node.type == NodeType::kBranch or node.type == NodeType::kRemember or node.type == NodeType::kEvent;
+  return node.type == NodeType::kBranch or node.type == NodeType::kRemember or node.type == NodeType::kEvent or
+    node.type == NodeType::kGive;
+}
+
+/// The first way out of a step that can be gone by in silence. Having given something, the player was asked for it; if
+/// they have nothing to give they are not
+[[nodiscard]] std::size_t first_silent_port(const Node& node)
+{
+  return (node.type == NodeType::kGive and node.speaker == Speaker::kPlayer) ? 1 : 0;
 }
 
 /// Whether going on from a step by silent ones alone comes back to it
@@ -62,7 +70,7 @@ template <typename NodeT, typename Fn> void each_condition(NodeT& node, Fn&& fn)
   while (count > 0)
   {
     const Node& node = d.nodes[todo[--count]];
-    for (std::size_t port = 0; port < port_count(node); ++port)
+    for (std::size_t port = first_silent_port(node); port < port_count(node); ++port)
     {
       const std::size_t to = link_of(node, port).node();
       if (to == from)
@@ -141,7 +149,8 @@ void copy(const Dialogue& from, Dialogue& to)
 
 const char* type_label(NodeType type)
 {
-  constexpr std::array<const char*, kNodeTypeCount> kLabels = {"Say", "Choose", "Branch", "Remember", "Event", "End"};
+  constexpr std::array<const char*, kNodeTypeCount> kLabels = {
+    "Say", "Choose", "Branch", "Remember", "Event", "Give", "End"};
   return kLabels[static_cast<std::size_t>(type)];
 }
 
@@ -153,6 +162,8 @@ std::size_t port_count(const Node& node)
     return node.exit_count;
   case NodeType::kBranch:
     return node.exit_count + 1U;
+  case NodeType::kGive:
+    return 2;
   case NodeType::kSay:
   case NodeType::kRemember:
   case NodeType::kEvent:
@@ -162,9 +173,18 @@ std::size_t port_count(const Node& node)
   return 1;
 }
 
+bool has_port_rows(const Node& node)
+{
+  return node.type == NodeType::kChoose or node.type == NodeType::kBranch or node.type == NodeType::kGive;
+}
+
 const Link& link_of(const Node& node, std::size_t port)
 {
   LVL_ASSERT_LT(port, port_count(node));
+  if (node.type == NodeType::kGive)
+  {
+    return (port == 0) ? node.next : node.otherwise;
+  }
   const bool exits = node.type == NodeType::kChoose or node.type == NodeType::kBranch;
   return (exits and port < node.exit_count) ? node.exits[port].next : node.next;
 }
@@ -244,6 +264,7 @@ std::size_t remove_node(Dialogue& dialogue, std::size_t node)
   for (Node& each : dialogue.all_nodes())
   {
     follow(each.next);
+    follow(each.otherwise);
     // Those past the last as well, as they come back when another is added
     for (Exit& exit : each.exits)
     {
@@ -357,8 +378,8 @@ Status rename_fact(Dialogue& dialogue, std::size_t fact, std::string_view name)
 
 float port_y(const Node& node, std::size_t port)
 {
-  const bool rows = node.type == NodeType::kChoose or node.type == NodeType::kBranch;
-  return rows ? kTitleHeight + 4.0F + (static_cast<float>(port) + 0.5F) * kLineHeight : kTitleHeight * 0.5F;
+  return has_port_rows(node) ? kTitleHeight + 4.0F + (static_cast<float>(port) + 0.5F) * kLineHeight
+                             : kTitleHeight * 0.5F;
 }
 
 float node_height(const Node& node)
@@ -368,7 +389,7 @@ float node_height(const Node& node)
   {
     lines = kTextLines;
   }
-  else if (node.type == NodeType::kChoose or node.type == NodeType::kBranch)
+  else if (has_port_rows(node))
   {
     lines = std::max<std::size_t>(1, port_count(node));
   }
@@ -438,6 +459,10 @@ std::size_t check(const Dialogue& dialogue, std::span<Problem> problems)
     if (node.type == NodeType::kEvent and node.event.empty())
     {
       add(n, "does not say what the game is to be told of");
+    }
+    if (node.type == NodeType::kGive and node.speaker == Speaker::kNpc and node.item.empty())
+    {
+      add(n, "does not say what is given");
     }
     if (is_silent(node) and goes_around(dialogue, n))
     {

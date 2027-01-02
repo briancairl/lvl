@@ -9513,7 +9513,16 @@ void smoke(App& app)
     d.nodes[2].exits[2].text = "Third answer";
     d.nodes[2].exits[2].condition = {
       .subject = dialogue::Subject::kFact, .index = static_cast<std::uint16_t>(trust), .value = 2};
-    d.nodes[2].exits[2].next = dialogue::Link{dialogue::find_node(d, "end")};
+    // The player gives something, for which they are given something, or are asked again
+    const std::size_t end = dialogue::find_node(d, "end");
+    const std::size_t give = add_dialogue_node(app, dialogue::NodeType::kGive, 660.0F, 360.0F);
+    const std::size_t gift = add_dialogue_node(app, dialogue::NodeType::kGive, 960.0F, 360.0F);
+    d.nodes[2].exits[2].next = dialogue::Link{give};
+    d.nodes[give].speaker = dialogue::Speaker::kPlayer;
+    d.nodes[give].next = dialogue::Link{gift};
+    d.nodes[give].otherwise = dialogue::Link{2};
+    d.nodes[gift].item = "smoke_lamp_1";
+    d.nodes[gift].next = d.nodes[gift].otherwise = dialogue::Link{end};
     d.nodes[more].next = d.nodes[event].next = dialogue::Link{branch};
     d.nodes[event].event = "smoke";
     d.nodes[branch].next = dialogue::Link{2};
@@ -9527,7 +9536,10 @@ void smoke(App& app)
     const Name choice = d.nodes[2].name;
     reread_dialogue(app);
     const std::size_t read = dialogue::find_node(d, choice.view());
-    if (d.node_count != 6 or read == dialogue::kNone or d.nodes[read].exits[2].condition.value != 2)
+    const std::size_t given = dialogue::find_node(d, "give_2");
+    if (
+      d.node_count != 8 or read == dialogue::kNone or d.nodes[read].exits[2].condition.value != 2 or
+      given == dialogue::kNone or d.nodes[given].item.view() != "smoke_lamp_1")
     {
       report(app, Status::error("the dialogue was not read back as it was saved"));
     }
@@ -9535,9 +9547,30 @@ void smoke(App& app)
     d.nodes[d.start].text = "Changed on the way out, in what is long enough to take up a few lines of its step.";
     w.node = (read == dialogue::kNone) ? d.start : read;
     dialogue_changed(app, "Smoke");
+    // The lamp is an item of the project, and the one that is not is said
+    const auto unknown_items = [&w] {
+      return std::count_if(w.problems.begin(), w.problems.begin() + w.problem_count, [](const dialogue::Problem& p) {
+        return p.text.view().ends_with("no such item");
+      });
+    };
+    const auto before = unknown_items();
+    if (given != dialogue::kNone)
+    {
+      d.nodes[given].item = "no_such_thing";
+      dialogue_changed(app, "Smoke");
+      const auto after = unknown_items();
+      d.nodes[given].item = "smoke_lamp_1";
+      dialogue_changed(app, "Smoke");
+      if (before != 0 or after != 1)
+      {
+        report(app, Status::error("an item that is not in the project was not told from one that is"));
+      }
+    }
     break;
   }
   case 387:
+    app.dialogue.node = dialogue::find_node(app.dialogue.dialogue, "give_2");
+    break;
   case 388:
     break;
   default:
