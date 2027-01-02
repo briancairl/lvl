@@ -253,6 +253,26 @@ TEST_F(Serialization, BinaryReadsAFileWrittenBeforeAFieldExisted)
   EXPECT_EQ(m + sizeof(std::uint32_t), n);
 }
 
+TEST(File, ReadsPiecesFromAnywhere)
+{
+  const std::string path = testing::TempDir() + "/pieces.txt";
+  ASSERT_TRUE(lvl::file::write(path.c_str(), "0123456789", 10).ok);
+  lvl::file::Reader reader;
+  ASSERT_TRUE(reader.open(path.c_str()).ok);
+  EXPECT_EQ(reader.size(), 10U);
+  std::array<char, 4> piece = {};
+  const auto read = [&](std::size_t at, std::size_t size) {
+    return reader.read(at, piece.data(), size) ? std::string(piece.data(), size) : std::string{"(no)"};
+  };
+  EXPECT_EQ(read(6, 4), "6789");
+  EXPECT_EQ(read(1, 2), "12") << "back again";
+  EXPECT_EQ(read(10, 0), "");
+  EXPECT_EQ(read(7, 4), "(no)") << "not all of it is there";
+  EXPECT_EQ(read(static_cast<std::size_t>(-1), 4), "(no)");
+  lvl::file::Reader none;
+  EXPECT_FALSE(none.open((path + ".gone").c_str()).ok);
+}
+
 TEST(File, Extension)
 {
   EXPECT_STREQ(lvl::file::extension("a/b.c/level.json"), ".json");

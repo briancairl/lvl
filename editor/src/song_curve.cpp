@@ -5,6 +5,9 @@
  *
  * The lane under the notes, where the curve that a parameter has in a scene is drawn.
  *
+ * It may have a second one, which something in the game turns it into. One of the two is drawn in at a time, over the
+ * other and what the two come to as things are.
+ *
  * A curve is kept as what it adds to the parameter, and is drawn as what the parameter comes to: it moves along when
  * the parameter is set to something else, or follows something in the game.
  */
@@ -12,7 +15,9 @@
 // C++ Standard Library
 #include <algorithm>
 #include <cmath>
+#include <optional>
 #include <span>
+#include <utility>
 
 // Dear ImGui
 #include <imgui.h>
@@ -39,6 +44,9 @@ constexpr std::size_t kNoPoint = static_cast<std::size_t>(-1);
 
 constexpr ImU32 kCurveLine = IM_COL32(240, 160, 110, 255);
 constexpr ImU32 kCurveAgain = IM_COL32(240, 160, 110, 90);
+/// The one of two that is not drawn in, and what the two come to
+constexpr ImU32 kCurveOther = IM_COL32(120, 170, 235, 150);
+constexpr ImU32 kCurveNow = IM_COL32(235, 238, 245, 190);
 constexpr ImU32 kCurveWave = IM_COL32(240, 160, 110, 34);
 constexpr ImU32 kCurveBase = IM_COL32(190, 195, 205, 90);
 constexpr ImU32 kGrabbed = IM_COL32(255, 214, 102, 255);
@@ -76,15 +84,26 @@ struct Lane
   }
 };
 
+[[nodiscard]] const sound::ParamCurve* find(const App& app, const audio::CurveRef& ref)
+{
+  return sound::find_curve(app.song.song, ref.scene, ref.element, ref.param, ref.second);
+}
+
+/// The one that is drawn in, or is to be made by that
 [[nodiscard]] audio::CurveRef shown_curve(const App& app)
 {
   const SongWindow& w = app.song;
-  return {.scene = w.scene, .element = w.curve.element, .param = w.curve.param};
+  audio::CurveRef ref{.scene = w.scene, .element = w.curve.element, .param = w.curve.param, .second = true};
+  ref.second = w.curve.second and find(app, ref) != nullptr;
+  return ref;
 }
 
-[[nodiscard]] const sound::ParamCurve* find(const App& app, const audio::CurveRef& ref)
+/// The other one, if there are two
+[[nodiscard]] const sound::ParamCurve* other_curve(const App& app)
 {
-  return sound::find_curve(app.song.song, ref.scene, ref.element, ref.param);
+  audio::CurveRef ref = shown_curve(app);
+  ref.second = !ref.second;
+  return find(app, ref);
 }
 
 [[nodiscard]] bool can_have_curve(const sound::Song& song, std::size_t element, std::size_t param)
@@ -220,6 +239,63 @@ void set_length(App& app, std::int32_t length, const char* what)
   }
 }
 
+/// What of the game changes the shape of the curve, and which of its two shapes is drawn in
+void shape_tools(App& app)
+{
+  SongWindow& w = app.song;
+  audio::CurveRef ref = shown_curve(app);
+  const bool second_shown = std::exchange(ref.second, true);
+  const sound::ParamCurve* const second = find(app, ref);
+  ImGui::BeginDisabled(find(app, {.scene = ref.scene, .element = ref.element, .param = ref.param}) == nullptr);
+  ImGui::SetNextItemWidth(100.0F);
+  constexpr const char* kNothing = "Nothing";
+  if (ImGui::BeginCombo("Reshape by##curve", (second == nullptr) ? kNothing : sound::describe(second->signal).label))
+  {
+    if (ImGui::Selectable(kNothing, second == nullptr) and second != nullptr)
+    {
+      reshape_shown_curve(app, {});
+    }
+    ImGui::SetItemTooltip("It always has the first of its two shapes");
+    for (std::size_t i = 0; i < sound::kGameSignalCount; ++i)
+    {
+      const auto signal = static_cast<sound::GameSignal>(i);
+      const bool is = second != nullptr and second->signal == signal;
+      if (ImGui::Selectable(sound::describe(signal).label, is) and !is)
+      {
+        reshape_shown_curve(app, signal);
+      }
+      ImGui::SetItemTooltip("%s", signal_help(signal));
+    }
+    ImGui::EndCombo();
+  }
+  ImGui::EndDisabled();
+  ImGui::SetItemTooltip(
+    "Give it a second shape, which something in the game turns it into%s",
+    w.song.one_shot ? ".\nIt is for songs: the game renders a sound once, as it starts." : "");
+  // Which it may be only since the line above
+  const sound::ParamCurve* const now = find(app, ref);
+  if (now == nullptr)
+  {
+    return;
+  }
+  for (const bool each : {false, true})
+  {
+    ImGui::SameLine();
+    if (ImGui::RadioButton(format<48>("%s##shape", signal_end(now->signal, each)), second_shown == each))
+    {
+      w.curve.second = each;
+    }
+    ImGui::SetItemTooltip("Draw the shape that it has while '%s' is %d", sound::describe(now->signal).label, each);
+  }
+  ImGui::SameLine();
+  // The same as the slider of the "Game" tab, here where it can be seen what it does
+  ImGui::SetNextItemWidth(90.0F);
+  ImGui::SliderFloat(
+    "##now", &w.signals[static_cast<std::size_t>(now->signal)], 0.0F, 1.0F, "now %.2f", ImGuiSliderFlags_AlwaysClamp);
+  ImGui::SetItemTooltip(
+    "Stands in for the game, as it does in the \"Game\" tab.\nThe white line is what the curve comes to with it.");
+}
+
 /// The row over the lane
 void curve_tools(App& app)
 {
@@ -251,11 +327,11 @@ void curve_tools(App& app)
   ImGui::BeginDisabled(curve == nullptr);
   if (ImGui::Button("Clear##curve"))
   {
-    static_cast<void>(sound::remove_curve(w.song, w.scene, w.curve.element, w.curve.param));
+    audio::remove_curve(w.song, shown_curve(app));
     song_changed(app, "Remove curve");
   }
   ImGui::EndDisabled();
-  ImGui::SetItemTooltip("Take the curve away. Ctrl+Z brings it back.");
+  ImGui::SetItemTooltip("Take the curve away, or of two shapes the one drawn in. Ctrl+Z brings it back.");
   ImGui::SameLine();
   info_button(
     "curve",
@@ -268,7 +344,13 @@ void curve_tools(App& app)
     "left, or what the game has it be. Changing that moves the curve along.\n\n"
     "A wave goes on top of it, as far as the shade around it shows. Waves are behind the \"~\" before the "
     "parameter.\n\n"
+    "\"Reshape by\" gives it a second shape, like the first until you change it. Say, one for night and one for day: "
+    "in "
+    "between it is as far from the one to the other as the day is. The blue line is the shape that is not drawn in, "
+    "and "
+    "the white one what the two come to as things are.\n\n"
     "The wheel scrolls sideways here, and with Ctrl it zooms.");
+  shape_tools(app);
 }
 
 /// The point there, the last of several as that is the one drawn on top, or <code>kNoPoint</code>
@@ -382,8 +464,11 @@ void drag_curve(App& app, const Lane& v)
     button = ImGuiMouseButton_Right;
     if (const std::size_t hit = point_at(v, points_shown(app), io.MousePos); hit != kNoPoint)
     {
+      const std::size_t curves = w.song.curve_count;
       audio::remove_curve_point(w.song, shown_curve(app), hit);
       song_changed(app, "Remove curve point");
+      // Once it is gone the other of two is there, which is not to be taken apart as well
+      r.drag = (w.song.curve_count < curves) ? RollDrag::kNone : r.drag;
     }
   }
   else
@@ -405,17 +490,33 @@ void draw_curve(const App& app, const Lane& v, ImDrawList& draw, std::int32_t le
   const sound::ParamWave* const wave = sound::find_wave(w.song, w.curve.element, w.curve.param);
   const float swing = (wave == nullptr) ? 0.0F : std::abs(wave->amount);
   draw.AddLine(ImVec2{v.min.x, v.y(v.base)}, ImVec2{v.max.x, v.y(v.base)}, kCurveBase);
+  const sound::ParamCurve* const other = other_curve(app);
+  const sound::ParamCurve* const first = (curve != nullptr and curve->second) ? other : curve;
   // By what the player itself goes by, so that it is drawn as it is heard
   constexpr float kStep = 2.0F;
   float last = 0.0F;
+  float last_other = 0.0F;
+  float last_now = 0.0F;
   for (float x = v.min.x; x <= v.max.x; x += kStep)
   {
     const float tick = std::max(0.0F, v.tick(x));
     const float added = (curve == nullptr) ? 0.0F : sound::curve_at(w.song, *curve, static_cast<double>(tick));
+    const float now = (first == nullptr) ? 0.0F : sound::curve_at(w.song, *first, static_cast<double>(tick), w.signals);
     if (swing > 0.0F)
     {
-      draw.AddRectFilled(
-        ImVec2{x, v.y(v.with(added + swing))}, ImVec2{x + kStep, v.y(v.with(added - swing))}, kCurveWave);
+      draw.AddRectFilled(ImVec2{x, v.y(v.with(now + swing))}, ImVec2{x + kStep, v.y(v.with(now - swing))}, kCurveWave);
+    }
+    if (other != nullptr)
+    {
+      const float y_other = v.y(v.with(sound::curve_at(w.song, *other, static_cast<double>(tick))));
+      const float y_now = v.y(v.with(now));
+      if (x > v.min.x)
+      {
+        draw.AddLine(ImVec2{x - kStep, last_other}, ImVec2{x, y_other}, kCurveOther, 1.5F);
+        draw.AddLine(ImVec2{x - kStep, last_now}, ImVec2{x, y_now}, kCurveNow, 1.5F);
+      }
+      last_other = y_other;
+      last_now = y_now;
     }
     const float y = v.y(v.with(added));
     if (curve != nullptr and x > v.min.x)
@@ -540,9 +641,23 @@ void show_curve(App& app, std::size_t element, std::size_t param)
   w.show_notes = true;
 }
 
+void reshape_shown_curve(App& app, std::optional<sound::GameSignal> signal)
+{
+  SongWindow& w = app.song;
+  const bool had = other_curve(app) != nullptr;
+  const Status reshaped = audio::reshape_curve(w.song, shown_curve(app), signal);
+  report(app, reshaped);
+  if (reshaped.ok)
+  {
+    // The new one is there to be changed
+    w.curve.second = signal.has_value() and (!had or w.curve.second);
+    song_changed(app, signal ? "Reshape curve" : "Stop reshaping curve");
+  }
+}
+
 float curve_lane_height(const App& app)
 {
-  return ImGui::GetFrameHeightWithSpacing() + ImGui::GetStyle().ItemSpacing.y +
+  return ImGui::GetFrameHeightWithSpacing() * (app.song.curve.shown ? 2.0F : 1.0F) + ImGui::GetStyle().ItemSpacing.y +
     (app.song.curve.shown ? kLaneHeight : 0.0F);
 }
 
@@ -562,8 +677,9 @@ void curve_lane(App& app, bool ruled)
   {
     const auto curves = w.song.all_curves();
     ImGui::TextDisabled(
-      "%d in this scene",
-      static_cast<int>(std::ranges::count(curves, w.scene, [](const sound::ParamCurve& c) { return c.scene; })));
+      "%d in this scene", static_cast<int>(std::ranges::count(curves, w.scene, [](const sound::ParamCurve& c) {
+        return c.second ? sound::kMaxScenes : c.scene;
+      })));
     return;
   }
   if (!check_lane(app))

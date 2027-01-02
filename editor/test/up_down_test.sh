@@ -72,6 +72,7 @@ grep -q '"signal":"danger"' smoke_project/songs/new-song.song.json || fail "the 
 grep -q '"type": *"vibrato"' smoke_project/songs/new-song.song.json || fail "the song's file has no vibrato in it"
 grep -q '"waves"' smoke_project/songs/new-song.song.json || fail "the song's file has no wave in it"
 grep -q '"curves"' smoke_project/songs/new-song.song.json || fail "the song's file has no curve in it"
+grep -q '"second"' smoke_project/songs/new-song.song.json || fail "the song's file has no second shape of a curve in it"
 # So has the dialogue, and the character says which one it is
 DIALOGUE=smoke_project/dialogues/smoke-talk.dialogue.json
 grep -q "Changed on the way out" "${DIALOGUE}" || fail "quitting through Save left the dialogue's changes behind"

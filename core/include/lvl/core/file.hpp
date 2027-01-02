@@ -77,6 +77,31 @@ private:
   Path tmp_;
 };
 
+/**
+ * @brief Reads pieces of a file from wherever they are in it, for one that is too big to have in memory
+ */
+class Reader
+{
+public:
+  Reader() = default;
+  ~Reader();
+
+  Reader(const Reader&) = delete;
+  Reader& operator=(const Reader&) = delete;
+
+  Status open(const char* path);
+
+  /// Size of the whole file, as it was when it was opened
+  [[nodiscard]] std::size_t size() const { return size_; }
+
+  /// Reads <code>size</code> bytes from <code>offset</code> on; false if not all of them are there
+  [[nodiscard]] bool read(std::size_t offset, void* data, std::size_t size);
+
+private:
+  std::FILE* file_ = nullptr;
+  std::size_t size_ = 0;
+};
+
 /// Extension of <code>path</code> including the dot (e.g. ".json"), or "" if none
 [[nodiscard]] const char* extension(const char* path);
 

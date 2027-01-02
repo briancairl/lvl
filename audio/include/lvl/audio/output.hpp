@@ -117,6 +117,9 @@ Status play_midi(Output& out, const char* path, const sound::Soundfont& font);
 void stop_beside(Output& out);
 [[nodiscard]] bool is_playing_beside(const Output& out);
 
+/// Stops whatever plays beside the song, at once, before a soundfont that only it plays is unloaded
+void release_beside(Output& out);
+
 /// Stops everything that may play <code>font</code>, before it is unloaded
 void release_soundfont(Output& out);
 

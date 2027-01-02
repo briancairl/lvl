@@ -32,20 +32,6 @@ using sound::Song;
 constexpr ImVec4 kWarning{0.95F, 0.75F, 0.35F, 1.0F};
 constexpr ImVec4 kHolds{0.45F, 0.75F, 0.50F, 1.0F};
 
-[[nodiscard]] const char* signal_help(GameSignal signal)
-{
-  constexpr std::array<const char*, sound::kGameSignalCount> kHelp{
-    "0 at midnight, 1 at noon, and 1 wherever there is no night",
-    "How hard it is raining or snowing where the player is",
-    "How hard the wind blows where the player is.\nThe usual wind of a level is 0.5, and less where the ground is in "
-    "its way.",
-    "0 while it is as warm as it gets, 1 while it is as cold",
-    "How much of the year has gone by: winter, spring, summer and autumn, a quarter each",
-    "How fast the player is going: 0 standing, 1 running",
-    "How close the closest of those after the player is: 1 within reach.\nOne that only follows them counts half."};
-  return kHelp[static_cast<std::size_t>(signal)];
-}
-
 /// How a slider writes what a signal is
 [[nodiscard]] const char* signal_format(GameSignal signal, float value)
 {
@@ -99,7 +85,10 @@ void signal_sliders(App& app)
     const bool used =
       std::ranges::any_of(
         w.song.all_modulations(), [signal](const sound::Modulation& m) { return m.signal == signal; }) or
-      std::ranges::any_of(w.song.all_scene_rules(), [signal](const sound::SceneRule& r) { return r.signal == signal; });
+      std::ranges::any_of(
+        w.song.all_scene_rules(), [signal](const sound::SceneRule& r) { return r.signal == signal; }) or
+      std::ranges::any_of(
+        w.song.all_curves(), [signal](const sound::ParamCurve& c) { return c.second and c.signal == signal; });
     ImGui::PushID(static_cast<int>(i));
     ImGui::SetNextItemWidth(260.0F);
     // Those that nothing goes by are there, but do nothing
@@ -243,8 +232,10 @@ void modulation_list(App& app)
     "\n"
     "To have one follow something, select its element on the left and press the \"~\" before the parameter. A few "
     "cannot, "
-    "such as which instrument it is.");
-  if (song.modulation_count == 0)
+    "such as which instrument it is.\n\n"
+    "A curve can also have another shape by one of them: choose which beside \"Reshape by\", over the curve under the "
+    "notes.");
+  if (song.modulation_count == 0 and std::ranges::none_of(song.all_curves(), &sound::ParamCurve::second))
   {
     ImGui::TextDisabled("Nothing yet.");
   }
@@ -281,6 +272,49 @@ void modulation_list(App& app)
     const sound::Modulation m = song.modulations[gone];
     static_cast<void>(sound::remove_modulation(song, m.element, m.param));
     song_changed(app, "Stop following");
+  }
+
+  gone = sound::kMaxCurves;
+  ImGui::PushID("curves");
+  for (std::size_t i = 0; i < song.curve_count; ++i)
+  {
+    const sound::ParamCurve& c = song.curves[i];
+    if (!c.second)
+    {
+      continue;
+    }
+    const sound::Element& element = song.elements[c.element];
+    ImGui::PushID(static_cast<int>(i));
+    if (ImGui::SmallButton("x##delete"))
+    {
+      gone = i;
+    }
+    ImGui::SetItemTooltip("Have the curve always be the first of its two. Ctrl+Z brings this back.");
+    ImGui::SameLine();
+    if (ImGui::Selectable(format<192>(
+          "%s: the curve of %s in %s is reshaped by %s###row",
+          element.name.c_str(),
+          param_label(element.type, c.param).c_str(),
+          song.scenes[c.scene].c_str(),
+          sound::describe(c.signal).label)))
+    {
+      if (w.scene != c.scene)
+      {
+        w.pick.reset();
+        w.scene = c.scene;
+        audio::queue_scene(*app.sound.output, c.scene);
+      }
+      select_element(app, c.element);
+      show_curve(app, c.element, c.param);
+    }
+    ImGui::PopID();
+  }
+  ImGui::PopID();
+  if (gone != sound::kMaxCurves)
+  {
+    const sound::ParamCurve c = song.curves[gone];
+    static_cast<void>(sound::remove_curve(song, c.scene, c.element, c.param, true));
+    song_changed(app, "Stop reshaping curve");
   }
 }
 
@@ -404,6 +438,34 @@ void curve_fields(App& app, std::size_t element, std::size_t param)
 
 }  // namespace
 
+const char* signal_help(GameSignal signal)
+{
+  constexpr std::array<const char*, sound::kGameSignalCount> kHelp{
+    "0 at midnight, 1 at noon, and 1 wherever there is no night",
+    "How hard it is raining or snowing where the player is",
+    "How hard the wind blows where the player is.\nThe usual wind of a level is 0.5, and less where the ground is in "
+    "its way.",
+    "0 while it is as warm as it gets, 1 while it is as cold",
+    "How much of the year has gone by: winter, spring, summer and autumn, a quarter each",
+    "How fast the player is going: 0 standing, 1 running",
+    "How close the closest of those after the player is: 1 within reach.\nOne that only follows them counts half."};
+  return kHelp[static_cast<std::size_t>(signal)];
+}
+
+const char* signal_end(GameSignal signal, bool most)
+{
+  constexpr std::array<std::array<const char*, 2>, sound::kGameSignalCount> kEnds{{
+    {"Night", "Day"},
+    {"Dry", "Pouring"},
+    {"Still", "Windy"},
+    {"Warm", "Cold"},
+    {"New year", "Year's end"},
+    {"Standing", "Running"},
+    {"Safe", "In danger"},
+  }};
+  return kEnds[static_cast<std::size_t>(signal)][most ? 1 : 0];
+}
+
 FixedString<32> param_label(sound::ElementType type, std::size_t param)
 {
   FixedString<32> label{std::string_view{sound::describe(type).params[param].name}};
@@ -513,7 +575,10 @@ bool follow_button(App& app, std::size_t element, std::size_t param)
     }
     if (curve != nullptr)
     {
-      ImGui::TextUnformatted("It has a curve in this scene");
+      const auto* const second = sound::find_curve(song, app.song.scene, element, param, true);
+      (second == nullptr)
+        ? ImGui::TextUnformatted("It has a curve in this scene")
+        : ImGui::Text("It has a curve in this scene, which %s reshapes", sound::describe(second->signal).label);
     }
     if (!moves)
     {

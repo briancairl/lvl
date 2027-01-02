@@ -17,9 +17,11 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <variant>
 
 // LVL
+#include "lvl/audio/font_file.hpp"
 #include "lvl/core/fixed_string.hpp"
 #include "lvl/core/image.hpp"
 #include "lvl/core/jobs.hpp"
@@ -499,6 +501,26 @@ struct MergeTilesJob
   void run(jobs::Progress& progress);
 };
 
+/**
+ * @brief Writes a soundfont of the instruments that are picked from another
+ *
+ * A job as the other may be far bigger than lvl's memory is, and is read from its file as it goes.
+ */
+struct ExportFontJob
+{
+  const audio::FontFile* font = nullptr;
+  /// One for each of its presets
+  std::span<const std::uint8_t> picked;
+  Path path;
+  JobMemory* memory = nullptr;
+  /// How many of them it came to, and how big the file is
+  std::size_t presets = 0;
+  std::size_t size = 0;
+  Status result;
+
+  void run(jobs::Progress& progress);
+};
+
 /// What a GitJob does to the project's repository
 enum class GitOperation : std::uint8_t
 {
@@ -558,6 +580,7 @@ using JobSlot = std::variant<
   jobs::Background<SpriteMaskJob>,
   jobs::Background<SplitSpritesJob>,
   jobs::Background<MergeTilesJob>,
+  jobs::Background<ExportFontJob>,
   jobs::Background<GitJob>>;
 
 }  // namespace lvl::editor

@@ -9,6 +9,9 @@
  */
 #pragma once
 
+// C++ Standard Library
+#include <optional>
+
 // LVL
 #include "internal.hpp"
 
@@ -74,6 +77,10 @@ void curve_lane(App& app, bool ruled);
 /// How long the curve in it is, or 0 if none is shown
 [[nodiscard]] std::int32_t curve_length(const App& app);
 
+/// Has something in the game turn the curve in the lane into a second one, which is then the one drawn in. With no
+/// signal it is always the same.
+void reshape_shown_curve(App& app, std::optional<sound::GameSignal> signal);
+
 /// Shows the lane, with the curve of this parameter
 void show_curve(App& app, std::size_t element, std::size_t param);
 
@@ -101,6 +108,12 @@ bool follow_button(App& app, std::size_t element, std::size_t param);
 
 /// Has a parameter follow a signal, from the value that it has or as far as it followed another
 void follow_signal(App& app, std::size_t element, std::size_t param, sound::GameSignal signal);
+
+/// What a signal is, for a tooltip
+[[nodiscard]] const char* signal_help(sound::GameSignal signal);
+
+/// How things are in the game while a signal is 0, or while it is 1
+[[nodiscard]] const char* signal_end(sound::GameSignal signal, bool most);
 
 /// Adds a rule for the scene shown
 void add_scene_rule(App& app);

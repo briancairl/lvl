@@ -473,6 +473,58 @@ TEST_F(SongTest, TriesOutANoteWhateverTheSongDoesByItself)
   }
 }
 
+TEST_F(SongTest, HasTheGameTurnACurveIntoASecond)
+{
+  ASSERT_NE(add_lane(song, ElementType::kPianoRoll, ElementType::kOscillator), sound::kNoElement);
+  const CurveRef first{.scene = 0, .element = 1, .param = sound::oscillator::kGain};
+  CurveRef second = first;
+  second.second = true;
+  const auto points = [this](const CurveRef& ref) {
+    const auto* const c = sound::find_curve(song, ref.scene, ref.element, ref.param, ref.second);
+    return (c == nullptr) ? std::vector<sound::CurvePoint>{}
+                          : std::vector(sound::points_of(song, *c).begin(), sound::points_of(song, *c).end());
+  };
+  using Points = std::vector<sound::CurvePoint>;
+  std::size_t at = 0;
+  EXPECT_FALSE(reshape_curve(song, first, sound::GameSignal::kDaylight).ok) << "there is none yet";
+  ASSERT_TRUE(add_curve_point(song, first, {.tick = 0, .value = -0.5F}, 1920, at).ok);
+  ASSERT_TRUE(add_curve_point(song, first, {.tick = 960, .value = 0.0F}, 1920, at).ok);
+  ASSERT_TRUE(reshape_curve(song, first, sound::GameSignal::kDaylight).ok);
+  EXPECT_EQ(points(second), points(first)) << "like the first until it is changed";
+
+  // Each is changed by itself, but for how long they are
+  move_curve_point(song, second, 1, {.tick = 480, .value = 0.25F});
+  ASSERT_TRUE(add_curve_point(song, second, {.tick = 1000, .value = 0.1F}, 1920, at).ok);
+  EXPECT_EQ(at, 2U);
+  EXPECT_EQ(points(first), (Points{{0, -0.5F}, {960, 0.0F}}));
+  EXPECT_EQ(points(second), (Points{{0, -0.5F}, {480, 0.25F}, {1000, 0.1F}}));
+  ASSERT_TRUE(set_curve_length(song, second, 960).ok);
+  EXPECT_EQ(sound::find_curve(song, 0, first.element, first.param)->length, 960);
+  EXPECT_EQ(sound::find_curve(song, 0, first.element, first.param, true)->length, 960);
+  EXPECT_FALSE(set_curve_length(song, first, 0).ok);
+
+  // Another signal, which keeps the shape
+  const Points shape = points(second);
+  ASSERT_TRUE(reshape_curve(song, first, sound::GameSignal::kRain).ok);
+  EXPECT_EQ(points(second), shape);
+  EXPECT_EQ(sound::find_curve(song, 0, first.element, first.param, true)->signal, sound::GameSignal::kRain);
+
+  // Once the first has no points left, the second is the only one
+  remove_curve_point(song, first, 0);
+  remove_curve_point(song, first, 0);
+  EXPECT_EQ(points(first), shape);
+  EXPECT_TRUE(points(second).empty());
+  ASSERT_TRUE(reshape_curve(song, first, sound::GameSignal::kRain).ok);
+  remove_curve(song, second);
+  EXPECT_EQ(points(first), shape);
+  EXPECT_TRUE(points(second).empty());
+  ASSERT_TRUE(reshape_curve(song, first, sound::GameSignal::kRain).ok);
+  ASSERT_TRUE(reshape_curve(song, first, {}).ok);
+  EXPECT_TRUE(points(second).empty());
+  remove_curve(song, first);
+  EXPECT_EQ(song.curve_count, 0U);
+}
+
 TEST_F(SongTest, EditsACurveAPointAtATime)
 {
   const CurveRef gain{.scene = 0, .element = 1, .param = sound::oscillator::kGain};
