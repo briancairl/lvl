@@ -87,7 +87,7 @@ bool only_used(json::Reader& r, const Json& j, const Node& node)
       (key == "event" and fields.has(Field::kEvent)) or (key == "name" and fields.has(Field::kText)) or
       ((key == "who" or key == "object") and fields.has(Field::kWho)) or
       (key == "wait" and fields.has(Field::kWaits)) or (key == "fast" and fields.has(Field::kFast)) or
-      (key == "state" and fields.has(Field::kState)) or
+      (key == "repeat" and fields.has(Field::kRepeats)) or (key == "state" and fields.has(Field::kState)) or
       ((key == "add" or key == "set" or key == "of") and fields.has(Field::kChange)) or
       (key == "seconds" and fields.has(Field::kSeconds)) or (key == "more" and fields.has(Field::kMore)) or
       (key == "near" and fields.has(Field::kNear)) or (key == "far" and fields.has(Field::kFar));
@@ -179,6 +179,7 @@ bool get_node(json::Reader& r, const Json& j, Node& node)
   get_text(r, j, "object", node.object);
   r.get_optional(j, "wait", node.waits);
   r.get_optional(j, "fast", node.fast);
+  r.get_optional(j, "repeat", node.repeats);
   r.get_optional(j, "state", node.state);
   r.get_optional(j, "value", node.value);
   r.get_optional(j, "seconds", node.seconds);
@@ -405,6 +406,10 @@ void put_number(Json& j, std::string_view key, float value)
   if (fields.has(Field::kFast) and node.fast)
   {
     json::write(j, "fast", true);
+  }
+  if (fields.has(Field::kRepeats) and !node.repeats)
+  {
+    json::write(j, "repeat", false);
   }
   if (fields.has(Field::kState))
   {

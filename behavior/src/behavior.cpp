@@ -306,7 +306,10 @@ const char* type_help(NodeType type)
     "Keeps between two distances of somebody, and uses what it has in a slot for as long as it does. It is done once "
     "they are dead.",
     "Finds its way to a place or to somebody, around what is in the way. Fails if there is none.",
-    "Goes along the path that the object has been given, which it does anyway where nothing else says where it goes.",
+    "Goes along a path from the nearest node on, and around what is in the way. One that is named here is the object's "
+    "from then on, and with none it is the one that the object has. It is done at the end of one that is not to "
+    "repeat, "
+    "and fails if there is none.",
     "Begins the dialogue that it has with the player, and is done once that is over. Fails if they are too far apart.",
     "Gives somebody something that it has on it. Fails if it has not, or if there is no room for it.",
     "Puts down something that it has on it, or everything.",
@@ -415,6 +418,8 @@ const char* text_label(const Node& node)
     return (node.event == Event::kSignal) ? "Signal" : "Item";
   case NodeType::kGo:
     return "Place";
+  case NodeType::kPatrol:
+    return "Path";
   case NodeType::kRemember:
     return "Fact";
   case NodeType::kSignal:
@@ -466,8 +471,15 @@ Fields fields_of(const Node& node)
   case NodeType::kRandom:
   case NodeType::kOnce:
   case NodeType::kForget:
-  case NodeType::kPatrol:
   case NodeType::kInteract:
+    break;
+  case NodeType::kPatrol:
+    use(Field::kText);
+    if (!node.text.empty())
+    {
+      // That of the one that the object has is the object's
+      use(Field::kRepeats);
+    }
     break;
   case NodeType::kIf:
     use_condition();
@@ -631,9 +643,11 @@ FixedString<192> summary(const Node& node)
   case NodeType::kRandom:
   case NodeType::kOnce:
   case NodeType::kForget:
-  case NodeType::kPatrol:
   case NodeType::kInteract:
     return {};
+  case NodeType::kPatrol:
+    return node.text.empty() ? FixedString<192>{"the path it has"}
+                             : format<192>("along '%s'%s", text, node.repeats ? "" : ", once");
   case NodeType::kIf:
     return condition_summary(node);
   case NodeType::kOn:
@@ -1044,6 +1058,7 @@ std::size_t check(const Behavior& behavior, std::span<Problem> problems)
     }
     // Everything may be meant by nothing, where that is so for the game as well
     const bool optional = node.type == NodeType::kGo or node.type == NodeType::kDrop or
+      node.type == NodeType::kPatrol or
       (node.type == NodeType::kOn and (node.event == Event::kItemGained or node.event == Event::kItemLost));
     if (fields.has(Field::kText) and node.text.empty() and !optional)
     {

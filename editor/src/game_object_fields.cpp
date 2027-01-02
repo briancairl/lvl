@@ -154,8 +154,10 @@ bool path_fields(App& app, GameObject& object)
   }
   else
   {
-    ImGui::SetItemTooltip("The path graph it goes along when it has nothing else to do, from the nearest node on. It\n"
-                          "waits at each node for as long as that says. A graph can be gone along by many.");
+    ImGui::SetItemTooltip(
+      "The path graph it has, which a Patrol step of its behavior has it go along from the nearest node\n"
+      "on, or gives it another. It waits at each node for as long as that says. A graph can be gone\n"
+      "along by many.");
   }
   if (!object.path.empty())
   {

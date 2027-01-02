@@ -785,6 +785,14 @@ FixedString<192> check_game_object(const Project& project, std::size_t index, st
     out.assign(format<192>("It is to go along path '%s', and only a character can.", object.path.c_str()));
     return out;
   }
+  if (!object.path.empty() and object.behavior.empty())
+  {
+    // What a behavior has in it is only known once it is open, but with none there is nothing to have it walk
+    out.assign(format<192>(
+      "It has path '%s', and no behavior with a Patrol step to go along it: it stays where it is.",
+      object.path.c_str()));
+    return out;
+  }
   if (!object.dialogues.empty())
   {
     if (!level::can_talk(object.kind, object.type.view()))

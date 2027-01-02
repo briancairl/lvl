@@ -507,6 +507,8 @@ TEST(GameObjects, CharactersGoAlongThePathsOfTheirLevel)
   for (const std::size_t index : {guard, player, elsewhere})
   {
     p.game_objects[index].path = "rounds";
+    EXPECT_NE(project::check_game_object(p, index).view().find("no behavior"), std::string_view::npos);
+    p.game_objects[index].behavior = "behaviors/guard.behavior.json";
     EXPECT_TRUE(project::check_game_object(p, index).empty()) << project::check_game_object(p, index);
   }
   p.game_objects[player].path_repeat = false;
