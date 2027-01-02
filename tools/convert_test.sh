@@ -38,5 +38,21 @@ PY
 [[ -s shore/sectors/small/index.json && -s shore/sectors/small/0_0.json ]] || { echo "FAIL: no sectors"; exit 1; }
 grep -q '"sectors": "sectors/small/index.json"' shore/project.json || { echo "FAIL: manifest"; exit 1; }
 grep -q '"sector_size": 2' shore/project.json || { echo "FAIL: manifest has no sector size"; exit 1; }
+# Their cells in binary files and back: the same files, byte for byte, and nothing left over
+"${CONVERT}" shore --cells=inline --memory=128
+if find shore -name '*.grid' | grep -q .; then echo "FAIL: cells left behind"; exit 1; fi
+cp -r shore inline
+"${CONVERT}" shore --cells=linked --memory=128
+ls shore/levels/small.*.grid shore/sectors/small/0_0.grid
+grep -q '"blob"' shore/levels/small.json || { echo "FAIL: the level links to nothing"; exit 1; }
+cp -r shore linked
+"${CONVERT}" shore --cells=inline --memory=128
+diff -r inline shore || { echo "FAIL: inline -> linked -> inline changed the project"; exit 1; }
+"${CONVERT}" shore --cells=linked --memory=128
+diff -r linked shore || { echo "FAIL: linked -> inline -> linked changed the project"; exit 1; }
+"${CONVERT}" a.json d.json --cells=linked --memory=128
+"${CONVERT}" d.json e.json --memory=128
+cmp a.json e.json || { echo "FAIL: a level on its own did not come back from linked cells"; exit 1; }
+if "${CONVERT}" shore --cells=elsewhere --memory=128 2>/dev/null; then echo "FAIL: unknown --cells accepted"; exit 1; fi
 if "${CONVERT}" shore --sectors=0 --memory=128 2>/dev/null; then echo "FAIL: empty sectors accepted"; exit 1; fi
 echo PASS

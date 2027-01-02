@@ -356,8 +356,9 @@ Status save_level_json(
   const project::Project& project,
   const Level& level,
   IoContext& ctx,
-  LevelScope scope);
-Status save_sectors_json(const char* directory, const Level& level, int sector_size, IoContext& ctx);
+  LevelScope scope,
+  CellStorage cells);
+Status save_sectors_json(const char* directory, const Level& level, int sector_size, IoContext& ctx, CellStorage cells);
 /// <code>carried</code> is set to the scope the file turned out to be written in
 Status load_level_json(const char* path, project::Project& project, Level& level, IoContext& ctx, LevelScope& carried);
 Status save_tileset_json(const char* path, const project::Project& project, TileSetId id, IoContext& ctx);

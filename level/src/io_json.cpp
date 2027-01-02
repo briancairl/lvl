@@ -18,12 +18,17 @@
  * "layers" is always written last, one layer per line. On load, a scanner finds the text of each
  * layer object; the rest of the document is parsed with "layers" replaced by [] on this thread,
  * while the layers are parsed in parallel by IoWorkers.
+ *
+ * A layer's "data" is either its cells or a link to them, {"blob": "forest.9f3c21aa.grid", ...}, in a binary
+ * file beside this one (see grid_blob.hpp). Which is for each layer to say; a file may have both.
  */
 
 // C++ Standard Library
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cinttypes>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -40,6 +45,7 @@
 #include "lvl/core/build.hpp"
 #include "lvl/core/file.hpp"
 #include "lvl/core/format.hpp"
+#include "lvl/core/grid_blob.hpp"
 #include "lvl/core/jobs.hpp"
 #include "lvl/core/logging.hpp"
 #include "lvl/core/visitor.hpp"
@@ -154,6 +160,40 @@ bool decode(std::int64_t v, TileRef& t)
   t = TileRef{static_cast<TileSetId>(v / 65536), static_cast<TileIndex>(v % 65536)};
   return true;
 }
+
+// -------------------------------------------------------------------------------------------------
+// Cells in binary files: what each plane's are there
+// -------------------------------------------------------------------------------------------------
+
+/// A cell, as the bits that it has in the file
+std::uint32_t bits_of(TileRef t) { return static_cast<std::uint32_t>(encode(t)); }
+std::uint32_t bits_of(std::uint8_t v) { return v; }
+std::uint32_t bits_of(std::uint16_t v) { return v; }
+std::uint32_t bits_of(float v) { return std::bit_cast<std::uint32_t>(v); }
+
+grid_blob::Type blob_type(LayerKind kind)
+{
+  switch (plane_index(kind))
+  {
+  case 0:
+    return grid_blob::Type::kI32;
+  case 1:
+    return grid_blob::Type::kU16;
+  case 2:
+    return grid_blob::Type::kF32;
+  default:
+    return grid_blob::Type::kU8;
+  }
+}
+
+/// Calls <code>fn(cell)</code>, where <code>cell(x, y)</code> is the bits of one of <code>layer</code>
+template <typename FnT> void with_cell_bits(const Layer& layer, FnT&& fn)
+{
+  std::visit([&fn](const auto& grid) { fn([&grid](int x, int y) { return bits_of(grid.at(x, y)); }); }, layer.data);
+}
+
+/// True for a layer that is linked to, rather than having its cells in the JSON: one of no cells has nothing to link to
+bool is_linked(const grid_blob::Link& link) { return link.bytes > 0; }
 
 // -------------------------------------------------------------------------------------------------
 // Settings, positions
@@ -1303,9 +1343,14 @@ private:
 
 void append(StreamSink& out, std::string_view text) { out.insert_at_end(text); }
 
+/// Upper bound on the text a layer encodes to when its cells are in a binary file. All of a link but the name
+/// of that, which has nothing to escape, is numbers and short words.
+std::size_t linked_bound(const Layer& layer) { return 1024 + 6 * layer.name.size() + grid_blob::BlobName::capacity(); }
+
 /// Encodes one layer as a single-line JSON object into <code>out</code>, a CharVector holding
-/// <code>encoded_bound</code> bytes (so the buffer never has to grow) or a StreamSink
-template <typename Sink> void encode_layer(const Layer& layer, IoWorker& worker, Sink& out)
+/// <code>encoded_bound</code> bytes (so the buffer never has to grow) or a StreamSink. With a
+/// <code>link</code>, that is what it has for data.
+template <typename Sink> void encode_layer(const Layer& layer, const grid_blob::Link* link, IoWorker& worker, Sink& out)
 {
   // Header via the JSON DOM (in the worker's JSON arena) ...
   with_json(worker, [&](IoWorker&) {
@@ -1315,7 +1360,20 @@ template <typename Sink> void encode_layer(const Layer& layer, IoWorker& worker,
     const JsonString text = json::dump(header, -1);
     // ... minus its closing brace, then the data array written directly (no DOM for the bulk)
     append(out, std::string_view{text.data(), text.size() - 1});
+    if (link != nullptr)
+    {
+      Json data;
+      grid_blob::save(data, *link);
+      const JsonString linked = json::dump(data, -1);
+      append(out, ",\"data\":");
+      append(out, std::string_view{linked.data(), linked.size()});
+      append(out, "}");
+    }
   });
+  if (link != nullptr)
+  {
+    return;
+  }
   append(out, ",\"data\":[");
   char number[32];
   const auto emit = [&](std::size_t i, int n) {
@@ -1357,12 +1415,12 @@ template <typename Sink> void encode_layer(const Layer& layer, IoWorker& worker,
 }
 
 /**
- * @brief Finds top-level member <code>key</code> of a JSON object's text, which must be an array,
+ * @brief Finds top-level member <code>key</code> of a JSON object's text, which must be an array or an object,
  *        and its span; <code>elements</code>, when given, collects the text span of each element
  *
  * A minimal scanner (strings with escapes, nesting depth); the full parse later validates the text.
  */
-bool find_array_member(
+bool find_member(
   std::string_view text,
   std::string_view key,
   std::size_t& array_begin,
@@ -1401,13 +1459,13 @@ bool find_array_member(
       {
         continue;
       }
-      // Key at top level: expect ':' then '['
+      // Key at top level: expect ':' then '[' or '{'
       std::size_t k = i + 1;
       while (k < n and (text[k] == ' ' or text[k] == '\n' or text[k] == '\r' or text[k] == '\t' or text[k] == ':'))
       {
         ++k;
       }
-      if (k >= n or text[k] != '[')
+      if (k >= n or (text[k] != '[' and text[k] != '{'))
       {
         return false;
       }
@@ -1547,7 +1605,7 @@ template <typename T> bool read_bounded(const char* buffer, T& value)
  * Safe to run on a worker: the plane is already allocated (that happens on the calling thread, which
  * owns the document arena) and no two layers share one.
  */
-Status decode_cells(std::string_view array, Layer& layer)
+Status decode_inline_cells(std::string_view array, Layer& layer)
 {
   const char* const name = layer.name.c_str();
   const std::size_t n = extents(layer).count();
@@ -1591,27 +1649,91 @@ Status decode_cells(std::string_view array, Layer& layer)
   return Status::okay();
 }
 
+/// Reads a layer's cells from the binary file its "data" links to, which is beside <code>path</code>,
+/// straight into the layer's plane. As safe to run on a worker as <code>decode_inline_cells</code>.
+Status decode_linked_cells(const char* path, std::string_view text, Layer& layer, IoWorker& worker)
+{
+  const char* const name = layer.name.c_str();
+  grid_blob::Link link;
+  Status status = with_json(worker, [&](IoWorker&) -> Status {
+    json::Scope scope;
+    Json j;
+    LVL_RETURN_IF_ERROR(json::parse(text, j));
+    return grid_blob::load(j, link);
+  });
+  const Extents size = extents(layer);
+  if (status.ok and link.type != blob_type(layer.kind))
+  {
+    const FixedString<8> has{grid_blob::to_string(link.type)};
+    const FixedString<8> wants{grid_blob::to_string(blob_type(layer.kind))};
+    status = Status::error("'data' has cells of type %s, expected %s", has.c_str(), wants.c_str());
+  }
+  if (status.ok and (link.width != size.width or link.height != size.height))
+  {
+    status = Status::error("'data' is %dx%d cells, expected %dx%d", link.width, link.height, size.width, size.height);
+  }
+  if (status.ok)
+  {
+    status = grid_blob::read(path, link, cells(layer));
+  }
+  if (!status.ok)
+  {
+    return Status::error("layer '%s': %s", name, status.message.c_str());
+  }
+  if (auto* const tiles = std::get_if<TileGrid>(&layer.data); tiles != nullptr)
+  {
+    // They are in the plane as the numbers that they are in the file, each where its tile goes
+    static_assert(sizeof(TileRef) == sizeof(std::uint32_t));
+    for (std::size_t k = 0; k < tiles->values.size(); ++k)
+    {
+      std::uint32_t bits = 0;
+      std::memcpy(&bits, static_cast<const void*>(&tiles->values[k]), sizeof(bits));
+      if (!decode(bits == bits_of(kEmptyTile) ? -1 : static_cast<std::int64_t>(bits), tiles->values[k]))
+      {
+        return Status::error("layer '%s': invalid value %u at cell %zu", name, bits, k);
+      }
+    }
+  }
+  if (const auto* const scalars = std::get_if<ScalarGrid>(&layer.data); scalars != nullptr)
+  {
+    for (std::size_t k = 0; k < scalars->values.size(); ++k)
+    {
+      if (!std::isfinite(scalars->values[k]))
+      {
+        return Status::error("layer '%s': cell %zu is not a number", name, k);
+      }
+    }
+  }
+  return Status::okay();
+}
+
+/// Reads a layer's cells from its "data", which is either the array of them or a link to where they are
+Status decode_cells(const char* path, std::string_view data, Layer& layer, IoWorker& worker)
+{
+  return data.front() == '{' ? decode_linked_cells(path, data, layer, worker) : decode_inline_cells(data, layer);
+}
+
 /**
- * @brief Reads one layer object's header, and finds the text of its "data" array
+ * @brief Reads one layer object's header, and finds the text of its "data": an array, or a link
  *
  * Only the header goes through the DOM, parsed from the object with "data": [] in place of the
  * cells: a DOM of the cells would cost several times what the cells themselves do.
  */
-Status decode_layer_header(std::string_view text, IoWorker& worker, LayerHeader& header, std::string_view& array)
+Status decode_layer_header(std::string_view text, IoWorker& worker, LayerHeader& header, std::string_view& data)
 {
-  std::size_t array_begin = 0;
-  std::size_t array_end = 0;
-  if (!find_array_member(text, "data", array_begin, array_end))
+  std::size_t data_begin = 0;
+  std::size_t data_end = 0;
+  if (!find_member(text, "data", data_begin, data_end))
   {
     return Status::error("layer: missing 'data' array");
   }
-  array = text.substr(array_begin, array_end - array_begin);
+  data = text.substr(data_begin, data_end - data_begin);
   memory::Scope scope{worker.scratch};
   CharVector head = memory::make_vector<char>(worker.scratch);
-  head.reserve(text.size() - array.size() + 2);
-  append(head, text.substr(0, array_begin));
+  head.reserve(text.size() - data.size() + 2);
+  append(head, text.substr(0, data_begin));
   append(head, "[]");
-  append(head, text.substr(array_end));
+  append(head, text.substr(data_end));
   return with_json(worker, [&](IoWorker&) -> Status {
     json::Scope json_scope;
     Json j;
@@ -1792,12 +1914,81 @@ void write_format(Json& j, std::string_view format)
 // Level
 // -------------------------------------------------------------------------------------------------
 
-Status
-save_level_json(const char* path, const project::Project& project, const Level& level, IoContext& ctx, LevelScope scope)
+namespace
+{
+
+/**
+ * @brief Writes the cells of all of a level's layers to a file of their own beside <code>path</code>
+ *
+ * <code>links</code>, one per layer, gets where each went, and <code>name</code> the file's, or nothing if there
+ * are no cells. Measuring the layers, which is most of the work, is done in parallel; they are then written one
+ * after another.
+ */
+Status save_level_cells(
+  const char* path,
+  const Level& level,
+  memory::Vector<grid_blob::Link>& links,
+  grid_blob::BlobName& name,
+  IoContext& ctx)
+{
+  const std::size_t workers = std::min<std::size_t>(ctx.worker_count, kMaxIoWorkers);
+  jobs::parallel_for(links.size(), workers, [&](std::size_t i, std::size_t) {
+    const Layer& layer = level.layers[i];
+    if (const Extents size = extents(layer); size.count() > 0)
+    {
+      with_cell_bits(layer, [&](const auto& cell) {
+        grid_blob::measure(links[i], blob_type(layer.kind), size.width, size.height, cell);
+      });
+    }
+  });
+  std::uint64_t size = grid_blob::kHeaderBytes;
+  std::uint32_t contents = 0;
+  for (auto& link : links)
+  {
+    link.offset = size;
+    size += link.bytes;
+    const std::uint64_t parts[] = {
+      link.bytes,
+      link.checksum,
+      static_cast<std::uint64_t>(link.type),
+      static_cast<std::uint64_t>(link.encoding),
+      static_cast<std::uint64_t>(link.width),
+      static_cast<std::uint64_t>(link.height)};
+    contents = grid_blob::add_to_checksum(contents, parts, sizeof(parts));
+  }
+  if (size == grid_blob::kHeaderBytes)
+  {
+    return Status::okay();
+  }
+  LVL_RETURN_IF_ERROR(grid_blob::name_for(path, contents, name));
+  Path file;
+  LVL_RETURN_IF_ERROR(grid_blob::beside(path, name.view(), file));
+  file::Writer writer;
+  LVL_RETURN_IF_ERROR(writer.open(file.c_str()));
+  grid_blob::write_header(writer, size);
+  for (std::size_t i = 0; i < links.size(); ++i)
+  {
+    links[i].blob = name;
+    if (is_linked(links[i]))
+    {
+      with_cell_bits(level.layers[i], [&](const auto& cell) { grid_blob::write(writer, links[i], cell); });
+    }
+  }
+  return writer.commit();
+}
+
+}  // namespace
+
+Status save_level_json(
+  const char* path,
+  const project::Project& project,
+  const Level& level,
+  IoContext& ctx,
+  LevelScope scope,
+  CellStorage cells)
 {
   const std::size_t layer_count = level.layers.size();
   progress_reset(ctx, layer_count * 2 + 2);
-  progress_stage(ctx, "Writing document");
 
   IoWorker& main = ctx.workers[0];
   memory::Arena& shared = shared_arena(ctx);
@@ -1805,6 +1996,19 @@ save_level_json(const char* path, const project::Project& project, const Level& 
   ObjectRecords records{shared};
   collect(level.registry, records);
 
+  // The cells first, in a file that nothing links to yet. Until the document is renamed into its place what is on
+  // disk is the level as it was last saved, all of it, whenever this is cut short.
+  const bool linked = cells == CellStorage::kLinked;
+  auto links = memory::make_vector<grid_blob::Link>(shared, linked ? layer_count : 0, grid_blob::Link{});
+  grid_blob::BlobName blob;
+  if (linked)
+  {
+    progress_stage(ctx, "Writing cells");
+    LVL_RETURN_IF_ERROR(save_level_cells(path, level, links, blob, ctx));
+  }
+  const auto link_of = [&](std::size_t i) { return linked and is_linked(links[i]) ? &links[i] : nullptr; };
+
+  progress_stage(ctx, "Writing document");
   file::Writer writer;
   LVL_RETURN_IF_ERROR(writer.open(path));
   LVL_RETURN_IF_ERROR(with_json(main, [&](IoWorker&) -> Status {
@@ -1861,7 +2065,9 @@ save_level_json(const char* path, const project::Project& project, const Level& 
     std::size_t count = 0;
     while (count < workers and first + count < layer_count)
     {
-      const std::size_t bound = encoded_bound(project.tilesets, level.layers[first + count]);
+      const Layer& layer = level.layers[first + count];
+      const std::size_t bound =
+        link_of(first + count) != nullptr ? linked_bound(layer) : encoded_bound(project.tilesets, layer);
       if (bound + 2UL * memory::kSubArenaAlignment > memory::available(shared))
       {
         break;
@@ -1874,7 +2080,7 @@ save_level_json(const char* path, const project::Project& project, const Level& 
       // This one layer's text would not fit on its own: encode it straight to the file
       StreamSink sink{writer};
       writer.write("    ");
-      encode_layer(level.layers[first], main, sink);
+      encode_layer(level.layers[first], link_of(first), main, sink);
       sink.flush();
       progress_advance(ctx);
       writer.write((first + 1 < layer_count) ? ",\n" : "\n");
@@ -1886,7 +2092,7 @@ save_level_json(const char* path, const project::Project& project, const Level& 
       CharVector out = memory::make_vector<char>(buffers[k]);
       // The sub-arena is this text's alone: take all of it, so the buffer never has to grow
       out.reserve(buffers[k].capacity);
-      encode_layer(level.layers[first + k], ctx.workers[w], out);
+      encode_layer(level.layers[first + k], link_of(first + k), ctx.workers[w], out);
       texts[k] = std::string_view{out.data(), out.size()};
       // Keep the text: detach from the vector without letting it release the block
       new (&out) CharVector{memory::ArenaAllocator<char>{}};
@@ -1907,6 +2113,11 @@ save_level_json(const char* path, const project::Project& project, const Level& 
   }
   writer.write("  ]\n}\n");
   const Status status = writer.commit();
+  if (status.ok)
+  {
+    // Whatever the level's cells were in before. With them in the JSON again there may be one as well.
+    grid_blob::remove_unlinked(path, blob.view());
+  }
   progress_advance(ctx);
   return status;
 }
@@ -2026,30 +2237,145 @@ StartingMoisture starting_moisture_of(const Level& level)
   return found;
 }
 
-/// Where sector (<code>x</code>, <code>y</code>) is written
-Status sector_path(const char* directory, int x, int y, Path& out)
+/// True if every cell of a grid is the same, and that one
+template <typename BitsT> bool is_all(std::uint32_t value, Extents size, const BitsT& bits)
 {
-  return project::join(directory, format<32>("%d_%d.json", x, y), out);
+  for (int y = 0; y < size.height; ++y)
+  {
+    for (int x = 0; x < size.width; ++x)
+    {
+      if (bits(x, y) != value)
+      {
+        return false;
+      }
+    }
+  }
+  return true;
 }
 
-/// Writes one sector: its layers' cells over <code>size</code> cells from <code>first</code>, as runs
+/// What the two files of a sector are called: what it is, and the cells of it if those are not in there
+constexpr const char* kSectorName = "%d_%d.json";
+constexpr const char* kSectorCellsName = "%d_%d.grid";
+
+/// A cell as the whole number that it is in a sector
+std::int64_t number_of(TileRef t) { return encode(t); }
+template <typename T> std::int64_t number_of(T v) { return static_cast<std::int64_t>(v); }
+
+/// Calls <code>fn(type, blank, value_of)</code> for each of the layers that sectors have, in the order that the
+/// index has them, where <code>value_of(x, y)</code> is a cell of it as a whole number
+template <typename FnT>
+void for_each_sector_layer(
+  const Level& level,
+  const Elevation& elevation,
+  const StartingMoisture& moisture,
+  const FnT& fn)
+{
+  for (const Layer& layer : level.layers)
+  {
+    if (!in_sectors(layer))
+    {
+      continue;
+    }
+    std::visit(
+      [&](const auto& grid) {
+        fn(blob_type(layer.kind), blank_of(grid), [&grid](int cx, int cy) { return number_of(grid.at(cx, cy)); });
+      },
+      layer.data);
+  }
+  // What is left is only for the game's weather, which wants it once. It comes last, whatever its place
+  // in the level, so that the game can stop reading here every other time; the heightmap after all the
+  // rest, being most of the file.
+  for (const Layer* layer : moisture)
+  {
+    if (layer != nullptr)
+    {
+      const auto& grid = std::get<ScalarGrid>(layer->data);
+      fn(grid_blob::Type::kU16, std::int64_t{0}, [&grid](int cx, int cy) { return moisture_steps(grid.at(cx, cy)); });
+    }
+  }
+  if (elevation.layer != nullptr)
+  {
+    fn(grid_blob::Type::kU16, std::int64_t{0}, [&elevation](int cx, int cy) { return elevation.at(cx, cy); });
+  }
+}
+
+/**
+ * @brief Writes one sector: its layers' cells over <code>size</code> cells from <code>first</code>, as runs, or as
+ *        links to where they are in a file beside it
+ *
+ * That file need not be named after what is in it, as a level's is: there is no index while sectors are being
+ * written, so none are read.
+ */
 Status save_sector(
-  const char* path,
+  const char* directory,
   const Level& level,
   const Elevation& elevation,
   const StartingMoisture& moisture,
   int x,
   int y,
   int sector_size,
+  CellStorage cells,
   IoWorker& worker)
 {
+  Path path;
+  Path cells_path;
+  LVL_RETURN_IF_ERROR(project::join(directory, format<32>(kSectorName, x, y), path));
+  LVL_RETURN_IF_ERROR(project::join(directory, format<32>(kSectorCellsName, x, y), cells_path));
   const Extents all = level.settings.extents;
   const int left = x * sector_size;
   const int top = y * sector_size;
   const Extents size{std::min(sector_size, all.width - left), std::min(sector_size, all.height - top)};
 
+  memory::Scope scratch{worker.scratch};
+  auto links = memory::make_vector<grid_blob::Link>(worker.scratch);
+  if (cells == CellStorage::kLinked)
+  {
+    // At most one for each layer: the weather's are layers too
+    links.reserve(level.layers.size());
+    const grid_blob::BlobName blob{format<32>(kSectorCellsName, x, y)};
+    std::uint64_t bytes = grid_blob::kHeaderBytes;
+    const auto for_each_linked = [&](const auto& fn) {
+      for_each_sector_layer(
+        level, elevation, moisture, [&](grid_blob::Type type, std::int64_t blank, const auto& value_of) {
+          fn(type, blank, [&value_of, left, top](int cx, int cy) {
+            return static_cast<std::uint32_t>(value_of(left + cx, top + cy));
+          });
+        });
+    };
+    for_each_linked([&](grid_blob::Type type, std::int64_t blank, const auto& bits) {
+      grid_blob::Link& link = links.emplace_back();
+      if (is_all(static_cast<std::uint32_t>(blank), size, bits))
+      {
+        return;
+      }
+      grid_blob::measure(link, type, size.width, size.height, bits);
+      link.blob = blob;
+      link.offset = bytes;
+      bytes += link.bytes;
+    });
+    if (bytes > grid_blob::kHeaderBytes)
+    {
+      file::Writer writer;
+      LVL_RETURN_IF_ERROR(writer.open(cells_path.c_str()));
+      grid_blob::write_header(writer, bytes);
+      std::size_t i = 0;
+      for_each_linked([&](grid_blob::Type, std::int64_t, const auto& bits) {
+        if (const grid_blob::Link& link = links[i++]; is_linked(link))
+        {
+          grid_blob::write(writer, link, bits);
+        }
+      });
+      LVL_RETURN_IF_ERROR(writer.commit());
+    }
+  }
+  if (std::none_of(links.begin(), links.end(), is_linked))
+  {
+    // One of an export before, which had any
+    std::remove(cells_path.c_str());
+  }
+
   file::Writer writer;
-  LVL_RETURN_IF_ERROR(writer.open(path));
+  LVL_RETURN_IF_ERROR(writer.open(path.c_str()));
   StreamSink out{writer};
   with_json(worker, [&](IoWorker&) {
     json::Scope scope;
@@ -2065,8 +2391,29 @@ Status save_sector(
 
   std::size_t exported = 0;
   bool first_layer = true;
+  const auto write_link = [&](const grid_blob::Link& link, std::size_t index) {
+    with_json(worker, [&](IoWorker&) {
+      json::Scope scope;
+      Json runs;
+      grid_blob::save(runs, link);
+      const JsonString text = json::dump(runs, -1);
+      // "layer" comes first, as the game has to know what the cells are before it comes to them
+      append(out, format<64>("%s\n{\"layer\":%zu,\"runs\":", first_layer ? "" : ",", index));
+      append(out, std::string_view{text.data(), text.size()});
+      append(out, "}");
+      first_layer = false;
+    });
+  };
   const auto write_layer = [&](const auto& value_of, std::int64_t blank) {
     const std::size_t index = exported++;
+    if (cells == CellStorage::kLinked)
+    {
+      if (is_linked(links[index]))
+      {
+        write_link(links[index], index);
+      }
+      return;
+    }
     char text[64];
     std::int64_t value = value_of(left, top);
     std::int64_t count = 0;
@@ -2104,44 +2451,9 @@ Status save_sector(
       append(out, "]}");
     }
   };
-  for (const Layer& layer : level.layers)
-  {
-    if (!in_sectors(layer))
-    {
-      continue;
-    }
-    std::visit(
-      [&](const auto& grid) {
-        write_layer(
-          [&grid](int cx, int cy) -> std::int64_t {
-            if constexpr (std::is_same_v<std::decay_t<decltype(grid)>, TileGrid>)
-            {
-              return encode(grid.at(cx, cy));
-            }
-            else
-            {
-              return static_cast<std::int64_t>(grid.at(cx, cy));
-            }
-          },
-          blank_of(grid));
-      },
-      layer.data);
-  }
-  // What is left is only for the game's weather, which wants it once. It comes last, whatever its place
-  // in the level, so that the game can stop reading here every other time; the heightmap after all the
-  // rest, being most of the file.
-  for (const Layer* layer : moisture)
-  {
-    if (layer != nullptr)
-    {
-      const auto& grid = std::get<ScalarGrid>(layer->data);
-      write_layer([&grid](int cx, int cy) { return moisture_steps(grid.at(cx, cy)); }, 0);
-    }
-  }
-  if (elevation.layer != nullptr)
-  {
-    write_layer([&elevation](int cx, int cy) { return elevation.at(cx, cy); }, 0);
-  }
+  for_each_sector_layer(level, elevation, moisture, [&](grid_blob::Type, std::int64_t blank, const auto& value_of) {
+    write_layer(value_of, blank);
+  });
   append(out, "\n]}\n");
   out.flush();
   return writer.commit();
@@ -2158,7 +2470,8 @@ void remove_stale_sectors(const char* directory, int columns, int rows)
     int y = 0;
     // Only what this wrote: the name has to be exactly the one a sector gets
     if (
-      std::sscanf(name.c_str(), "%d_%d.json", &x, &y) == 2 and name == format<32>("%d_%d.json", x, y) and
+      std::sscanf(name.c_str(), "%d_%d.", &x, &y) == 2 and
+      (name == format<32>(kSectorName, x, y) or name == format<32>(kSectorCellsName, x, y)) and
       (x >= columns or y >= rows))
     {
       std::error_code ignored;
@@ -2169,7 +2482,7 @@ void remove_stale_sectors(const char* directory, int columns, int rows)
 
 }  // namespace
 
-Status save_sectors_json(const char* directory, const Level& level, int sector_size, IoContext& ctx)
+Status save_sectors_json(const char* directory, const Level& level, int sector_size, IoContext& ctx, CellStorage cells)
 {
   const Extents all = level.settings.extents;
   if (all.width < 1 or all.height < 1)
@@ -2207,12 +2520,7 @@ Status save_sectors_json(const char* directory, const Level& level, int sector_s
     }
     const int x = static_cast<int>(i % static_cast<std::size_t>(columns));
     const int y = static_cast<int>(i / static_cast<std::size_t>(columns));
-    Path path;
-    failures[w] = sector_path(directory, x, y, path);
-    if (failures[w].ok)
-    {
-      failures[w] = save_sector(path.c_str(), level, elevation, moisture, x, y, sector_size, ctx.workers[w]);
-    }
+    failures[w] = save_sector(directory, level, elevation, moisture, x, y, sector_size, cells, ctx.workers[w]);
     progress_advance(ctx);
   });
   for (std::size_t w = 0; w < workers; ++w)
@@ -2297,7 +2605,12 @@ Status load_level_json(const char* path, project::Project& project, Level& level
   auto layer_texts = memory::make_vector<std::string_view>(shared);
   std::size_t array_begin = 0;
   std::size_t array_end = 0;
-  const bool has_layers = find_array_member(document, "layers", array_begin, array_end, &layer_texts);
+  const bool has_layers =
+    find_member(document, "layers", array_begin, array_end, &layer_texts) and document[array_begin] == '[';
+  if (!has_layers)
+  {
+    layer_texts.clear();
+  }
   CharVector head = memory::make_vector<char>(shared);
   if (has_layers)
   {
@@ -2413,12 +2726,12 @@ Status load_level_json(const char* path, project::Project& project, Level& level
   {
     ctx.progress->add_total(layer_count);
   }
-  auto arrays = memory::make_vector<std::string_view>(shared, layer_count, std::string_view{});
+  auto data = memory::make_vector<std::string_view>(shared, layer_count, std::string_view{});
   const std::size_t base = level.layers.size();
   for (std::size_t i = 0; i < layer_count; ++i)
   {
     LayerHeader header;
-    if (Status s = decode_layer_header(layer_texts[i], main, header, arrays[i]); !s.ok)
+    if (Status s = decode_layer_header(layer_texts[i], main, header, data[i]); !s.ok)
     {
       return Status::error("%s: %s", path, s.message.c_str());
     }
@@ -2426,12 +2739,12 @@ Status load_level_json(const char* path, project::Project& project, Level& level
     apply_header(level.layers[index], header);
   }
 
-  // Then their cells, in parallel, straight into those planes: no staging copy, so nothing here is
-  // sized by the level but the file's own text
+  // Then their cells, in parallel, straight into those planes, from the text or from the file that it
+  // links to: no staging copy, so nothing here is sized by the level but the file's own text
   auto results = memory::make_vector<Status>(shared, layer_count, Status::okay());
   const std::size_t workers = std::min<std::size_t>(ctx.worker_count, kMaxIoWorkers);
-  jobs::parallel_for(layer_count, workers, [&](std::size_t i, std::size_t) {
-    results[i] = decode_cells(arrays[i], level.layers[base + i]);
+  jobs::parallel_for(layer_count, workers, [&](std::size_t i, std::size_t w) {
+    results[i] = decode_cells(path, data[i], level.layers[base + i], ctx.workers[w]);
     progress_advance(ctx);
   });
   for (const auto& result : results)

@@ -92,6 +92,35 @@ cc_library(
     ],
 )
 
+# The cells of large grids, in a binary file that JSON links to.
+cc_library(
+    name = "grid_blob",
+    srcs = ["src/grid_blob.cpp"],
+    hdrs = ["include/lvl/core/grid_blob.hpp"],
+    copts = LVL_COPTS,
+    strip_include_prefix = "include",
+    deps = [
+        ":file",
+        ":json",
+        ":logging",
+        ":types",
+    ],
+)
+
+cc_test(
+    name = "grid_blob_test",
+    size = "small",
+    srcs = ["test/grid_blob_test.cpp"],
+    copts = LVL_COPTS,
+    deps = [
+        ":file",
+        ":grid_blob",
+        ":json",
+        ":memory",
+        "@googletest//:gtest_main",
+    ],
+)
+
 cc_library(
     name = "binary",
     hdrs = ["include/lvl/core/binary.hpp"],

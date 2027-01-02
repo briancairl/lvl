@@ -588,7 +588,8 @@ Status export_sectors(
   const level::Level& level,
   std::string_view level_file,
   level::IoContext& ctx,
-  Path& index)
+  Path& index,
+  level::CellStorage cells)
 {
   // Named after the level's file rather than the level: files of one folder are already distinct,
   // where two names may come to the same thing once made fit for a file system
@@ -610,7 +611,7 @@ Status export_sectors(
   }
   Path absolute;
   LVL_RETURN_IF_ERROR(resolve(project.root.view(), folder.view(), absolute));
-  LVL_RETURN_IF_ERROR(level::save_sectors(absolute.c_str(), project, level, project.sector_size, ctx));
+  LVL_RETURN_IF_ERROR(level::save_sectors(absolute.c_str(), project, level, project.sector_size, ctx, cells));
   index = relative;
   return Status::okay();
 }

@@ -60,6 +60,25 @@ enum class LevelScope
   kProject,
 };
 
+/**
+ * @brief Where the cells of a level's layers, or of a sector's, are when it is saved as JSON
+ *
+ * - <code>kInline</code> is in the JSON, as an array of numbers for each layer.
+ * - <code>kLinked</code> is in a binary file beside it (see <code>core/grid_blob.hpp</code>), which the JSON links
+ *   to where it would have that array. A large level is a fraction of the size, and is read and written in a
+ *   fraction of the time. The two files are one level: neither is any use without the other.
+ * - <code>kDefault</code> is linked for what a project has, its member levels and their sectors, and inline for a
+ *   standalone file, which has to be all there is to it.
+ *
+ * Loading takes either, layer by layer, and <code>//tools:lvl_convert --cells</code> makes the one into the other.
+ */
+enum class CellStorage
+{
+  kDefault,
+  kInline,
+  kLinked,
+};
+
 /// Format implied by <code>path</code>'s extension
 FileFormat format_of(const char* path);
 
@@ -95,14 +114,20 @@ struct IoContext
  *
  * The catalogs, seasons, tilesets and rule sets a level draws on belong to its
  * <code>project</code>, not to the level. <code>scope</code> says whether they are written into the
- * level's own file as well.
+ * level's own file as well. <code>cells</code> is where the cells of a JSON file go.
+ *
+ * Whenever this fails or is cut short, what was at <code>path</code> before is still there and still opens: linked
+ * cells go into a file that is named after them, never over the one that the JSON there links to, and the JSON is
+ * replaced as a whole. Only then are the cells it had before removed, unless something else in the folder links to
+ * them (<code>grid_blob::remove_unlinked</code>).
  */
 Status save_level(
   const char* path,
   const project::Project& project,
   const Level& level,
   IoContext& ctx,
-  LevelScope scope = LevelScope::kStandalone);
+  LevelScope scope = LevelScope::kStandalone,
+  CellStorage cells = CellStorage::kDefault);
 
 /**
  * @brief Loads a whole level into <code>level</code> (which is reset first)
@@ -142,8 +167,10 @@ inline constexpr int kDefaultSectorSize = 640;
  * all the first heightmap, in whole steps over the range its header gives. A sector's layers name theirs by position in
  * the index and hold their cells as runs, <code>[value, count, value, count, ...]</code> in row order, with a layer
  * that is empty over the whole sector left out. Runs are what make this bearable for a large level: a terraced map is
- * mostly long stretches of one tile. Each tile layer's header also lists the distinct cells it holds anywhere (its
- * "palette"), so a reader knows every tile a layer can ever show it before it has read a single sector.
+ * mostly long stretches of one tile. Linked, as they are unless <code>cells</code> says otherwise, they are in
+ * <code>&lt;column&gt;_&lt;row&gt;.grid</code>, and <code>"runs"</code> is where in that. Each tile layer's header also
+ * lists the distinct cells it holds anywhere (its "palette"), so a reader knows every tile a layer can ever show it
+ * before it has read a single sector.
  *
  * A level whose size is not a multiple of <code>sector_size</code> has narrower sectors in its last
  * column and row; each says its own size.
@@ -157,7 +184,8 @@ Status save_sectors(
   const project::Project& project,
   const Level& level,
   int sector_size,
-  IoContext& ctx);
+  IoContext& ctx,
+  CellStorage cells = CellStorage::kDefault);
 
 /// Saves tileset <code>id</code> (with the project catalog entries it references)
 Status save_tileset(const char* path, const project::Project& project, TileSetId id, IoContext& ctx);
